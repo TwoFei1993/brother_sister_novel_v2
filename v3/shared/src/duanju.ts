@@ -94,6 +94,13 @@ export const CharacterStateSchema = z.strictObject({
 });
 export type CharacterState = z.infer<typeof CharacterStateSchema>;
 
+/** 资产卡版本记录（2026-12-08 调研落地）：改设定先改卡再出图，改了什么/为什么留痕 */
+export const CharacterVersionNoteSchema = z.strictObject({
+  at: tsSchema,
+  note: z.string().min(1),
+});
+export type CharacterVersionNote = z.infer<typeof CharacterVersionNoteSchema>;
+
 /** 道具资产（drama-skills P2-12）：跨镜一致性靠文字锚点注入（一期无图） */
 export const DuanjuPropSchema = z.strictObject({
   id: idSchema,
@@ -121,6 +128,14 @@ export const DuanjuCharacterSchema = z.strictObject({
   lockPhrase: z.string().optional(),
   /** 状态变化时间线（drama-skills P2-11）：按集注入生效中的状态（如「第3集起右手缠绷带」） */
   states: z.array(CharacterStateSchema).optional(),
+  /** 固定识别点（2026-12-08 资产卡四栏）：一眼验同人的小特征（泪痣/疤/一缕白发）——校验器友好锚点，prompt 注入 */
+  identityMark: z.string().optional(),
+  /** 禁忌词与强调（资产卡）：该角色总被画歪的点，写「不要 X（原因）」——prompt 注入防复发 */
+  tabooNotes: z.string().optional(),
+  /** 表情清单（资产卡）：4-6 句预置微表情短描述（平静/浅笑/戒备…），出图选填不现编 */
+  expressionBank: z.array(z.string()).optional(),
+  /** 设定版本记录（资产卡）：改了什么/为什么，按时间追加 */
+  versionLog: z.array(CharacterVersionNoteSchema).optional(),
   /** 设定图候选（可多张重roll）；主参考图从其中选定 */
   sheetImages: z.array(StoredImageSchema),
   /** 主参考图 id：分帧参考通道 image1（建议指向大头照锚点——脸最稳）；server 读该图转 Data URL */

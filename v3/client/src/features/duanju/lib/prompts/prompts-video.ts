@@ -11,6 +11,7 @@
  * 铁律不变：H3 对否定不敏感、对词根敏感——禁「no X」，一律正向描述（A2）。
  */
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
+import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
 
 /** 运镜量化映射（v4 官方三维度词表）：类型 + 幅度 + 速度 → 自然英语镜头语言 */
 const CAMERA_QUANTIFY: Record<string, string> = {
@@ -129,7 +130,8 @@ export function buildLocalVideoPrompt(
   opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string; sceneSpec?: string } = {},
 ): string {
   const duration = shot.durationSec ?? 5;
-  const parts = shot.gridParts.length > 0 ? shot.gridParts : [`${shot.actionStart} → ${shot.actionEnd}`];
+  // 微表情转译（guardrails）：裸情绪词在进提示词前收敛为可见肌肉/视线描述——转译是兜底，机检仍提示创作者改写
+  const parts = (shot.gridParts.length > 0 ? shot.gridParts : [`${shot.actionStart} → ${shot.actionEnd}`]).map(applyEmotionGuardrails);
   const tl = frameTimeline(duration, parts.length);
   const lines: string[] = [];
 
@@ -143,9 +145,9 @@ export function buildLocalVideoPrompt(
       ? `How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark of the target video; Picture 2 (from Shot 1) aligns with the ${duration.toFixed(2)}-second mark of the target video.`
       : `For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.`,
   );
-  // 跨镜衔接：上一镜段末状态（谁+在哪+姿态+道具）——本镜开场应从此状态自然延续（v3 保留）
+  // 跨镜衔接：上一镜段末状态（谁+在哪+姿态+道具）——显式承接且不被无故改变（2026-12-08「伤不延续」解法）
   if (opts.prevEndState?.trim()) {
-    lines.push(`[Continuity] opening continues naturally from the previous shot's final state: ${opts.prevEndState.trim()}`);
+    lines.push(`[Continuity] ${STATE_CARRY_LINE(opts.prevEndState.trim())}`);
   }
   // 人物规格 + 锁面逐字（v3 保留）
   if (chars.length > 0) {
@@ -163,7 +165,7 @@ export function buildLocalVideoPrompt(
   narrative.push(
     `[Shot 1] ${sizeEn} shot opening exactly as <Picture 1> — the subjects' appearance, outfits, positions and the scene stay identical to the reference picture throughout.`,
   );
-  narrative.push(`The camera ${quantifyCamera(shot.cameraMove || '固定')}${obliqueAngleOf(shot.shotSize ?? '')}${shot.staging ? `, ${shot.staging}` : ''}.`);
+  narrative.push(`The camera ${quantifyCamera(sanitizeCameraMove(shot.cameraMove || '固定'))}${obliqueAngleOf(shot.shotSize ?? '')}${shot.staging ? `, ${shot.staging}` : ''}.`);
   const light = lightingLine(opts.sceneSpec, shot.staging);
   if (light) narrative.push(light);
   if (FIGHT_RE.test(parts.join(' ') + (shot.actionStart ?? '') + (shot.actionEnd ?? ''))) {

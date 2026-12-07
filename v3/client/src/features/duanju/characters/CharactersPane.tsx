@@ -18,6 +18,7 @@ import { ImageQueue } from '../lib/imageQueue';
 import { characterSheetPrompt } from '../lib/prompts/prompts-image';
 import { ImagePlus } from 'lucide-react';
 import { buildCharacterExtractMessages, parseCharacterExtract } from '../lib/characterExtract';
+import { validateCharacterDistinctness } from '../lib/prompts/prompts-dimensions';
 import type { DuanjuCharacter } from '@shared/duanju';
 
 function newCharacter(): DuanjuCharacter {
@@ -35,6 +36,7 @@ export default function CharactersPane({ workId }: { workId: string }) {
   const { project, patch } = useDuanjuStore();
   const [extracting, setExtracting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [distinctIssues, setDistinctIssues] = useState<string[] | null>(null);
   /** 一键全部出图（反馈 #8）：并发 2 队列，进行中切 tab 不中断（pane 常驻挂载） */
   const [queue] = useState(() => new ImageQueue());
   const [batching, setBatching] = useState(0); // 剩余任务数（0=空闲）
@@ -128,6 +130,16 @@ export default function CharactersPane({ workId }: { workId: string }) {
         <span className="text-xs text-[hsl(var(--fg-muted))]">
           {project.characters.length} 个角色 · 主参考图用于分镜人物一致性
         </span>
+        {/* 区分度自检（2026-12-08 调研）：防全员网红模板脸——底层参数必须拉开观众才分得清 */}
+        <button
+          type="button"
+          onClick={() => setDistinctIssues(validateCharacterDistinctness(project.characters))}
+          className="h-9 rounded-lg border border-[hsl(var(--border-soft))] px-3 text-xs"
+          data-testid="characters-distinct-check"
+          title="检查各角色档案是否拉开脸型/眼神/气场等底层参数"
+        >
+          区分度自检
+        </button>
         {/* 画风（反馈 #8：设定图界面可改，改后全项目生效） */}
         <label className="flex items-center gap-1.5 text-xs text-[hsl(var(--fg-muted))]">
           画风
@@ -180,6 +192,20 @@ export default function CharactersPane({ workId }: { workId: string }) {
         <p className="mb-3 text-xs text-[hsl(var(--danger))]" role="alert">
           {error}
         </p>
+      )}
+
+      {distinctIssues !== null && (
+        <div className="mb-3 rounded-lg border border-[hsl(var(--border-soft))] p-3 text-xs" data-testid="characters-distinct-issues">
+          {distinctIssues.length === 0 ? (
+            <p className="text-[hsl(var(--fg-muted))]">✓ 区分度通过——各角色底层参数已拉开</p>
+          ) : (
+            <ul className="space-y-1 text-[hsl(var(--fg-muted))]">
+              {distinctIssues.map((i) => (
+                <li key={i}>⚠ {i}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       {project.characters.length === 0 && (

@@ -10,6 +10,8 @@
 import type { GenerateMessage } from '../../../../api/llm';
 import type { DuanjuCharacter, DuanjuProject, DuanjuProp, DuanjuScene, DuanjuShot } from '@shared/duanju';
 import { stylePrefix } from './prompts-image';
+import { BARE_EMOTION_RE, DANGEROUS_CAMERA } from './prompts-video-guardrails';
+import { ASPECT_FRAME_LINE, cnLightLine, materialLine, subjectScaleLine } from './prompts-dimensions';
 import { extractJsonArray } from '../json-extract';
 
 // ---------- AI 拆镜头 ----------
@@ -70,6 +72,10 @@ const STORYBOARD_SYSTEM = `你是短剧分镜师。把给定某集剧本拆成�
    日景防冷光：白天场景禁「冷白光/冰冷蓝光」——要冷清肃杀氛围就转译成「低饱和度影调、青灰色自然漫射阴影、
    背光面与高光面明暗阶梯、逆光边缘光勾轮廓」；夜景室内的冷白荧光灯管是合法物理光源（写明灯管即可）。
    竖屏 9:16 构图：主体放画面中上部、头顶留空、关键道具落在画面中带。
+10. 空间层次与遮挡（导演视角）：画面切三层写信息——前景给质感和遮挡（一根廊柱/门框/肩头虚化压在画面前，
+    制造「有人在看」的现场感），中景放主体和动作，背景交代时间和地点；三层都有东西画面才厚。
+    真实空间里东西互相遮挡：允许前景物挡住角色一小部分身体，不写「人物完整无遮挡地立在中央」的棚拍式构图。
+    材质细节随手写：每格至少带一个可触材质词（织纹/锈迹/水渍/浮尘/釉面），材质决定画面重量。
 好例子（同镜头第 2 格，照这个具体程度写）：
 "李薇在昏黄路灯下的湿滑巷口猛地转身，风衣下摆甩起水珠；她眉头紧锁张嘴嘶吼，握手机的手指节泛白；逆光剪影，霓虹在湿地面映出冷蓝反光。"`;
 
@@ -83,7 +89,13 @@ export function buildStoryboardMessages(
   /** T8 叙事机制锚（本集选定的机制 title+summary，≤2）——拆镜头时作为叙事纪律注入 */
   mechanisms?: Array<{ title: string; summary: string }>,
 ): GenerateMessage[] {
-  const charList = characters.map((c) => `- ${c.name}：${c.profile}`).join('\n') || '（无角色，按剧本人名）';
+  // 资产卡表情清单随角色注入：情绪反应格优先从该角色的表情清单选短句（不现编——现编必漂）
+  const charList = characters
+    .map((c) => {
+      const bank = (c.expressionBank ?? []).filter(Boolean);
+      return `- ${c.name}：${c.profile}${bank.length > 0 ? `\n  表情清单（写情绪反应格优先从中选）：${bank.join('／')}` : ''}`;
+    })
+    .join('\n') || '（无角色，按剧本人名）';
   const sceneList = scenes.map((s) => `- ${s.name}：${s.spec}`).join('\n') || '（无场景清单，按剧本场景自由命名）';
   const propList = (props ?? []).map((p) => `- ${p.name}：${p.spec}`).join('\n') || '（无道具清单）';
   const mechLines = (mechanisms ?? []).map((m) => `◆ ${m.title}：${m.summary}`).join('\n');
@@ -224,6 +236,20 @@ export function validateStoryboardIssues(shots: DuanjuShot[]): string[] {
     if (dialog.trim() && !s.speaker) {
       issues.push(`${tag} 有台词但未标说话人——视频口型/声线绑定需要 speaker，请在镜头卡补填`);
     }
+    // 裸情绪词（2026-12-08 调研）：情绪词是结论不是画面——引擎会兜底转译为微表情，但分镜仍应写可见细节
+    const emotionHit = [s.actionStart ?? '', s.actionEnd ?? '', ...(s.gridParts ?? [])].find((t) => BARE_EMOTION_RE.test(t));
+    if (emotionHit) {
+      issues.push(`${tag} 含裸情绪词（如「${(emotionHit.match(BARE_EMOTION_RE) ?? [''])[0]}」）——请改写为可见肌肉/视线/呼吸细节（引擎会兜底转译，但源描述越具体生成越稳）`);
+    }
+    // H3 必崩运镜（官方 skill 禁用项）：360°环绕/剧烈震动/急速变焦必崩——机检提示，引擎侧另有收敛
+    const camHit = DANGEROUS_CAMERA.find(([re]) => re.test(s.cameraMove ?? ''));
+    if (camHit) {
+      issues.push(`${tag} 运镜「${s.cameraMove}」是 H3 必崩项（360°环绕/剧烈震动/急速变焦）——已自动收敛为「${camHit[1]}」，建议在镜头卡直接改`);
+    }
+    // 时长缺失：拆段/估算/拼接全部依赖 durationSec
+    if (s.durationSec === undefined) {
+      issues.push(`${tag} 未标时长——请补填（4-15s 带宽）`);
+    }
   });
   // 钩子密度自检（B1）：每 3 个连续镜头至少 1 个强钩子（reveal/reversal/callback），首末镜必带
   const STRONG = ['reveal', 'reversal', 'callback'];
@@ -264,11 +290,12 @@ export function buildGridPrompt(shot: DuanjuShot, gridParts: string[], project: 
       ? `【出场人物】${chars.map((c) => `${c.name}（${c.profile}）`).join('；')}——四格中同一人物形象必须完全一致`
       : '【无人物】纯场景四格',
     scene ? `【场景】${scene.name}（${scene.spec}）` : '',
-    `【镜头】景别：${shot.shotSize}；站位：${shot.staging}`,
+    `【镜头】景别：${shot.shotSize}；${subjectScaleLine(shot.shotSize)}；站位：${shot.staging}`,
     `第1格：${parts[0] ?? ''}`,
     `第2格：${parts[1] ?? ''}`,
     `第3格：${parts[2] ?? ''}`,
     `第4格：${parts[3] ?? ''}`,
+    materialLine(project.style),
     '要求：每格只放一个核心动作，动作连贯，画面风格统一；四格机位与取景要有可见变化（轻微推进/视角偏移/景别收紧），不要四格完全同构图；无文字水印',
   ]
     .filter(Boolean)
@@ -403,6 +430,18 @@ const FACING_LINE =
 const OUTFIT_ANCHOR =
   '服装的颜色、款式与配饰严格保持角色档案原样；服装本色独立于场景光效与特效颜色——深色特效（黑紫气/黑潮）与冷光环境都不得改变服装本来的颜色。';
 
+/** 资产卡识别点行（2026-12-08 资产卡四栏）：固定识别点是校验同人的最小锚点，注入人物保持段 */
+function identityMarkLine(chars: DuanjuCharacter[]): string {
+  const marks = chars.filter((c) => c.identityMark?.trim()).map((c) => `${c.name}：${c.identityMark!.trim()}`);
+  return marks.length > 0 ? ` 固定识别点（逐帧必须在位）：${marks.join('；')}。` : '';
+}
+
+/** 资产卡禁忌行（2026-12-08 资产卡四栏）：该角色总被画歪的点，逐字注入防复发 */
+function tabooLine(chars: DuanjuCharacter[]): string {
+  const tabs = chars.filter((c) => c.tabooNotes?.trim()).map((c) => `${c.name}——${c.tabooNotes!.trim()}`);
+  return tabs.length > 0 ? `【角色禁忌】${tabs.join('；')}` : '';
+}
+
 /** 单帧生图 prompt v2（2026-11-14 生图对比学习升级）：
  *  普通模式增「未完成瞬间 + 恰好 N 名 + 相邻帧机位微变化 + 光线继承 + 环境动态」；
  *  refMode 改动词式第一句（改图模型只听第一句）+ 逐项保留清单 + 手部细节句（工作流 2026.11.4 实测句式） */
@@ -455,12 +494,13 @@ export function buildFramePrompt(
       `【画面内容】${desc}——只画这一个动作瞬间。`,
       chars.length > 0
         ? duo
-          ? `【人物保持】${duo.aName}的长相五官与发型严格依图1、${duo.bName}的长相五官与发型严格依图2，两人的体型服装与身姿完全一致，一项都不改。${OUTFIT_ANCHOR}${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
-          : `【人物保持】${boundNames}的长相五官与发型${opts.triRef ? '（严格依图1）' : ''}、体型服装与身姿${opts.triRef ? `（严格依${bodyImg}）` : ''}完全一致，一项都不改。${OUTFIT_ANCHOR}${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
+          ? `【人物保持】${duo.aName}的长相五官与发型严格依图1、${duo.bName}的长相五官与发型严格依图2，两人的体型服装与身姿完全一致，一项都不改。${OUTFIT_ANCHOR}${identityMarkLine(chars)}${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
+          : `【人物保持】${boundNames}的长相五官与发型${opts.triRef ? '（严格依图1）' : ''}、体型服装与身姿${opts.triRef ? `（严格依${bodyImg}）` : ''}完全一致，一项都不改。${OUTFIT_ANCHOR}${identityMarkLine(chars)}${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
         : '',
       unbound.length > 0
         ? `【无参考图的角色】${unbound.map((c) => `${c.name}（${c.profile}）`).join('；')}——没有参考图，只按这段文字画长相、发型与服装，逐项照写，不要与参考图中的人物混搭。`
         : '',
+      tabooLine(chars),
       chars.length > 0 ? FACING_LINE : '',
       '【手部细节】若画面含手部：双手与手指结构自然完整，袖口与手腕自然衔接。',
       propLine,
@@ -468,27 +508,33 @@ export function buildFramePrompt(
       shot.onScreenText?.trim() ? `【画内文字】画面中逐字显示：「${shot.onScreenText.trim()}」——文字清晰可读、无错字、无多余文字` : '',
       stateLine ? `【当前状态】${stateLine}` : '',
       scene ? `【场景保持】空间布局、主光方向与色温、关键道具及其位置与${sceneImg}保持一致。` : '',
-      `【机位指令】${composition}——不沿用参考图的取景角度。`,
+      `【机位指令】${composition}；${subjectScaleLine(shot.shotSize)}——不沿用参考图的取景角度。`,
+      cnLightLine(scene?.spec, shot.staging) ?? '',
+      materialLine(project.style),
+      ASPECT_FRAME_LINE,
       `${stylePrefix(project.style)}，${shot.staging}。画质要求：细节丰富，光影真实。`,
     ]
       .filter(Boolean)
       .join('\n') + sig;
   }
   const charsLine = chars.length > 0
-    ? `【出场人物】${chars.map((c) => `${c.name}（${c.profile}${c.currentOutfit ? `，身穿${c.currentOutfit}` : ''}）`).join('；')}——与同镜头其他帧同一人物形象完全一致。${OUTFIT_ANCHOR}${exactN}`
+    ? `【出场人物】${chars.map((c) => `${c.name}（${c.profile}${c.currentOutfit ? `，身穿${c.currentOutfit}` : ''}）`).join('；')}——与同镜头其他帧同一人物形象完全一致。${OUTFIT_ANCHOR}${identityMarkLine(chars)}${exactN}`
     : '【无人物】纯场景帧';
   return [
     `${stylePrefix(project.style)}，电影感单帧分镜图（同一镜头连续动作第 ${frameIndex}/4 帧）`,
     `【画面主体】${desc}——只画这一个动作瞬间，画面停在「下一秒即将发生变化」的时刻，不画成动作已完全结束的定格${/转身|回身|转过头|出画/.test(desc) ? '；若动作为转身/出画，画转身进行到一半的侧身姿态（不画转身完成后的背面）' : ''}`,
     charsLine,
+    tabooLine(chars),
     stateLine ? `【当前状态】${stateLine}` : '',
     scene ? `【场景与光线】${scene.name}（${scene.spec}）——按场景的光影基调与时间氛围渲染，人物与环境光交互自然` : '',
-    `【镜头语言】${composition}（${shot.shotSize}）；人物位置：${shot.staging}；本帧机位相对相邻帧轻微变化（推进/偏移/景别收紧），相邻两帧不得完全同构图`,
+    `【镜头语言】${composition}（${shot.shotSize}）；${subjectScaleLine(shot.shotSize)}；人物位置：${shot.staging}；本帧机位相对相邻帧轻微变化（推进/偏移/景别收紧），相邻两帧不得完全同构图`,
     locks.length > 0 ? `【连续性锁】${locks.join('; ')} —— 逐字保持，一项不改` : '',
     shot.onScreenText?.trim() ? `【画内文字】画面中${/手机|屏幕|聊天|短信/.test(shot.onScreenText) ? '的手机/电子屏幕' : '的实体表面'}逐字显示：「${shot.onScreenText.trim()}」——文字清晰可读、无错字、无多余文字` : '',
     '【环境动态】把场景中 1-2 个自然运动元素画进画面：风吹发丝与衣摆、水面波纹、雾气流动、光斑变化、雨丝、蒸汽。',
     propLine,
-    '【光线继承】主光方向、色温、明暗对比与同镜头其他帧保持一致。',
+    cnLightLine(scene?.spec, shot.staging) ?? '【光线继承】主光方向、色温、明暗对比与同镜头其他帧保持一致。',
+    materialLine(project.style),
+    ASPECT_FRAME_LINE,
     '画质要求：细节丰富，光影真实，构图稳定横平竖直。',
   ]
     .filter(Boolean)

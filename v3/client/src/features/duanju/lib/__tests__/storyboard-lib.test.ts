@@ -377,7 +377,7 @@ describe('buildLocalVideoPrompt v2（四帧时间轴 + 人物规格 + 首尾帧�
     const p = buildLocalVideoPrompt(voiced, [], { prevEndState: '小满站在崖边回望' });
     expect(p).toContain('<Picture 1> (from [Shot 1]) is fully referenced.');
     expect(p).not.toContain('picture 2');
-    expect(p).toContain('[Continuity] opening continues naturally from the previous shot');
+    expect(p).toContain('[Continuity] Carry-over state from the previous shot');
     expect(p).toContain('小满站在崖边回望');
     expect(p).not.toContain('[Character spec]');
   });
@@ -507,11 +507,22 @@ describe('validateStoryboardIssues（A4 机检）', () => {
   });
 
   it('正常镜头零警告（无台词）', () => {
-    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '', endState: '小满站在原地握笔' })])).toEqual([]);
+    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '', endState: '小满站在原地握笔', durationSec: 6 })])).toEqual([]);
   });
 
   it('有台词的镜头标了 speaker 才零警告', () => {
-    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '快跑！', speaker: '小满', endState: '小满冲出门外' })])).toEqual([]);
+    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '快跑！', speaker: '小满', endState: '小满冲出门外', durationSec: 6 })])).toEqual([]);
+  });
+
+  it('裸情绪词 / 必崩运镜 / 缺时长（2026-12-08 机检扩展）', () => {
+    const issues = validateStoryboardIssues([
+      makeShot({ index: 1, gridParts: ['她震惊地看着他，' + 'x'.repeat(30)], endState: '定格', durationSec: 6 }),
+      makeShot({ index: 2, cameraMove: '360度环绕', gridParts: ['x'.repeat(50)], endState: '定格', durationSec: 6 }),
+      makeShot({ index: 3, gridParts: ['x'.repeat(50)], endState: '定格' }),
+    ]);
+    expect(issues.some((i) => i.includes('S1 含裸情绪词'))).toBe(true);
+    expect(issues.some((i) => i.includes('S2 运镜「360度环绕」'))).toBe(true);
+    expect(issues.some((i) => i.includes('S3 未标时长'))).toBe(true);
   });
 });
 
