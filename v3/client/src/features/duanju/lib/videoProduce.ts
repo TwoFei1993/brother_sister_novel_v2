@@ -114,11 +114,13 @@ export async function produceShotVideo(
     .filter((c): c is NonNullable<typeof c> => !!c)
     .map((c) => ({ name: c.name, profile: c.profile, lockPhrase: c.lockPhrase }));
   const prev = project.shots.find((s) => s.episodeId === shot.episodeId && s.index === shot.index - 1);
+  const shotScene = shot.sceneId ? project.scenes.find((s) => s.id === shot.sceneId) : undefined;
   let prompt = buildLocalVideoPrompt(shot, chars, {
     hasLastFrame: lastFrameBlob !== null,
     prevEndState: prev?.endState,
     textToVideo: frameBlob === null,
     styleGuard: styleGuardOf(project.style),
+    sceneSpec: shotScene?.spec,
   });
   // P2 注入：按集生效的角色状态 + 关键道具文字锚点（与帧 prompt 同源）
   const epIdx = episodeIndexOf(shot, project);
@@ -148,6 +150,9 @@ export async function produceShotVideo(
 
 /** 每帧生成耗时估算（秒/帧，实测：high 73帧≈4min、standard 减半、draft 再减半）——快赢 5：时长→预计耗时 */
 const SEC_PER_FRAME: Record<VideoQualityPreset, number> = { high: 3.3, standard: 1.8, draft: 1.0 };
+
+export { MAX_SEGMENT_SEC, splitShotSegments } from './prompts/prompts-video';
+export type { ShotSegment } from './prompts/prompts-video';
 
 /** 本地生成预计耗时（分钟，含超分 +1~3min 余量归入取整）；仅提示用，不承诺精确 */
 export function estimateVideoMinutes(sec: number, quality: VideoQualityPreset = 'high'): number {

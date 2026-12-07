@@ -507,11 +507,11 @@ describe('validateStoryboardIssues（A4 机检）', () => {
   });
 
   it('正常镜头零警告（无台词）', () => {
-    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '' })])).toEqual([]);
+    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '', endState: '小满站在原地握笔' })])).toEqual([]);
   });
 
   it('有台词的镜头标了 speaker 才零警告', () => {
-    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '快跑！', speaker: '小满' })])).toEqual([]);
+    expect(validateStoryboardIssues([makeShot({ gridParts: ['x'.repeat(50)], dialog: '快跑！', speaker: '小满', endState: '小满冲出门外' })])).toEqual([]);
   });
 });
 

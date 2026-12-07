@@ -24,6 +24,34 @@ const CAMERA_QUANTIFY: Record<string, string> = {
 
 const quantifyCamera = (move: string): string => CAMERA_QUANTIFY[move] ?? `camera: ${move}`;
 
+/** 视角斜角（官方 skill camera-specs-15rules 空间铁律）：中景/全景 30-60 度斜角建纵深，禁 90 度正侧面街机感 */
+const obliqueAngleOf = (shotSize: string): string =>
+  shotSize === '中景' || shotSize === '全景'
+    ? ', filmed from a 30-60-degree oblique angle for depth rather than a flat side-on view'
+    : '';
+
+/** 灯光行（官方 skill lighting-and-antifake）：从场景/站位描述推断光源，输出「物理来源 + 方向 + 阴影漫反射」。
+ *  具体光源优先于泛化（烛火/霓虹/灯管先于窗光/夜灯）；推断不出光源就不注入（不发明）。
+ *  日景防冷光转译：冷白光/冰蓝光 → 低饱和影调 + 青灰漫射阴影 + 逆光轮廓光。 */
+const LIGHT_SOURCES: Array<[RegExp, string]> = [
+  [/水晶|吊灯|宴会厅/, 'crystal chandelier light from above, with warm reflections on glass and skin'],
+  [/烛/, 'a single candle flame close by, warm and flickering'],
+  [/霓虹/, 'neon sign reflections from outside the window, tinting one side of the frame'],
+  [/荧光灯|灯管/, 'overhead white fluorescent tubes, flat and institutional'],
+  [/屏幕|手机光/, 'the cold glow of the phone screen, close to the face'],
+  [/窗|天光|白天/, 'overcast daylight through the window panes, falling in from one side'],
+  [/夜|晚|台灯|室内/, 'warm tungsten lamplight from one side of the room'],
+];
+const COLD_LIGHT_RE = /(冷白光|冰冷蓝光|刺眼冷光|cold white light|icy blue light)/g;
+const COLD_LIGHT_FIX = 'a low-saturation grade with cool-grey diffuse shadows and a backlit rim light';
+
+export function lightingLine(sceneSpec?: string, staging?: string): string | null {
+  const text = `${sceneSpec ?? ''} ${staging ?? ''}`.replace(COLD_LIGHT_RE, COLD_LIGHT_FIX);
+  const hit = LIGHT_SOURCES.find(([re]) => re.test(text));
+  if (!hit) return null;
+  return `The only light source is ${hit[1]}; shadows fall in soft cool-grey diffusion, never pitch black.`;
+}
+
 /** 画风 → t2v 媒介守护句（P0-6：H3 文生偏真人实拍，动漫项目必须首句声明非实拍） */
 const STYLE_GUARD: Record<string, string> = {
   动漫风: 'A 2D hand-drawn anime animation',
@@ -48,6 +76,25 @@ const SHOT_SIZE_EN: Record<string, string> = {
   近景: 'medium close-up',
   特写: 'close-up',
 };
+
+/** 打斗动作检测（含任意战斗动词/特效名词即视为打斗镜，注入动作过程纪律句） */
+const FIGHT_RE = /斩|刺|劈|挥剑|出剑|拔剑|横扫|挑剑|踢|拳|挡|击|砍|格挡|闪避|剑光|电弧|锁链|气带|光盾|魂火|爆开/;
+
+/** 打斗镜动作过程句（社区实战：蓄力→接触→反作用完整弧 + 冲击帧语言；概括词画不出，单次接触才画得出） */
+const FIGHT_MOTION_LINE =
+  'Every strike shows its full arc — the wind-up, the exact contact moment and the recoil; each impact lands as one clear beat, with sparks, debris and dust bursting outward from the clash point while the struck side is forced half a step back.';
+
+/** 对白分句/说话人拆分（drama-skills 协议）：dialog 用「；」分句、speaker 用「、」分名一一配对。
+ *  句数多于名字时多余句子归最后一名；名字多于句子时多余说话人闭嘴。 */
+function splitDialogSpeakers(dialog: string, speaker: string): Array<{ name: string; line: string }> {
+  const lines = dialog.split('；').map((s) => s.trim()).filter(Boolean);
+  const names = speaker.split(/[、,，]/).map((s) => s.trim()).filter(Boolean);
+  if (lines.length === 0) return [];
+  return lines.map((line, i) => ({
+    line,
+    name: names[Math.min(i, names.length - 1)] ?? '',
+  }));
+}
 
 /** 秒 → 官方 MM:SS.mmm 时刻（时间推进用，如 00:02.000） */
 const mmss = (v: number): string => {
@@ -79,7 +126,7 @@ export function frameTimeline(durationSec: number, partCount: number): Array<[nu
 export function buildLocalVideoPrompt(
   shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize'>,
   chars: Pick<DuanjuCharacter, 'name' | 'profile' | 'lockPhrase'>[] = [],
-  opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string } = {},
+  opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string; sceneSpec?: string } = {},
 ): string {
   const duration = shot.durationSec ?? 5;
   const parts = shot.gridParts.length > 0 ? shot.gridParts : [`${shot.actionStart} → ${shot.actionEnd}`];
@@ -116,7 +163,12 @@ export function buildLocalVideoPrompt(
   narrative.push(
     `[Shot 1] ${sizeEn} shot opening exactly as <Picture 1> — the subjects' appearance, outfits, positions and the scene stay identical to the reference picture throughout.`,
   );
-  narrative.push(`The camera ${quantifyCamera(shot.cameraMove || '固定')}${shot.staging ? `, ${shot.staging}` : ''}.`);
+  narrative.push(`The camera ${quantifyCamera(shot.cameraMove || '固定')}${obliqueAngleOf(shot.shotSize ?? '')}${shot.staging ? `, ${shot.staging}` : ''}.`);
+  const light = lightingLine(opts.sceneSpec, shot.staging);
+  if (light) narrative.push(light);
+  if (FIGHT_RE.test(parts.join(' ') + (shot.actionStart ?? '') + (shot.actionEnd ?? ''))) {
+    narrative.push(FIGHT_MOTION_LINE);
+  }
   parts.forEach((p, i) => {
     narrative.push(
       i === 0
@@ -127,16 +179,24 @@ export function buildLocalVideoPrompt(
   if (opts.hasLastFrame) {
     narrative.push('The shot ends by arriving exactly at the pose, spacing and composition of <Picture 2>.');
   }
-  // 对白（官方说话人协议）：(S1) + 可见口型 + 自然停顿；同框闭嘴（v3 保留）
+  // 对白（drama-skills 说话人协议）：dialog 分句、speaker 拆名一一配对；同名复用同一 (Sx) ID；
+  // 每人 <d> 外交代画内口型与自然停顿；未说话的出场角色显式闭嘴（防口型误落）
   if (shot.dialog) {
-    const speaker = shot.speaker?.trim() || chars[0]?.name || '';
-    if (speaker) {
-      narrative.push(
-        `${speaker} (S1), on-screen and visibly articulating the words, speaks after a brief natural pause from the opening state: <d>[Chinese] ${shot.dialog}</d>`,
-      );
-      const others = chars.map((c) => c.name).filter((n) => n && n !== speaker);
-      if (others.length > 0) {
-        narrative.push(`${others.join(' and ')} ${others.length > 1 ? 'do' : 'does'} not speak; ${others.length > 1 ? 'their' : 'their'} lips remain completely closed throughout.`);
+    const pairs = splitDialogSpeakers(shot.dialog, shot.speaker?.trim() || chars[0]?.name || '');
+    if (pairs.length > 0 && pairs.every((p) => p.name)) {
+      const ids = new Map<string, string>();
+      const idOf = (n: string): string => {
+        if (!ids.has(n)) ids.set(n, `(S${ids.size + 1})`);
+        return ids.get(n)!;
+      };
+      for (const p of pairs) {
+        narrative.push(
+          `${p.name} ${idOf(p.name)}, on-screen and visibly articulating the words, speaks after a brief natural pause from the opening state: <d>[Chinese] ${p.line}</d>`,
+        );
+      }
+      const silent = chars.map((c) => c.name).filter((n) => n && !ids.has(n));
+      if (silent.length > 0) {
+        narrative.push(`${silent.join(' and ')} ${silent.length > 1 ? 'do' : 'does'} not speak; their lips remain completely closed throughout.`);
       }
     } else {
       narrative.push(`<d>[Chinese] ${shot.dialog}</d>`);
@@ -155,6 +215,78 @@ export function buildLocalVideoPrompt(
   lines.push(`overall_soundscape: ${DEFAULT_AUDIO}.`);
   lines.push(`non_diegetic_music: N/A`);
   return lines.join('\n');
+}
+
+// ---------- 超长镜头拆段（2026-11-20 定稿：>8s 引擎确定性崩溃的绕行；F2 分镜图衔接方案） ----------
+
+/** 单段安全上限：192 帧（8s）全过，277 帧（11s）三连崩引擎（12G 卡激活上限，实测数据） */
+export const MAX_SEGMENT_SEC = 8;
+
+export interface ShotSegment {
+  /** 子镜头：时长/gridParts/起落势按段重写；台词按字数均衡分配到段（drama-skills 对白预算） */
+  shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize'>;
+  /**
+   * 本段首帧来源：
+   * - 0..n = 第几张分镜帧（0-based，design-frame 策略）
+   * - -1 = 用上一段实际视频的尾帧（tail-frame 策略；drama-skills VID-20 接力链双输入——
+   *   执行层用 ffmpeg -sseof -0.1 从前段 mp4 抽末帧，不得用分镜帧冒充）
+   */
+  frameIdx: number;
+}
+
+export interface SplitOptions {
+  /**
+   * tail-frame（默认）：镜内拆段是同一连续动作被时长逼拆 = 接力链——段间用实际尾帧续接，视觉连续 100%；
+   * design-frame：F2 分镜图方案——画质高、误差隔离，但有段间跳变，适合「重新起链」场景（换景别/正反打本来就要切）。
+   */
+  strategy?: 'tail-frame' | 'design-frame';
+}
+
+/**
+ * 超长镜头拆段：durationSec > 8 按分镜帧均分成多段（最多 3 段，镜头上限 15s）。
+ * 每段独立 i2v 生成 → 误差不跨段累积；终态为 flf2v 双帧锚定（段间共享设计帧）。
+ */
+export function splitShotSegments(
+  shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize' | 'frames'>,
+  opts: SplitOptions = {},
+): ShotSegment[] {
+  const dur = shot.durationSec ?? 5;
+  if (dur <= MAX_SEGMENT_SEC) return [{ shot, frameIdx: 0 }];
+  const segCount = Math.min(3, Math.ceil(dur / MAX_SEGMENT_SEC));
+  const parts = shot.gridParts.length > 0 ? shot.gridParts : [shot.actionStart, shot.actionEnd];
+  const frameCount = Math.max(1, shot.frames?.length ?? 1);
+  // 对白按字数均衡分句到段（drama-skills 对白预算：全部塞首段必超 4 字/秒容量——S9 教训）
+  const pairs = splitDialogSpeakers(shot.dialog ?? '', shot.speaker ?? '');
+  const totalChars = pairs.reduce((acc, p) => acc + p.line.length, 0);
+  const segPairs: Array<Array<{ name: string; line: string }>> = Array.from({ length: segCount }, () => []);
+  let bi = 0;
+  let used = 0;
+  for (const p of pairs) {
+    segPairs[bi]!.push(p);
+    used += p.line.length;
+    if (bi < segCount - 1 && used >= (totalChars * (bi + 1)) / segCount) bi += 1;
+  }
+  return Array.from({ length: segCount }, (_, i) => {
+    // 小数均分切片：4 格 3 段 → 1+2+1（整数 ceil 切片会产生空段）
+    const per = parts.length / segCount;
+    const segParts = parts.slice(Math.round(i * per), Math.round((i + 1) * per));
+    const first = segParts[0] ?? shot.actionStart;
+    const last = segParts[segParts.length - 1] ?? shot.actionEnd;
+    const evenDur = Math.round(dur / segCount);
+    const segDur = i === segCount - 1 ? Math.max(3, dur - evenDur * (segCount - 1)) : evenDur;
+    return {
+      shot: {
+        ...shot,
+        durationSec: segDur,
+        gridParts: segParts,
+        actionStart: first,
+        actionEnd: last,
+        dialog: segPairs[i]!.map((p) => p.line).join('；'),
+        speaker: segPairs[i]!.map((p) => p.name).join('、'),
+      },
+      frameIdx: (opts.strategy ?? 'tail-frame') === 'design-frame' ? Math.min(i, frameCount - 1) : i === 0 ? 0 : -1,
+    };
+  });
 }
 
 // ---------- 即梦视频提示词（D8：镜头卡一键复制；快赢 4 同步 v2 精华——时间轴+尾帧路径） ----------

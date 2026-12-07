@@ -29,11 +29,19 @@ const STORYBOARD_SYSTEM = `你是短剧分镜师。把给定某集剧本拆成�
    一集 6-12 镜头；重要角色同框不超过 3 人；动作起终点可视化（写具体动作而非心理描写）。
 2. 每镜一个核心动作；动作描述按时序写：当前状态→动作发生→环境反应→动作结果；一句话只写一个变化。
    抽象情绪词（震惊/紧张/愤怒）必须换成可观察细节（瞳孔收缩/手指扣紧桌沿/下颌绷紧）；禁写「和之前一样」类元话语。
+   打斗/武打镜专项（社区实战纪律）：格与格之间写「动作过程」而非「动作结果」——写清攻击方动作、发力与身体协调
+   （重心转移/肩髋旋转/跨步进身）、接触瞬间（武器相交点/拳脚落点）与受方反应（格挡/后退/失衡），一个接触动作写满一格；
+   禁用「连斩数剑」「激烈交战」类概括词（模型画不出概括，只画得出单次接触）；
+   高潮格可写慢动作冲击帧语言：碎片与尘土向外爆开、武器带运动模糊、受方被冲击逼退半步。
 3. gridParts 四格为同一镜头连续动作的四个瞬间，每格只放一个核心动作；每格 40-80 字、写全四要素：
    谁（人物+表情情绪）｜在哪（环境与光线细节）｜做什么（具体动作与力势）｜画面感（构图与光影）——每格都要能直接当生图提示词用。
    每格停在「下一秒即将变化」的瞬间（将转身未转、手将落未落、话将出未出）——已完成的动作没有运动起点。
    转身/出画类动作：对应格画「转身进行到一半」的姿态（侧身 45-90 度、迈出一半），不画转身完成后的背面——视频模型对提示词里的转身方向不敏感，靠起始帧的朝向决定。
+   入场/登场类动作（破门冲入、推门而入、飞身进场）：第 1 格必须画「入场前」的状态（人在门外/门前/空中，将入未入），
+   禁止画「已冲入/已落地」的完成态——起始帧若已画人物在终点位置，视频又按台词要求生成入场动作，会生成第二个人物与起始帧人物叠加融合（实测 bug）。
 4. 对白写完整句；speaker 必须是 characters 里的角色名——多角色镜视频生成靠它绑定口型与声线。
+   多人分句对话的写法：dialog 用「；」分隔每句台词，speaker 用「、」按相同顺序列出每句的说话人（一句对应一个人名，同一角色可多次出现）。
+   例：dialog「青玉符只挡一击；多谢师姐」配 speaker「沈青鸾、陆惊尘」——句一沈青鸾说、句二陆惊尘说。
    对白预算：中文台词约 4 字/秒，镜头前 2 秒是开口等待——台词字数超过 (durationSec-2)*4 必须拆镜或申请更长时长，不许硬塞。
    镜头切分优先落在：一句话说完、情绪完成、视线改变、人物关系变化明确处。
 5. 同一场拆成多镜时共用一套空间逻辑：staging 以场景固定地标写方位（如「桌子左侧/门口/窗边」），
@@ -43,12 +51,25 @@ const STORYBOARD_SYSTEM = `你是短剧分镜师。把给定某集剧本拆成�
    框内装不下的人不写可见动作：要么升到全景，要么拆成反应镜。
    特效（剑气、法术、光效）每次出现都要写成可画出来的样子：形状 + 主色 + 副色 + 范围/持续（例：「青白剑光沿剑身炸开一掌宽，边缘一圈暗金火星，三步内尘土掀起」），
    不同镜头的特效形状与配色要有区别，不要整集只用同一种颜色；「光效炸裂」「气势磅礴」这类画不出来的词不写。
+   发射物/攻击物（锁链、飞剑、暗器、气浪）必须写明发射源（谁的身体部位，或画面内已命名的锚点）与飞向的目标，
+   禁止只写物体凭空出现（例：「两条黑紫锁链从右侧魏无痕掌中扑向中央沈青鸾」✓，而不是「锁链突然出现缠向沈青鸾」✗——来源不明的物体会被渲染到错误位置）。
 6. endState 是跨镜衔接锚点：写下一镜可直接以此开场的定格画面，禁用「严格继承上一镜」套话。
 7. onScreenText 只写画面内真实出现的文字（手机聊天、转账金额、招牌、纸条内容逐字抄录）；
    剧本提到「手机显示」「屏幕上写着」时必须提取，不凭空编造。
    **剧本标签透传（C2）**：剧本中出现 [画面文字]xxx[/画面文字] 标签时，xxx 逐字进 onScreenText；
    [SFX]xxx[/SFX]（音效标注）并入该镜 sound 字段（与对白声/环境音合并描述）；两标签不进动作描述与台词。
 8. hookType 标注本镜的叙事钩子；每 3 个连续镜头至少 1 个 reveal/reversal/callback，首镜与末镜必带强钩子（完播率钩）。
+9. 镜头与灯光规范（官方 skill：camera-specs-15rules + lighting-and-antifake，落进 gridParts 与 staging）：
+   视角角度——中景/全景必须 30-60 度斜角拍（建前后遮挡与纵深，禁 90 度正侧面横拍的街机感），只有近景/特写允许 90 度侧拍；
+   俯拍/仰拍要有叙事动机。景别阶梯——相邻镜头禁同景别+同机位；同一景别连续不超过 3 秒、同一运镜连续不超过 2 秒；
+   高潮前一格插极微距特写（指尖发力/眼神收缩，浅景深虚化背景）。运镜必须有叙事动机，不发明没有依据的环境变化。
+   灯光三要素（每镜 gridParts 至少一处点明）——
+   ① 光源物理来源：窗棂天光/水晶吊灯/暖黄钨丝灯/烛火/白色荧光灯管/霓虹反射/手机屏幕光（禁无来源的情绪假光与无来源棚拍白光）；
+   ② 光的方向：主光从哪个方向来、落在什么表面（湿润地面反光/金属高光/边缘光勾轮廓），全画面只有一个主光方向；
+   ③ 阴影：呈青灰或暗棕的环境漫反射色阶，禁死黑与全脸漂浮发白。
+   日景防冷光：白天场景禁「冷白光/冰冷蓝光」——要冷清肃杀氛围就转译成「低饱和度影调、青灰色自然漫射阴影、
+   背光面与高光面明暗阶梯、逆光边缘光勾轮廓」；夜景室内的冷白荧光灯管是合法物理光源（写明灯管即可）。
+   竖屏 9:16 构图：主体放画面中上部、头顶留空、关键道具落在画面中带。
 好例子（同镜头第 2 格，照这个具体程度写）：
 "李薇在昏黄路灯下的湿滑巷口猛地转身，风衣下摆甩起水珠；她眉头紧锁张嘴嘶吼，握手机的手指节泛白；逆光剪影，霓虹在湿地面映出冷蓝反光。"`;
 
@@ -169,7 +190,26 @@ export function validateStoryboardIssues(shots: DuanjuShot[]): string[] {
     (s.gridParts ?? []).forEach((p, j) => {
       const len = p.length;
       if (len > 0 && (len < 20 || len > 120)) issues.push(`${tag} 第 ${j + 1} 格 ${len} 字，超出 20-120 字带宽`);
+      // 段内藏切（drama-skills 反例 E）：单格内不得藏机位跳变——连续运镜解释不了的切镜要拆成独立镜头
+      if (/切到|切至|镜头切|画面一转|切换到|镜头转到/.test(p)) {
+        issues.push(`${tag} 第 ${j + 1} 格含「切镜」描述（段内藏切）——单格是同一连续视角的瞬间，机位跳变请拆成独立镜头`);
+      }
+      // 不可执行微计量（反例 F）：厘米/度数/百分秒无法映射到画面尺度
+      if (/\d+(\.\d+)?\s*(厘米|公分|毫米|度)/.test(p) || /\d+\.\d+\s*秒/.test(p)) {
+        issues.push(`${tag} 第 ${j + 1} 格含厘米/度数/百分秒级微计量——模型无法执行，请改写为可见锚点间的相对位移与接触事实`);
+      }
     });
+    // 纯心理独白（反例 G）：全格心理词主导且无可见动作——模型会随机编造动作填空
+    const PSY = /想起|意识到|回忆起|下定决心|心中|内心|暗想/;
+    const ACT = /走|跑|站|坐|抬|放|推|拉|转|握|按|看|盯|转身|伸手|迈|停|举|挥|斩|刺|递|接|挡|躲|退|冲|逃|喊|说|开口/;
+    const partsAll = s.gridParts ?? [];
+    if (partsAll.length > 0 && partsAll.every((p) => PSY.test(p) && !ACT.test(p))) {
+      issues.push(`${tag} 四格全是心理活动描述（无可见画面事件）——请落到可见目光、接触、位移或画外音时间线`);
+    }
+    // 跨镜衔接锚缺失（VID-20）：endState 是下一镜起点一致性的唯一权威
+    if (!s.endState?.trim()) {
+      issues.push(`${tag} 缺 endState——下一镜起点一致性与续接锚依赖它，请在镜头卡补「谁+在哪+姿态+道具状态」`);
+    }
     // 对白预算（drama-skills P0-5）：H3 中文约 4.1 可发声字/秒，首帧模式开口延迟 1.3-2.4s 取 2s 中值
     const dialog = s.dialog ?? '';
     const speakable = dialog.replace(/[，。！？、…—\s,!?."'「」『』：""]+/g, '').length;
@@ -358,6 +398,11 @@ export function episodeIndexOf(shot: Pick<DuanjuShot, 'episodeId'>, project: Dua
 const FACING_LINE =
   '【朝向与视线】每名角色的身体朝向与视线落点按站位与本帧动作写清：对峙、交谈时身体朝向对方、视线落在对方身上或对方手上的物件上，不看镜头；本帧描述明确写了看向镜头才看镜头。';
 
+/** 服装本色锚（2026-11-20 S7 服装漂移修复：多人镜服装被场景特效语义带偏——月白裙被「黑紫锁链」氛围染黑）。
+ * 防御性正向表述：把「服装颜色与场景特效颜色相互独立」写成可执行指令。 */
+const OUTFIT_ANCHOR =
+  '服装的颜色、款式与配饰严格保持角色档案原样；服装本色独立于场景光效与特效颜色——深色特效（黑紫气/黑潮）与冷光环境都不得改变服装本来的颜色。';
+
 /** 单帧生图 prompt v2（2026-11-14 生图对比学习升级）：
  *  普通模式增「未完成瞬间 + 恰好 N 名 + 相邻帧机位微变化 + 光线继承 + 环境动态」；
  *  refMode 改动词式第一句（改图模型只听第一句）+ 逐项保留清单 + 手部细节句（工作流 2026.11.4 实测句式） */
@@ -410,8 +455,8 @@ export function buildFramePrompt(
       `【画面内容】${desc}——只画这一个动作瞬间。`,
       chars.length > 0
         ? duo
-          ? `【人物保持】${duo.aName}的长相五官与发型严格依图1、${duo.bName}的长相五官与发型严格依图2，两人的体型服装与身姿完全一致，一项都不改。${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
-          : `【人物保持】${boundNames}的长相五官与发型${opts.triRef ? '（严格依图1）' : ''}、体型服装与身姿${opts.triRef ? `（严格依${bodyImg}）` : ''}完全一致，一项都不改。${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
+          ? `【人物保持】${duo.aName}的长相五官与发型严格依图1、${duo.bName}的长相五官与发型严格依图2，两人的体型服装与身姿完全一致，一项都不改。${OUTFIT_ANCHOR}${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
+          : `【人物保持】${boundNames}的长相五官与发型${opts.triRef ? '（严格依图1）' : ''}、体型服装与身姿${opts.triRef ? `（严格依${bodyImg}）` : ''}完全一致，一项都不改。${OUTFIT_ANCHOR}${exactN}${outfitLine ? `\n【服装】${outfitLine}` : ''}`
         : '',
       unbound.length > 0
         ? `【无参考图的角色】${unbound.map((c) => `${c.name}（${c.profile}）`).join('；')}——没有参考图，只按这段文字画长相、发型与服装，逐项照写，不要与参考图中的人物混搭。`
@@ -430,7 +475,7 @@ export function buildFramePrompt(
       .join('\n') + sig;
   }
   const charsLine = chars.length > 0
-    ? `【出场人物】${chars.map((c) => `${c.name}（${c.profile}${c.currentOutfit ? `，身穿${c.currentOutfit}` : ''}）`).join('；')}——与同镜头其他帧同一人物形象完全一致。${exactN}`
+    ? `【出场人物】${chars.map((c) => `${c.name}（${c.profile}${c.currentOutfit ? `，身穿${c.currentOutfit}` : ''}）`).join('；')}——与同镜头其他帧同一人物形象完全一致。${OUTFIT_ANCHOR}${exactN}`
     : '【无人物】纯场景帧';
   return [
     `${stylePrefix(project.style)}，电影感单帧分镜图（同一镜头连续动作第 ${frameIndex}/4 帧）`,
@@ -448,4 +493,82 @@ export function buildFramePrompt(
   ]
     .filter(Boolean)
     .join('\n') + sig;
+}
+
+// ---------- LLM 八项证据审查（drama-skills review-and-fixtures；机检通过后的人工级审查） ----------
+
+const REVIEW_SYSTEM = `你是视频提示词审查员。按八项证据逐项审查给定镜头（每项必须引用分镜数据中的短引文作为证据，不靠数字数或动词个数判错）：
+1. 起点一致：第一动作能否从上一镜 endState/镜头起点自然接上？
+2. 动作与表演：人物、方向、接触、触发、处理、选择与落点是否可见且符合人物目标？
+3. 时长负荷：时长内能否演完故事动作、对白与反应？
+4. 摄影机与环境：运镜是否有叙事动机？是否只动了有依据的环境、未发明天气或事件？
+5. 对白与声音：逐字台词、说话人与声音策略是否保持？
+6. 终点与边界：运动终点是否逐项等于分镜终点？是否偷改时长或单镜藏切？
+7. 分段与容器：四格是否同一连续视角、并集覆盖全镜时长？
+8. 精简与纯净度：参考帧已承载的外观是否去重？是否只剩交付内容？
+只输出 JSON 数组（无 markdown 无解释），每项问题：
+{"severity":"blocker 或 warn","dimension":"八项之一","quote":"分镜数据中的短引文","impact":"对生成质量的影响","fix":"具体修订建议"}
+无问题输出 []。`;
+
+export function buildReviewMessages(
+  shot: DuanjuShot,
+  project: Pick<DuanjuProject, 'characters' | 'scenes' | 'style'>,
+  prevShot?: Pick<DuanjuShot, 'index' | 'endState'>,
+): GenerateMessage[] {
+  const charList = project.characters.map((c) => `- ${c.name}：${c.profile}`).join('\n') || '（无角色清单）';
+  const scene = shot.sceneId ? project.scenes.find((sc) => sc.id === shot.sceneId) : undefined;
+  const shotJson = JSON.stringify(
+    {
+      index: shot.index, shotSize: shot.shotSize, cameraMove: shot.cameraMove,
+      actionStart: shot.actionStart, actionEnd: shot.actionEnd, staging: shot.staging,
+      dialog: shot.dialog, speaker: shot.speaker, onScreenText: shot.onScreenText,
+      durationSec: shot.durationSec, gridParts: shot.gridParts, endState: shot.endState,
+    },
+    null,
+    1,
+  );
+  return [
+    { role: 'system', content: REVIEW_SYSTEM },
+    {
+      role: 'user',
+      content: [
+        prevShot ? `上一镜 S${prevShot.index} endState：${prevShot.endState}` : '（本镜为集内首镜，无上一镜）',
+        scene ? `场景：${scene.name}（${scene.spec}）` : '（无场景绑定）',
+        `角色清单：\n${charList}`,
+        `画风：${project.style}`,
+        `本镜分镜数据：\n${shotJson}`,
+      ].join('\n\n'),
+    },
+  ];
+}
+
+export interface ReviewIssue {
+  severity: 'blocker' | 'warn';
+  dimension: string;
+  quote: string;
+  impact: string;
+  fix: string;
+}
+
+/** 解析 LLM 审查输出（容错：剥 markdown 围栏、截取首个 JSON 数组；非法输出返回空并带 raw 便于调试） */
+export function parseReviewOutput(raw: string): { issues: ReviewIssue[]; ok: boolean } {
+  let text = raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start < 0 || end <= start) return { issues: [], ok: false };
+  try {
+    const arr = JSON.parse(text.slice(start, end + 1)) as unknown[];
+    const issues = arr
+      .filter((v): v is Record<string, unknown> => typeof v === 'object' && v !== null)
+      .map((v): ReviewIssue => ({
+        severity: v.severity === 'blocker' ? 'blocker' : 'warn',
+        dimension: String(v.dimension ?? ''),
+        quote: String(v.quote ?? ''),
+        impact: String(v.impact ?? ''),
+        fix: String(v.fix ?? ''),
+      }));
+    return { issues, ok: true };
+  } catch {
+    return { issues: [], ok: false };
+  }
 }

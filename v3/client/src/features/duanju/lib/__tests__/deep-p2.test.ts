@@ -11,6 +11,7 @@ import {
   validateStoryboardIssues,
 } from '../prompts/prompts-storyboard';
 import { buildLocalVideoPrompt, styleGuardOf } from '../prompts/prompts-video';
+import { MAX_SEGMENT_SEC, splitShotSegments } from '../videoProduce';
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 
 const NOW = 1700000000000;
@@ -313,5 +314,105 @@ describe('buildFramePrompt 状态/道具/画内文字注入', () => {
     expect(p).toContain('旧怀表（黄铜壳链绳磨白）');
     expect(p).toContain('silver hair');
     expect(p).toContain('「402」');
+  });
+});
+
+
+// ---------- 超长镜头拆段（>8s 确定性崩引擎的绕行；F2 分镜图衔接方案） ----------
+
+describe('splitShotSegments', () => {
+  const four = ['F1描述', 'F2描述', 'F3描述', 'F4描述'];
+  const frames = [{ path: 'f1.png' }, { path: 'f2.png' }, { path: 'f3.png' }, { path: 'f4.png' }] as never[];
+
+  it('≤8s 单段原样返回（不拆）', () => {
+    const shot = makeShot({ gridParts: [...four], durationSec: 8, frames });
+    const segs = splitShotSegments(shot);
+    expect(segs).toHaveLength(1);
+    expect(segs[0]!.frameIdx).toBe(0);
+    expect(segs[0]!.shot.dialog).toBe(shot.dialog);
+  });
+
+  it('11s 拆 2 段：gridParts 2+2、时长 6+5（S9 口径）；默认 tail-frame 策略段2 frameIdx=-1', () => {
+    const shot = makeShot({ gridParts: [...four], durationSec: 11, frames });
+    const segs = splitShotSegments(shot);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]!.shot.gridParts).toEqual(['F1描述', 'F2描述']);
+    expect(segs[1]!.shot.gridParts).toEqual(['F3描述', 'F4描述']);
+    expect(segs[0]!.shot.durationSec).toBe(6);
+    expect(segs[1]!.shot.durationSec).toBe(5);
+    expect(segs[0]!.frameIdx).toBe(0);
+    expect(segs[1]!.frameIdx).toBe(-1); // tail-frame：段2 用前段实际尾帧（执行层抽帧）
+    const design = splitShotSegments(shot, { strategy: 'design-frame' });
+    expect(design[0]!.frameIdx).toBe(0);
+    expect(design[1]!.frameIdx).toBe(1); // design-frame：F2 分镜图方案
+  });
+
+  it('台词与说话人只保留在第一段（口型绑定段时长）', () => {
+    const shot = makeShot({ gridParts: [...four], durationSec: 10, dialog: '不可能！祖剑怎会认你', speaker: '魏无痕', frames });
+    const segs = splitShotSegments(shot);
+    expect(segs[0]!.shot.dialog).toBe('不可能！祖剑怎会认你');
+    expect(segs[1]!.shot.dialog).toBe('');
+    expect(segs[1]!.shot.speaker).toBe('');
+  });
+
+  it('段数封顶 3（17s 镜头 → 3 段 6/6/5）；4 格均分 1+2+1 无空段；frameIdx 钳到 frames 长度内', () => {
+    const shortFrames = [{ path: 'only.png' }] as never[];
+    const shot = makeShot({ gridParts: [...four], durationSec: 17, frames: shortFrames });
+    const segs = splitShotSegments(shot);
+    expect(segs).toHaveLength(3);
+    expect(segs.map((sg) => sg.shot.durationSec)).toEqual([6, 6, 5]);
+    expect(segs.map((sg) => sg.shot.gridParts)).toEqual([['F1描述'], ['F2描述', 'F3描述'], ['F4描述']]);
+    expect(segs.every((sg) => sg.shot.durationSec! <= MAX_SEGMENT_SEC)).toBe(true);
+    expect(segs.every((sg) => sg.shot.gridParts.length > 0)).toBe(true);
+    const designSegs = splitShotSegments(shot, { strategy: 'design-frame' });
+    expect(designSegs[1]!.frameIdx).toBe(0); // 只有 1 张帧 → 全段钳 0
+    expect(designSegs[2]!.frameIdx).toBe(0);
+  });
+
+  it('gridParts 为空时 fallback 起落势两段', () => {
+    const shot = makeShot({ gridParts: [], durationSec: 10, actionStart: '起势', actionEnd: '落势' });
+    const segs = splitShotSegments(shot);
+    expect(segs).toHaveLength(2);
+    expect(segs[0]!.shot.gridParts.length).toBeGreaterThan(0);
+    expect(segs[1]!.shot.actionStart).toBeTruthy();
+  });
+
+  it('多人分句对白：dialog 分句与 speaker 拆名一一配对，各自 (S1)(S2)，无矛盾闭嘴句', () => {
+    const p = buildLocalVideoPrompt(
+      makeShot({ gridParts: [...four], durationSec: 8, dialog: '青玉符只挡一击；多谢师姐', speaker: '沈青鸾、陆惊尘' }),
+      [{ ...baseChar('c1', '沈青鸾') }, { ...baseChar('c2', '陆惊尘') }],
+    );
+    expect(p).toContain('沈青鸾 (S1)');
+    expect(p).toContain('<d>[Chinese] 青玉符只挡一击</d>');
+    expect(p).toContain('陆惊尘 (S2)');
+    expect(p).toContain('<d>[Chinese] 多谢师姐</d>');
+    expect(p).not.toContain('do not speak');
+    expect(p).not.toContain('does not speak');
+  });
+
+  it('同一角色多句发言复用同一 (Sx) ID；未出场对白的名外角色闭嘴', () => {
+    const p = buildLocalVideoPrompt(
+      makeShot({ gridParts: [...four], durationSec: 11, dialog: '不可能！祖剑怎会认你；血印已碎，你阴谋败露；祖剑只是第一道锁！', speaker: '魏无痕、陆惊尘、魏无痕' }),
+      [{ ...baseChar('c1', '魏无痕') }, { ...baseChar('c2', '陆惊尘') }, { ...baseChar('c3', '沈青鸾') }],
+    );
+    expect(p).toContain('魏无痕 (S1)');
+    expect(p).toContain('陆惊尘 (S2)');
+    expect(p.match(/魏无痕 \(S1\)/g)?.length).toBe(2);
+    expect(p).toContain('<d>[Chinese] 祖剑只是第一道锁！</d>');
+    expect(p).toContain('沈青鸾 does not speak');
+  });
+
+  it('拆段对白按字数均衡分配到段（不再全塞首段）', () => {
+    const shot = makeShot({
+      gridParts: [...four], durationSec: 11, frames: [{ path: 'f1.png' }, { path: 'f2.png' }] as never[],
+      dialog: '不可能！祖剑怎会认你；血印已碎，你阴谋败露；祖剑只是第一道锁！', speaker: '魏无痕、陆惊尘、魏无痕',
+    });
+    const segs = splitShotSegments(shot);
+    expect(segs[0]!.shot.dialog).toContain('不可能！祖剑怎会认你');
+    expect(segs[1]!.shot.dialog).toContain('祖剑只是第一道锁！');
+    expect(segs[0]!.shot.dialog).not.toBe('');
+    expect(segs[1]!.shot.dialog).not.toBe('');
+    expect(segs[0]!.shot.speaker).not.toBe('');
+    expect(segs[1]!.shot.speaker).not.toBe('');
   });
 });
