@@ -336,11 +336,13 @@ export function frameSceneImage(shot: DuanjuShot, project: DuanjuProject): strin
   return imgs.length > 0 ? imgs[imgs.length - 1].path : undefined;
 }
 
-/** 正面全身单图路径（三参考档 image2——锁身体/服装）：归档时 prompt 带【正面全身】前缀标记。 */
+/** 正面全身单图路径（三参考档 image2——锁身体/服装）：归档时 prompt 带【正面全身】前缀标记。
+ *  取**最新**的一张（重出设定图会追加新图；取最早的会一直用旧画风的图，脸与身体画风割裂）。 */
 export function frameBodyRefImage(shot: DuanjuShot, project: DuanjuProject): string | undefined {
   for (const cid of shot.characterIds) {
     const c = project.characters.find((x) => x.id === cid);
-    const img = c?.sheetImages.find((i) => i.prompt.startsWith('【正面全身】'));
+    const bodies = c?.sheetImages.filter((i) => i.prompt.startsWith('【正面全身】')) ?? [];
+    const img = bodies[bodies.length - 1];
     if (img) return img.path;
   }
   return undefined;

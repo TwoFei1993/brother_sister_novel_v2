@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { anchorPortraitPrompt, characterSheetPrompt, propImagePrompt, qualityLine, styleLock } from '../prompts/prompts-image';
 import { sceneImagePrompt } from '../prompts/prompts-scene';
-import { buildFramePrompt, buildGridPrompt } from '../prompts/prompts-storyboard';
+import { buildFramePrompt, buildGridPrompt, frameBodyRefImage } from '../prompts/prompts-storyboard';
 import type { DuanjuProject, DuanjuShot } from '@shared/duanju';
 
 const shot = {
@@ -60,6 +60,23 @@ describe('画风锁：每种出图提示词都带', () => {
     const out = sceneImagePrompt('国漫', '僧舍客房', '石墙木梁，窗下旧木榻');
     expect(out).not.toContain('沙发');
     expect(out).not.toContain('路灯');
+  });
+
+  it('三参考的身体参考图取最新一张【正面全身】（重出设定图后不再用旧画风那张）', () => {
+    const img = (id: string, path: string, prompt: string) => ({ id, path, prompt }) as never;
+    const p = {
+      ...project('国漫'),
+      characters: [{
+        id: 'c1', name: '甲', profile: '乙', updatedAt: 1, refImageId: null,
+        sheetImages: [
+          img('1', 'old-body.png', '【正面全身】旧'),
+          img('2', 'new-portrait.png', '新特写'),
+          img('3', 'new-body.png', '【正面全身】新'),
+        ],
+      }],
+    } as unknown as DuanjuProject;
+    const s = { ...shot, characterIds: ['c1'] } as DuanjuShot;
+    expect(frameBodyRefImage(s, p)).toBe('new-body.png');
   });
 
   it('国漫画风层不再是泛泛一句，明确二维线稿', () => {
