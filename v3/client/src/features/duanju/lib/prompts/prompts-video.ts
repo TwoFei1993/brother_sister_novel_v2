@@ -13,6 +13,7 @@
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
 import { applyVoiceFixes, type VoiceFix } from './prompts-voice-fix';
+import { FIGHT_RE, FIGHT_SOUNDSCAPE, fighterAnchorLine, fightNarrativeLines } from './prompts-video-fight';
 
 /** 运镜量化映射（v4 官方三维度词表）：类型 + 幅度 + 速度 → 自然英语镜头语言 */
 const CAMERA_QUANTIFY: Record<string, string> = {
@@ -51,7 +52,7 @@ export function lightingLine(sceneSpec?: string, staging?: string): string | nul
   const text = `${sceneSpec ?? ''} ${staging ?? ''}`.replace(COLD_LIGHT_RE, COLD_LIGHT_FIX);
   const hit = LIGHT_SOURCES.find(([re]) => re.test(text));
   if (!hit) return null;
-  return `The only light source is ${hit[1]}; shadows fall in soft cool-grey diffusion, never pitch black.`;
+  return `The only light source is ${hit[1]}; shadows fall in soft cool-grey diffusion and keep readable detail.`;
 }
 
 /** 画风 → t2v 媒介守护句（P0-6：H3 文生偏真人实拍，动漫项目必须首句声明非实拍） */
@@ -79,12 +80,6 @@ const SHOT_SIZE_EN: Record<string, string> = {
   特写: 'close-up',
 };
 
-/** 打斗动作检测（含任意战斗动词/特效名词即视为打斗镜，注入动作过程纪律句） */
-const FIGHT_RE = /斩|刺|劈|挥剑|出剑|拔剑|横扫|挑剑|踢|拳|挡|击|砍|格挡|闪避|剑光|电弧|锁链|气带|光盾|魂火|爆开/;
-
-/** 打斗镜动作过程句（社区实战：蓄力→接触→反作用完整弧 + 冲击帧语言；概括词画不出，单次接触才画得出） */
-const FIGHT_MOTION_LINE =
-  'Every strike shows its full arc — the wind-up, the exact contact moment and the recoil; each impact lands as one clear beat, with sparks, debris and dust bursting outward from the clash point while the struck side is forced half a step back.';
 
 /** 对白分句/说话人拆分（drama-skills 协议）：dialog 用「；」分句、speaker 用「、」分名一一配对。
  *  句数多于名字时多余句子归最后一名；名字多于句子时多余说话人闭嘴。 */
@@ -127,7 +122,7 @@ export function frameTimeline(durationSec: number, partCount: number): Array<[nu
  */
 export function buildLocalVideoPrompt(
   shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize'>,
-  chars: Pick<DuanjuCharacter, 'name' | 'profile' | 'lockPhrase'>[] = [],
+  chars: Pick<DuanjuCharacter, 'name' | 'profile' | 'lockPhrase'>[] & Array<{ identityMark?: string }> = [],
   opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string; sceneSpec?: string; voiceFixes?: readonly VoiceFix[] } = {},
 ): string {
   /** 台词进 <d> 前做读音修正（同音字替换 + 数字转汉字）；字幕/剧本里的原文不变 */
@@ -140,7 +135,7 @@ export function buildLocalVideoPrompt(
 
   // t2v 画风守护（官方：T2VA 无对齐指令、直接进核心字段——守护句作全文第一行）
   if (opts.textToVideo && opts.styleGuard) {
-    lines.push(`${opts.styleGuard}, not live-action, not photographed, no real actors.`);
+    lines.push(`${opts.styleGuard} throughout.`);
   }
   // v4 首行对齐指令（官方精确句式）：i2v 锚首帧 / flf2v 首尾双锚（时刻两位小数）
   lines.push(
@@ -171,8 +166,11 @@ export function buildLocalVideoPrompt(
   narrative.push(`The camera ${quantifyCamera(sanitizeCameraMove(shot.cameraMove || '固定'))}${obliqueAngleOf(shot.shotSize ?? '')}${shot.staging ? `, ${shot.staging}` : ''}.`);
   const light = lightingLine(opts.sceneSpec, shot.staging);
   if (light) narrative.push(light);
-  if (FIGHT_RE.test(parts.join(' ') + (shot.actionStart ?? '') + (shot.actionEnd ?? ''))) {
-    narrative.push(FIGHT_MOTION_LINE);
+  const isFight = FIGHT_RE.test(parts.join(' ') + (shot.actionStart ?? '') + (shot.actionEnd ?? ''));
+  if (isFight) {
+    narrative.push(...fightNarrativeLines());
+    const anchors = fighterAnchorLine(chars);
+    if (anchors) narrative.push(anchors);
   }
   parts.forEach((p, i) => {
     narrative.push(
@@ -201,7 +199,7 @@ export function buildLocalVideoPrompt(
       }
       const silent = chars.map((c) => c.name).filter((n) => n && !ids.has(n));
       if (silent.length > 0) {
-        narrative.push(`${silent.join(' and ')} ${silent.length > 1 ? 'do' : 'does'} not speak; their lips remain completely closed throughout.`);
+        narrative.push(`${silent.join(' and ')} ${silent.length > 1 ? 'stay' : 'stays'} silent, lips resting gently closed throughout.`);
       }
     } else {
       narrative.push(`<d>[Chinese] ${spoken(shot.dialog)}</d>`);
@@ -213,11 +211,11 @@ export function buildLocalVideoPrompt(
   const onScreen = shot.onScreenText?.trim();
   lines.push(
     onScreen
-      ? `[Text] The only on-screen text is: "${onScreen}" — rendered exactly as written on its surface; any other captions, subtitles or text overlays must never appear.`
-      : `[Text] The frame stays free of any captions, subtitles or text overlays at all times.`,
+      ? `[Text] The only on-screen text is: "${onScreen}" — rendered exactly as written on its surface, and the rest of the frame is the clean picture itself.`
+      : `[Text] The frame is the clean picture itself, showing only the scene and the people in it.`,
   );
   // 声音层（官方字段）：正向环境/动作声 + 显式无画内配乐（省略该字段 H3 会自行补乐）
-  lines.push(`overall_soundscape: ${DEFAULT_AUDIO}.`);
+  lines.push(`overall_soundscape: ${isFight ? FIGHT_SOUNDSCAPE : DEFAULT_AUDIO}.`);
   lines.push(`non_diegetic_music: N/A`);
   return lines.join('\n');
 }

@@ -112,7 +112,7 @@ export async function produceShotVideo(
   const chars = (shot.characterIds ?? [])
     .map((cid) => project.characters.find((c) => c.id === cid))
     .filter((c): c is NonNullable<typeof c> => !!c)
-    .map((c) => ({ name: c.name, profile: c.profile, lockPhrase: c.lockPhrase }));
+    .map((c) => ({ name: c.name, profile: c.profile, lockPhrase: c.lockPhrase, identityMark: c.identityMark }));
   const prev = project.shots.find((s) => s.episodeId === shot.episodeId && s.index === shot.index - 1);
   const shotScene = shot.sceneId ? project.scenes.find((s) => s.id === shot.sceneId) : undefined;
   let prompt = buildLocalVideoPrompt(shot, chars, {

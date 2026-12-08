@@ -407,7 +407,7 @@ describe('buildLocalVideoPrompt v3（drama-skills H3 方言六项）', () => {
   it('P0-1/2：non_diegetic_music: N/A 显式 + 字幕禁令（无画内文字）', () => {
     const p = buildLocalVideoPrompt(makeShot({ ...base, dialog: '' }));
     expect(p).toContain('non_diegetic_music: N/A');
-    expect(p).toContain('free of any captions, subtitles or text overlays');
+    expect(p).toContain('clean picture itself');
   });
 
   it('P0-2 例外：有画内文字时逐字声明为例外', () => {
@@ -426,19 +426,19 @@ describe('buildLocalVideoPrompt v3（drama-skills H3 方言六项）', () => {
     );
     expect(p).toContain('小满 (S1)');
     expect(p).toContain('speaks after a brief natural pause');
-    expect(p).toContain('阿噗 does not speak');
-    expect(p).toContain('lips remain completely closed');
+    expect(p).toContain('阿噗 stays silent');
+    expect(p).toContain('lips resting gently closed');
     expect(p).toContain('long silver braid, amber eyes');
   });
 
-  it('P0-6：t2v 画风守护首句（动漫 → not live-action）', () => {
+  it('P0-6：t2v 画风守护首句（动漫 → 画风首句）', () => {
     const p = buildLocalVideoPrompt(
       makeShot({ ...base, dialog: '' }),
       [],
       { textToVideo: true, styleGuard: 'A 2D hand-drawn anime animation' },
     );
     expect(p.startsWith('A 2D hand-drawn anime animation')).toBe(true);
-    expect(p).toContain('not live-action');
+    expect(p).toContain('anime animation throughout');
   });
 
   it('P0-3 兜底：无 speaker 字段时回退首角色名', () => {

@@ -163,8 +163,8 @@ describe('buildLocalVideoPrompt v3 组合矩阵', () => {
       [baseChar('c1', '甲'), baseChar('c2', '乙')],
     );
     expect(p).toContain('甲 (S1)');
-    expect(p).toContain('乙 does not speak');
-    expect(p).toContain('lips remain completely closed');
+    expect(p).toContain('乙 stays silent');
+    expect(p).toContain('lips resting gently closed');
   });
 
   it('三人两人不说话：A and B do ... their 复数语法', () => {
@@ -172,8 +172,8 @@ describe('buildLocalVideoPrompt v3 组合矩阵', () => {
       makeShot({ gridParts: [...four], durationSec: 8, dialog: '走开', speaker: '甲' }),
       [baseChar('c1', '甲'), baseChar('c2', '乙'), baseChar('c3', '丙')],
     );
-    expect(p).toContain('乙 and 丙 do not speak');
-    expect(p).toContain('their lips remain completely closed');
+    expect(p).toContain('乙 and 丙 stay silent');
+    expect(p).toContain('lips resting gently closed');
   });
 
   it('speaker 为第二角色时其余全部闭嘴（含 chars[0]）', () => {
@@ -182,7 +182,7 @@ describe('buildLocalVideoPrompt v3 组合矩阵', () => {
       [baseChar('c1', '甲'), baseChar('c2', '乙')],
     );
     expect(p).toContain('乙 (S1)');
-    expect(p).toContain('甲 does not speak');
+    expect(p).toContain('甲 stays silent');
   });
 
   it('speaker 不在出场角色（手填错名）：others 覆盖全部出场角色', () => {
@@ -191,7 +191,7 @@ describe('buildLocalVideoPrompt v3 组合矩阵', () => {
       [baseChar('c1', '甲'), baseChar('c2', '乙')],
     );
     expect(p).toContain('路人 (S1)');
-    expect(p).toContain('甲 and 乙 do not speak');
+    expect(p).toContain('甲 and 乙 stay silent');
   });
 
   it('t2v 守护句必须是全文第一行；与锁面/画内文字共存不冲突', () => {
@@ -200,7 +200,7 @@ describe('buildLocalVideoPrompt v3 组合矩阵', () => {
       [{ ...baseChar('c1', '甲'), lockPhrase: 'red scarf, grey coat' }],
       { textToVideo: true, styleGuard: 'A 2D hand-drawn anime animation' },
     );
-    expect(p.split('\n')[0]).toBe('A 2D hand-drawn anime animation, not live-action, not photographed, no real actors.');
+    expect(p.split('\n')[0]).toBe('A 2D hand-drawn anime animation throughout.');
     expect(p).toContain('[Continuity locks] red scarf, grey coat');
     expect(p).toContain('"ON AIR"');
   });
@@ -386,8 +386,8 @@ describe('splitShotSegments', () => {
     expect(p).toContain('<d>[Chinese] 青玉符只挡一击</d>');
     expect(p).toContain('陆惊尘 (S2)');
     expect(p).toContain('<d>[Chinese] 多谢师姐</d>');
-    expect(p).not.toContain('do not speak');
-    expect(p).not.toContain('does not speak');
+    expect(p).not.toContain('stay silent');
+    expect(p).not.toContain('stays silent');
   });
 
   it('同一角色多句发言复用同一 (Sx) ID；未出场对白的名外角色闭嘴', () => {
@@ -399,7 +399,7 @@ describe('splitShotSegments', () => {
     expect(p).toContain('陆惊尘 (S2)');
     expect(p.match(/魏无痕 \(S1\)/g)?.length).toBe(2);
     expect(p).toContain('<d>[Chinese] 祖剑只是第一道锁！</d>');
-    expect(p).toContain('沈青鸾 does not speak');
+    expect(p).toContain('沈青鸾 stays silent');
   });
 
   it('拆段对白按字数均衡分配到段（不再全塞首段）', () => {
