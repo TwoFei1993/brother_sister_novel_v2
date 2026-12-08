@@ -136,6 +136,7 @@ export function characterSheetSplitPrompts(
   return {
     portrait: [
       `${stylePrefix(style)}，${name} 的正脸胸像定妆照。`,
+      styleLock(style),
       `【角色：${name}】${profile}`,
       '取景：影棚半身胸像构图——头顶留出约半个头高的空间不裁切，画面包含头部、颈部、双肩与上胸，领口纹样与佩饰清晰入画，画面下缘落在胸口下方。',
       '几何：正对镜头，鼻尖在画面竖直中线上，双耳同等可见，不侧脸、不抬头低头，肩线水平自然。',

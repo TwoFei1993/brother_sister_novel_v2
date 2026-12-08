@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { anchorPortraitPrompt, characterSheetPrompt, propImagePrompt, qualityLine, styleLock } from '../prompts/prompts-image';
+import { anchorPortraitPrompt, characterSheetPrompt, characterSheetSplitPrompts, propImagePrompt, qualityLine, styleLock } from '../prompts/prompts-image';
 import { sceneImagePrompt } from '../prompts/prompts-scene';
 import { buildFramePrompt, buildGridPrompt, frameBodyRefImage } from '../prompts/prompts-storyboard';
 import type { DuanjuProject, DuanjuShot } from '@shared/duanju';
@@ -77,6 +77,13 @@ describe('画风锁：每种出图提示词都带', () => {
     } as unknown as DuanjuProject;
     const s = { ...shot, characterIds: ['c1'] } as DuanjuShot;
     expect(frameBodyRefImage(s, p)).toBe('new-body.png');
+  });
+
+  it('设定图双段（特写+三视图）两段都带画风锁', () => {
+    const { portrait, triView } = characterSheetSplitPrompts('国漫', '宁采臣', '清瘦书生');
+    const lock = styleLock('国漫');
+    expect(portrait).toContain(lock);
+    expect(triView).toContain(lock);
   });
 
   it('国漫画风层不再是泛泛一句，明确二维线稿', () => {
