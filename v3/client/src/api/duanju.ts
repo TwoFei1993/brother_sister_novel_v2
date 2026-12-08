@@ -5,6 +5,7 @@
  * PATCH 返回更新后的全量 project（revision+1），调用方以此刷新本地状态。
  */
 import { apiFetch } from './client';
+import { setCharacterMainRef } from './duanjuMainRef';
 import type { BuiltFromHint, DuanjuPatch, DuanjuProject, StoredImage } from '@shared/duanju';
 import { generateImageOnComfy, loadComfyConfig } from '../features/duanju/lib/comfy';
 import { composeCharacterSheet, cropFrontView } from '../features/duanju/lib/comfyCompose';
@@ -153,7 +154,7 @@ async function generateCharacterSheetLocal(
   // ② 版式合成图随后归档（人看的完整设定图）
   const blob = await composeCharacterSheet(portraitBlob, triViewBlob);
   const file = new File([blob], 'comfy-sheet.png', { type: 'image/png' });
-  const { project: afterSheet } = await uploadDuanjuImageFile(workId, upKind, input.refId, file, {
+  await uploadDuanjuImageFile(workId, upKind, input.refId, file, {
     prompt: input.prompt,
     source: 'comfy',
     builtFromHint: genHint,
@@ -172,11 +173,8 @@ async function generateCharacterSheetLocal(
     /* 裁剪失败不阻塞设定图产出——分镜回退双参考 */
   }
   // ③ 主参考显式指向特写单图（server 首图逻辑只在 refImageId 为空时生效，覆盖不了存量）
-  const cur = afterSheet;
-  const characters = cur.characters.map((c) =>
-    c.id === input.refId ? { ...c, refImageId: portraitImg.id } : c,
-  );
-  const project = await patchDuanjuProject(workId, { revision: cur.revision, characters });
+  // 注意：不能沿用归档合成图那次返回的 revision——其后「正面全身」又归档了一次，revision 已 +1，必然 409（旧写法静默吞掉，主参考停留在旧图）
+  const project = await setCharacterMainRef(workId, input.refId, portraitImg.id);
   return { image: portraitImg, project };
 }
 
