@@ -26,7 +26,7 @@ const STYLE_LAYERS: Record<string, { style: string; clean: string; neg: string }
     neg: '照片，写实皮肤质感，毛孔，2D平涂，草稿线，多余人物，多余肢体，变形的手，文字，水印，边框',
   },
   国漫: {
-    style: '国产动漫风格，唯美古韵与现代结合，色彩饱和，笔触细腻',
+    style: '二维国风动漫插画：线稿清晰利落，平涂上色加柔和渐变，唯美古韵，色彩饱和，笔触细腻，五官为插画式简化',
     clean: '纯白背景，均匀受光，至多脚下一圈极淡投影；画面中只有该人物，双手空置，不携带道具',
     neg: '照片，写实皮肤质感，日式赛璐璐，草稿线，多余人物，多余肢体，变形的手，文字，水印，边框',
   },
@@ -53,12 +53,38 @@ export function styleNeg(style: string): string | undefined {
 }
 
 /**
+ * 画风锁（2026-12-08，兰若寺实测：角色图与场景图画风不一，改图模型跟着参考图走，一张图里漫画与真人混出）。
+ * 本地 H3-Image 没有负向通道，「避免写实」写了等于没写——所以全部用正向描述，且声明画风不从参考图继承。
+ * 每种出图提示词（设定图/场景/道具/分镜帧/四宫格）都注入同一条，保证整个项目只有一种画风。
+ */
+const STYLE_LOCKS: Record<string, string> = {
+  国漫: '整张图是二维手绘国风动漫插画：人物、衣料、场景统一用同一套清晰线稿与平涂加柔和渐变的上色规则绘制，人物五官是插画式简化脸，发丝成束有高光带，一眼可见是手绘动漫画面。',
+  动漫风: '整张图是二维日式动画插画：人物、衣料、场景统一用等粗线稿与赛璐璐上色（一层柔和阴影加少量锐利高光）绘制，人物是动画式简化脸与大眼高光，一眼可见是手绘动画画面。',
+  水墨: '整张图是二维水墨画：人物、衣料、场景统一用毛笔线条与浓淡墨色晕染绘制，留白取势，宣纸质感。',
+  '3D 卡通': '整张图是三维卡通渲染：人物、衣料、场景统一用圆润造型与柔和材质渲染，皮克斯式质感。',
+  写实: '整张图是一张真实照片：人物、衣料、场景统一按真实相机成像，自然皮肤纹理与真实光影。',
+};
+
+/** 画风锁句（未知自定义画风按画风名兜底，保证至少有一条画风声明） */
+export function styleLock(style: string): string {
+  return `【画风锁】${STYLE_LOCKS[style] ?? `整张图统一为「${style}」画风，人物与场景用同一套绘制规则。`}画风只按本句执行——参考图只提供长相、发型与服装，不从参考图继承画风。`;
+}
+
+/** 画质句：只有写实画风才写「光影真实」，其余画风按该画风的绘制规则（写「真实」会把二维画风往写实带） */
+export function qualityLine(style: string, extra = ''): string {
+  return style === '写实'
+    ? `画质要求：细节丰富，光影真实${extra}。`
+    : `画质要求：细节丰富，光影层次分明，明暗与色彩按该画风的绘制规则处理${extra}。`;
+}
+
+/**
  * 角色三视图设定图 prompt v2（横版单次生成：并排三张全身像）。
  * 几何三句为 character-refs 实测模板：不写朝向，动漫惯例画微侧身、侧视回头看、背面出正面。
  */
 export function characterSheetPrompt(style: string, name: string, profile: string): string {
   return [
     `${stylePrefix(style)}，角色三视图设定图（reference sheet，仅三张全身立绘，无特写、无其他区块）`,
+    styleLock(style),
     `【角色：${name}】${profile}`,
     '版式要求：三张并排等距、大小一致、垂直撑满画面、脚底对齐，头顶与脚下各留少量空白。',
     '几何要求（三张分别执行）：',
@@ -83,6 +109,7 @@ export function characterSheetPrompt(style: string, name: string, profile: strin
 export function anchorPortraitPrompt(style: string, name: string, profile: string, ageHint?: string): string {
   return [
     `${stylePrefix(style)}，${name} 的正脸胸像定妆照（角色面部锚点图，单视图）。`,
+    styleLock(style),
     `【角色：${name}】${profile}`,
     '取景：影棚半身胸像构图——人物完整头部居中，头顶留出约半个头高的空间不裁切，画面包含头部、颈部、双肩与上胸，上装领口纹样与佩饰（如剑柄、护腕、披帛）清晰入画，画面下缘落在胸口下方。',
     '几何：正对镜头，鼻尖在画面竖直中线上，双耳同等可见，不侧脸、不抬头低头，肩线水平自然。',
@@ -123,6 +150,7 @@ export function characterSheetSplitPrompts(
 export function propImagePrompt(style: string, name: string, spec: string): string {
   return [
     `${stylePrefix(style)}，道具定妆图，白底干净背景`,
+    styleLock(style),
     `【道具】${name}：${spec}`,
     '单一道具居中完整呈现，正面微侧 3/4 视角，关键细节（材质纹理/磨损/纹样）清晰可读',
     '无人物无文字水印，光影均匀柔和',

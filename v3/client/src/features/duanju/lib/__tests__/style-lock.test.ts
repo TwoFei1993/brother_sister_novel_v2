@@ -1,0 +1,68 @@
+/**
+ * 画风锁测试（2026-12-08，兰若寺实测：角色图/场景图画风不一，改图模型跟参考图走，一张图漫画与真人混出）。
+ * 验收标准：每一种出图提示词里都有画风锁；非写实画风的提示词里不出现「光影真实」。
+ */
+import { describe, expect, it } from 'vitest';
+
+import { anchorPortraitPrompt, characterSheetPrompt, propImagePrompt, qualityLine, styleLock } from '../prompts/prompts-image';
+import { sceneImagePrompt } from '../prompts/prompts-scene';
+import { buildFramePrompt, buildGridPrompt } from '../prompts/prompts-storyboard';
+import type { DuanjuProject, DuanjuShot } from '@shared/duanju';
+
+const shot = {
+  id: 's1', episodeId: 'ep1', index: 1, shotSize: '中景', cameraMove: '固定',
+  actionStart: '起', actionEnd: '终', staging: '画面中央', dialog: '',
+  gridParts: ['甲在桌前抬头', '甲起身', '甲转身', '甲离开'], gridPrompt: '', frames: [],
+  characterIds: [], propIds: [], sceneId: null, updatedAt: 1,
+} as unknown as DuanjuShot;
+
+const project = (style: string) =>
+  ({ style, characters: [], scenes: [], props: [], episodes: [{ id: 'ep1', index: 1 }], shots: [] }) as unknown as DuanjuProject;
+
+describe('画风锁：每种出图提示词都带', () => {
+  it('国漫锁句声明二维手绘，且声明不从参考图继承画风', () => {
+    const lock = styleLock('国漫');
+    expect(lock).toContain('二维手绘国风动漫插画');
+    expect(lock).toContain('不从参考图继承画风');
+  });
+
+  it('自定义画风也有兜底锁句', () => {
+    expect(styleLock('赛博朋克')).toContain('赛博朋克');
+  });
+
+  it.each(['国漫', '动漫风', '水墨', '3D 卡通'])('%s：帧提示词（普通/参考模式）与四宫格都含画风锁，且不含「光影真实」', (style) => {
+    const p = project(style);
+    const lock = styleLock(style);
+    for (const out of [
+      buildFramePrompt(shot, 1, p),
+      buildFramePrompt(shot, 1, p, { refMode: true }),
+      buildGridPrompt(shot, shot.gridParts, p),
+    ]) {
+      expect(out).toContain(lock);
+      expect(out).not.toContain('光影真实');
+    }
+  });
+
+  it('写实画风保留「光影真实」', () => {
+    expect(qualityLine('写实')).toContain('光影真实');
+    expect(buildFramePrompt(shot, 1, project('写实'))).toContain('光影真实');
+  });
+
+  it('场景图/道具图/三视图/胸像都带画风锁', () => {
+    const lock = styleLock('国漫');
+    expect(sceneImagePrompt('国漫', '客房', '石墙木梁')).toContain(lock);
+    expect(propImagePrompt('国漫', '铜灯', '铜绿锈迹')).toContain(lock);
+    expect(characterSheetPrompt('国漫', '宁采臣', '清瘦书生')).toContain(lock);
+    expect(anchorPortraitPrompt('国漫', '宁采臣', '清瘦书生')).toContain(lock);
+  });
+
+  it('场景模板里不含现代示例物件（沙发/路灯会被模型画进古代场景）', () => {
+    const out = sceneImagePrompt('国漫', '僧舍客房', '石墙木梁，窗下旧木榻');
+    expect(out).not.toContain('沙发');
+    expect(out).not.toContain('路灯');
+  });
+
+  it('国漫画风层不再是泛泛一句，明确二维线稿', () => {
+    expect(characterSheetPrompt('国漫', '甲', '乙')).toContain('二维国风动漫插画');
+  });
+});

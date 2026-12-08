@@ -9,7 +9,7 @@
  */
 import type { GenerateMessage } from '../../../../api/llm';
 import type { DuanjuCharacter, DuanjuProject, DuanjuProp, DuanjuScene, DuanjuShot } from '@shared/duanju';
-import { stylePrefix } from './prompts-image';
+import { qualityLine, stylePrefix, styleLock } from './prompts-image';
 import { BARE_EMOTION_RE, DANGEROUS_CAMERA } from './prompts-video-guardrails';
 import { ASPECT_FRAME_LINE, cnLightLine, materialLine, subjectScaleLine } from './prompts-dimensions';
 import { extractJsonArray } from '../json-extract';
@@ -286,6 +286,7 @@ export function buildGridPrompt(shot: DuanjuShot, gridParts: string[], project: 
   const parts = gridParts.length > 0 ? gridParts : ['起手动作', '动作进行', '高潮瞬间', '收势定格'];
   return [
     `${stylePrefix(project.style)}，四宫格分镜图（2×2 田字布局，四格之间细白分隔线，每格画同一镜头的连续动作瞬间）`,
+    styleLock(project.style),
     chars.length > 0
       ? `【出场人物】${chars.map((c) => `${c.name}（${c.profile}）`).join('；')}——四格中同一人物形象必须完全一致`
       : '【无人物】纯场景四格',
@@ -491,6 +492,7 @@ export function buildFramePrompt(
       chars.length > 0
         ? '【参考图用法】参考图只提供人物的长相、发型与服装；不要把参考图里的头像、特写或原有姿势画进画面，画面只有一个场景。'
         : '',
+      styleLock(project.style),
       `【画面内容】${desc}——只画这一个动作瞬间。`,
       chars.length > 0
         ? duo
@@ -512,7 +514,7 @@ export function buildFramePrompt(
       cnLightLine(scene?.spec, shot.staging) ?? '',
       materialLine(project.style),
       ASPECT_FRAME_LINE,
-      `${stylePrefix(project.style)}，${shot.staging}。画质要求：细节丰富，光影真实。`,
+      `${stylePrefix(project.style)}，${shot.staging}。${qualityLine(project.style)}`,
     ]
       .filter(Boolean)
       .join('\n') + sig;
@@ -522,6 +524,7 @@ export function buildFramePrompt(
     : '【无人物】纯场景帧';
   return [
     `${stylePrefix(project.style)}，电影感单帧分镜图（同一镜头连续动作第 ${frameIndex}/4 帧）`,
+    styleLock(project.style),
     `【画面主体】${desc}——只画这一个动作瞬间，画面停在「下一秒即将发生变化」的时刻，不画成动作已完全结束的定格${/转身|回身|转过头|出画/.test(desc) ? '；若动作为转身/出画，画转身进行到一半的侧身姿态（不画转身完成后的背面）' : ''}`,
     charsLine,
     tabooLine(chars),
@@ -535,7 +538,7 @@ export function buildFramePrompt(
     cnLightLine(scene?.spec, shot.staging) ?? '【光线继承】主光方向、色温、明暗对比与同镜头其他帧保持一致。',
     materialLine(project.style),
     ASPECT_FRAME_LINE,
-    '画质要求：细节丰富，光影真实，构图稳定横平竖直。',
+    qualityLine(project.style, '，构图稳定横平竖直'),
   ]
     .filter(Boolean)
     .join('\n') + sig;
