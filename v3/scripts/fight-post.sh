@@ -27,9 +27,9 @@ while IFS='|' read -r SRC T0 T1 PUNCH FX; do
   IFS=',' read -ra PS <<< "${PUNCH:-}"
   for p in "${PS[@]:-}"; do
     [ -z "$p" ] && continue
-    ZOOM="$ZOOM+0.10*max(0,1-abs(t-$p)/0.22)"
+    ZOOM="$ZOOM+0.06*max(0,1-abs(t-$p)/0.22)"
     SHAKE="$SHAKE+max(0,1-abs(t-$p)/0.28)"
-    FLASH="$FLASH+0.35*max(0,1-abs(t-$p)/0.05)"
+    FLASH="$FLASH+0.18*max(0,1-abs(t-$p)/0.05)"
   done
   VF="scale=${W}*1.3:-2:flags=lanczos,"
   VF+="scale=w='trunc(iw*(${ZOOM})/2)*2':h=-2:eval=frame,"
