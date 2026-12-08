@@ -289,6 +289,14 @@ export const DuanjuInitSchema = z.strictObject({
 });
 export type DuanjuInit = z.infer<typeof DuanjuInitSchema>;
 
+export const VoiceFixSchema = z.strictObject({
+  /** 台词原词（字幕里仍显示它） */
+  from: z.string().min(1).max(40),
+  /** 送进模型的同音写法 */
+  to: z.string().min(1).max(40),
+});
+export type VoiceFixEntry = z.infer<typeof VoiceFixSchema>;
+
 export const DuanjuProjectSchema = z.strictObject({
   /** 乐观版本号：每次 PATCH +1，不匹配返回 409（与 work.json 同语义、独立计数） */
   revision: z.number().int().positive(),
@@ -297,6 +305,8 @@ export const DuanjuProjectSchema = z.strictObject({
   style: z.string().min(1),
   /** 项目风格签名固定串（B3 视觉词汇表轻量版）：逐字注入每帧/每镜 prompt 尾部，不重写；空=不注入 */
   visualSignature: z.string().optional(),
+  /** 台词读音修正表：模型念错的词 → 同音写法（只改送进视频提示词的台词，字幕保持原词） */
+  voiceFixes: z.array(VoiceFixSchema).optional(),
   targetEpisodes: z.number().int().positive(),
   protagonists: z.string(),
   characters: z.array(DuanjuCharacterSchema),
@@ -340,6 +350,7 @@ export const DuanjuPatchSchema = z.strictObject({
   reviewCards: ReviewCardsSchema.optional(),
   style: z.string().min(1).optional(),
   visualSignature: z.string().optional(),
+  voiceFixes: z.array(VoiceFixSchema).optional(),
   targetEpisodes: z.number().int().positive().max(200).optional(),
   protagonists: z.string().optional(),
   characters: z.array(DuanjuCharacterSchema).optional(),

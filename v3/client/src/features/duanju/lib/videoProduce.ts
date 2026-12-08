@@ -121,6 +121,7 @@ export async function produceShotVideo(
     textToVideo: frameBlob === null,
     styleGuard: styleGuardOf(project.style),
     sceneSpec: shotScene?.spec,
+    voiceFixes: project.voiceFixes,
   });
   // P2 注入：按集生效的角色状态 + 关键道具文字锚点（与帧 prompt 同源）
   const epIdx = episodeIndexOf(shot, project);

@@ -12,6 +12,7 @@
  */
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
+import { applyVoiceFixes, type VoiceFix } from './prompts-voice-fix';
 
 /** 运镜量化映射（v4 官方三维度词表）：类型 + 幅度 + 速度 → 自然英语镜头语言 */
 const CAMERA_QUANTIFY: Record<string, string> = {
@@ -127,8 +128,10 @@ export function frameTimeline(durationSec: number, partCount: number): Array<[nu
 export function buildLocalVideoPrompt(
   shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize'>,
   chars: Pick<DuanjuCharacter, 'name' | 'profile' | 'lockPhrase'>[] = [],
-  opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string; sceneSpec?: string } = {},
+  opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string; sceneSpec?: string; voiceFixes?: readonly VoiceFix[] } = {},
 ): string {
+  /** 台词进 <d> 前做读音修正（同音字替换 + 数字转汉字）；字幕/剧本里的原文不变 */
+  const spoken = (t: string): string => applyVoiceFixes(t, opts.voiceFixes);
   const duration = shot.durationSec ?? 5;
   // 微表情转译（guardrails）：裸情绪词在进提示词前收敛为可见肌肉/视线描述——转译是兜底，机检仍提示创作者改写
   const parts = (shot.gridParts.length > 0 ? shot.gridParts : [`${shot.actionStart} → ${shot.actionEnd}`]).map(applyEmotionGuardrails);
@@ -193,7 +196,7 @@ export function buildLocalVideoPrompt(
       };
       for (const p of pairs) {
         narrative.push(
-          `${p.name} ${idOf(p.name)}, on-screen and visibly articulating the words, speaks after a brief natural pause from the opening state: <d>[Chinese] ${p.line}</d>`,
+          `${p.name} ${idOf(p.name)}, on-screen and visibly articulating the words, speaks after a brief natural pause from the opening state: <d>[Chinese] ${spoken(p.line)}</d>`,
         );
       }
       const silent = chars.map((c) => c.name).filter((n) => n && !ids.has(n));
@@ -201,7 +204,7 @@ export function buildLocalVideoPrompt(
         narrative.push(`${silent.join(' and ')} ${silent.length > 1 ? 'do' : 'does'} not speak; their lips remain completely closed throughout.`);
       }
     } else {
-      narrative.push(`<d>[Chinese] ${shot.dialog}</d>`);
+      narrative.push(`<d>[Chinese] ${spoken(shot.dialog)}</d>`);
     }
   }
   lines.push(`integrated_multimodal_description: ${narrative.join(' ')}`);

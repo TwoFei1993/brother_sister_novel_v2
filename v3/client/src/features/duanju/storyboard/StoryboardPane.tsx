@@ -20,6 +20,7 @@ import ShotCard from './ShotCard';
 import BatchBar from './BatchBar';
 import VideoBatchBar from './VideoBatchBar';
 import MechanismPicker from './MechanismPicker';
+import VoiceFixEditor from './VoiceFixEditor';
 
 /** 提交拆镜头时记录目标集（onDone/恢复路径定位 patch 目标；切出回来仍可定位） */
 const splitEpKey = (workId: string): string => `v3-storyboard-split-ep-${workId}`;
@@ -233,6 +234,14 @@ export default function StoryboardPane({ workId }: { workId: string }) {
           title="项目风格签名固定串：所有生帧/生视频 prompt 尾部逐字复用，跨镜风格一致的锚"
           className="h-9 min-w-[16rem] flex-1 rounded-lg border border-dashed border-[hsl(var(--border-soft))] bg-transparent px-3 text-xs text-[hsl(var(--fg-muted))] outline-none focus:border-[hsl(var(--accent))]"
           aria-label="项目视觉签名"
+        />
+      </div>
+
+      <div className="mb-3">
+        <VoiceFixEditor
+          key={workId}
+          value={project.voiceFixes ?? []}
+          onSave={(next) => void useDuanjuStore.getState().patch(workId, { voiceFixes: next })}
         />
       </div>
 
