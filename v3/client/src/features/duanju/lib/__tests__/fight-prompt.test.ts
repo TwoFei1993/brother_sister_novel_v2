@@ -65,6 +65,15 @@ describe('武戏视频提示词', () => {
   });
 });
 
+describe('夜景月光光源', () => {
+  it('场景写月光时，视频与出图提示词的光源都是冷月光，不被窗台误判成窗光', async () => {
+    const { cnLightLine } = await import('../prompts/prompts-dimensions');
+    const { lightingLine } = await import('../prompts/prompts-video');
+    expect(lightingLine('夜晚小院，月光洒在窗台与青砖上')).toContain('cold moonlight');
+    expect(cnLightLine('夜晚小院，月光洒在窗台与青砖上')).toContain('冷月光');
+  });
+});
+
 describe('视频提示词里无否定句', () => {
   it('t2v 写实/动漫、静场、有画内文字、闭嘴，全部不含「not/never/no X/must never」', () => {
     const outs = [

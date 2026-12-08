@@ -37,6 +37,7 @@ const obliqueAngleOf = (shotSize: string): string =>
  *  具体光源优先于泛化（烛火/霓虹/灯管先于窗光/夜灯）；推断不出光源就不注入（不发明）。
  *  日景防冷光转译：冷白光/冰蓝光 → 低饱和影调 + 青灰漫射阴影 + 逆光轮廓光。 */
 const LIGHT_SOURCES: Array<[RegExp, string]> = [
+  [/月光|月色|冷月/, 'cold moonlight falling from above and to one side, with a silver rim light along edges and blades'],
   [/水晶|吊灯|宴会厅/, 'crystal chandelier light from above, with warm reflections on glass and skin'],
   [/烛/, 'a single candle flame close by, warm and flickering'],
   [/霓虹/, 'neon sign reflections from outside the window, tinting one side of the frame'],
