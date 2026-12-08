@@ -103,6 +103,30 @@ describe('表情行', () => {
   });
 });
 
+describe('帧提示词「图N」与实喂参考图数一致', () => {
+  const p = project('写实');
+  it('三档 × 有/无场景图：提示词引用的最大图号不超过实际参考图数', () => {
+    const cases: Array<[string, Parameters<typeof buildFramePrompt>[3], number]> = [
+      ['双参考有场景', { refMode: true, hasScene: true }, 2],
+      ['双参考无场景', { refMode: true, hasScene: false }, 1],
+      ['三参考有场景', { refMode: true, triRef: true, hasScene: true }, 3],
+      ['三参考无场景', { refMode: true, triRef: true, hasScene: false }, 2],
+      ['双人有场景', { refMode: true, duoRef: { aName: '聂小倩', bName: '宁采臣' }, hasScene: true }, 3],
+      ['双人无场景', { refMode: true, duoRef: { aName: '聂小倩', bName: '宁采臣' }, hasScene: false }, 2],
+    ];
+    for (const [name, opts, refCount] of cases) {
+      const out = buildFramePrompt(shot, 1, p, opts);
+      expect(validateImagePrompt(out, { refCount }), name).toEqual([]);
+    }
+  });
+
+  it('无场景图时场景改用文字描述兜底', () => {
+    const out = buildFramePrompt(shot, 1, p, { refMode: true, triRef: true, hasScene: false });
+    expect(out).toContain('【场景】僧舍客房');
+    expect(out).not.toContain('图3');
+  });
+});
+
 describe('validateImagePrompt', () => {
   it('抓否定词根，放行文字水印类杂物', () => {
     expect(validateImagePrompt('不要盘发，无文字水印')).toHaveLength(1);

@@ -16,6 +16,42 @@ export function missingFrames(shot: Pick<DuanjuShot, 'frames'>): number[] {
   return [1, 2, 3, 4].filter((i) => !have.has(i));
 }
 
+/**
+ * 单帧生图入参的唯一组装点（单帧重roll 与整集批量共用，保证提示词与参考图槽位一致）：
+ * 参考档位由 planFrameRefs 统一判定，提示词里的「图N」按实喂参考图数生成（没有场景图就不写「图N 是场景」）。
+ */
+export function buildFrameInput(
+  shot: DuanjuShot,
+  frameIndex: number,
+  project: DuanjuProject,
+  provider?: GenerateImageInput['provider'],
+): GenerateImageInput {
+  const plan = planFrameRefs(shot, project);
+  return {
+    kind: 'frame',
+    refId: shot.id,
+    frameIndex,
+    prompt: buildFramePrompt(
+      shot,
+      frameIndex,
+      project,
+      plan?.refImagePath
+        ? { refMode: true, triRef: plan.mode === 'tri', hasScene: !!plan.sceneRefPath, ...(plan.duo ? { duoRef: plan.duo } : {}) }
+        : {},
+    ),
+    aspectRatio: '9:16', // 竖屏短剧视频规格（1080×1920 9:16），首帧图生视频免裁切
+    ...(provider ? { provider } : {}),
+    // 定妆照参考通道（H3-Image 编辑）：出场角色有主参考图时启用
+    ...(plan?.refImagePath
+      ? {
+          refImagePath: plan.refImagePath,
+          ...(plan.secondRefPath ? { bodyRefPath: plan.secondRefPath } : {}),
+          ...(plan.sceneRefPath ? { sceneRefPath: plan.sceneRefPath } : {}),
+        }
+      : {}),
+  };
+}
+
 /** 整集批量任务组装（BatchBar 用；导出供测试）：镜头 × 缺失帧，旧整图完成态跳过 */
 export function buildFrameTasks(
   shots: DuanjuShot[],
@@ -25,27 +61,8 @@ export function buildFrameTasks(
   const out: Array<{ input: GenerateImageInput; label: string }> = [];
   for (const s of shots) {
     if ((s.frames?.length ?? 0) === 0 && s.gridImage) continue; // 旧整图完成态：跳过
-    const plan = planFrameRefs(s, project);
     for (const i of missingFrames(s)) {
-      out.push({
-        input: {
-          kind: 'frame',
-          refId: s.id,
-          frameIndex: i,
-          prompt: buildFramePrompt(s, i, project, plan?.refImagePath ? { refMode: true, triRef: plan.mode === 'tri', ...(plan.duo ? { duoRef: plan.duo } : {}) } : {}),
-          aspectRatio: '9:16', // 竖屏短剧视频规格（1080×1920 9:16），首帧图生视频免裁切
-          ...(provider ? { provider } : {}),
-          // 定妆照参考通道（Qwen-Edit-2511）：出场角色有主参考图时启用
-          ...(plan?.refImagePath
-            ? {
-                refImagePath: plan.refImagePath,
-                ...(plan.secondRefPath ? { bodyRefPath: plan.secondRefPath } : {}),
-                ...(plan.sceneRefPath ? { sceneRefPath: plan.sceneRefPath } : {}),
-              }
-            : {}),
-        },
-        label: `镜头 ${s.index} · F${i}`,
-      });
+      out.push({ input: buildFrameInput(s, i, project, provider), label: `镜头 ${s.index} · F${i}` });
     }
   }
   return out;

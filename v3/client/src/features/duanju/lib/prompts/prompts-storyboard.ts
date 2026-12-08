@@ -202,13 +202,14 @@ export function validateStoryboardIssues(shots: DuanjuShot[]): string[] {
     (s.gridParts ?? []).forEach((p, j) => {
       const len = p.length;
       if (len > 0 && (len < 20 || len > 120)) issues.push(`${tag} 第 ${j + 1} 格 ${len} 字，超出 20-120 字带宽`);
-      // 段内藏切（drama-skills 反例 E）：单格内不得藏机位跳变——连续运镜解释不了的切镜要拆成独立镜头
-      if (/切到|切至|镜头切|画面一转|切换到|镜头转到/.test(p)) {
-        issues.push(`${tag} 第 ${j + 1} 格含「切镜」描述（段内藏切）——单格是同一连续视角的瞬间，机位跳变请拆成独立镜头`);
+      // 段内切镜（快切单元口径：≤124 帧的单元至多 1 个切点、2 镜）：单格内出现 2 个以上切点才提示
+      const cuts = p.match(/切到|切至|镜头切|画面一转|切换到|镜头转到/g)?.length ?? 0;
+      if (cuts >= 2) {
+        issues.push(`${tag} 第 ${j + 1} 格含 ${cuts} 处切镜描述——快切单元至多 1 个切点（2 镜），更多切点会急促且后半段脸漂，请拆成独立镜头`);
       }
-      // 不可执行微计量（反例 F）：厘米/度数/百分秒无法映射到画面尺度
-      if (/\d+(\.\d+)?\s*(厘米|公分|毫米|度)/.test(p) || /\d+\.\d+\s*秒/.test(p)) {
-        issues.push(`${tag} 第 ${j + 1} 格含厘米/度数/百分秒级微计量——模型无法执行，请改写为可见锚点间的相对位移与接触事实`);
+      // 不可执行微计量（反例 F）：厘米/毫米/百分秒无法映射到画面尺度；角度（如「前倾 45 度」）属动力链+几何写法，放行
+      if (/\d+(\.\d+)?\s*(厘米|公分|毫米)/.test(p) || /\d+\.\d+\s*秒/.test(p)) {
+        issues.push(`${tag} 第 ${j + 1} 格含厘米/毫米/百分秒级微计量——模型无法执行，请改写为可见锚点间的相对位移与接触事实`);
       }
     });
     // 纯心理独白（反例 G）：全格心理词主导且无可见动作——模型会随机编造动作填空
@@ -483,7 +484,7 @@ export function buildFramePrompt(
   shot: DuanjuShot,
   frameIndex: number,
   project: DuanjuProject,
-  opts: { refMode?: boolean; triRef?: boolean; duoRef?: { aName: string; bName: string } } = {},
+  opts: { refMode?: boolean; triRef?: boolean; duoRef?: { aName: string; bName: string }; hasScene?: boolean } = {},
 ): string {
   const chars = shot.characterIds
     .map((cid) => project.characters.find((c) => c.id === cid))
@@ -515,15 +516,20 @@ export function buildFramePrompt(
     const boundNames = chars.slice(0, boundCount).map((c) => c.name).join('、');
     const unbound = chars.slice(boundCount);
     const bodyImg = '图2';
-    const sceneImg = opts.triRef || duo ? '图3' : '图2';
+    // 文图数量必须一致：没有场景参考图时不写「图N 是场景」，改指向下方【场景】文字描述
+    const hasScene = opts.hasScene !== false;
+    const sceneImg = hasScene ? (opts.triRef || duo ? '图3' : '图2') : '';
+    const sceneWhere = hasScene ? `${sceneImg}的场景` : '下方【场景】描述的场景';
     return [
       chars.length > 0
         ? duo
-          ? `图1是${duo.aName}的人物参考，图2是${duo.bName}的人物参考，${sceneImg}是场景。生成一张全新的画面：${chars.map((c) => c.name).join('、')}同框互动，按新机位重新取景构图。`
+          ? `图1是${duo.aName}的人物参考，图2是${duo.bName}的人物参考，${hasScene ? `${sceneImg}是场景。` : ''}生成一张全新的画面：${chars.map((c) => c.name).join('、')}同框互动，按新机位重新取景构图。`
           : opts.triRef
-            ? `把图1（脸部参考）与${bodyImg}（正面全身）中的${boundNames}放进${sceneImg}的场景里，按新机位重新取景构图，生成一张全新的画面：`
-            : `把图1中的${boundNames}放进图2的场景里，按新机位重新取景构图，生成一张全新的画面：`
-        : `参照${sceneImg}的场景环境重新构图，生成一张全新的画面：`,
+            ? `把图1（脸部参考）与${bodyImg}（正面全身）中的${boundNames}放进${sceneWhere}里，按新机位重新取景构图，生成一张全新的画面：`
+            : `把图1中的${boundNames}放进${sceneWhere}里，按新机位重新取景构图，生成一张全新的画面：`
+        : hasScene
+          ? `参照${sceneImg}的场景环境重新构图，生成一张全新的画面：`
+          : '按下方【场景】描述的环境重新构图，生成一张全新的画面：',
       chars.length > 0
         ? '【参考图用法】参考图只提供人物的长相、发型与服装；画面是一个完整场景，人物按本帧动作与站位呈现。'
         : '',
@@ -545,7 +551,11 @@ export function buildFramePrompt(
       locks.length > 0 ? `【连续性锁】${locks.join('; ')} —— 逐字保持，一项不改` : '',
       shot.onScreenText?.trim() ? `【画内文字】画面中逐字显示：「${shot.onScreenText.trim()}」——文字清晰可读，画面只有这一处文字` : '',
       stateLine ? `【当前状态】${stateLine}` : '',
-      scene ? `【场景保持】空间布局、主光方向与色温、关键道具及其位置与${sceneImg}保持一致。` : '',
+      scene
+        ? hasScene
+          ? `【场景保持】空间布局、主光方向与色温、关键道具及其位置与${sceneImg}保持一致。`
+          : `【场景】${scene.name}（${scene.spec}）——按此描述画出空间布局、主光方向与色温。`
+        : '',
       `【机位指令】${composition}；${subjectScaleLine(shot.shotSize)}——取景角度按本机位指令重新确定。`,
       cnLightLine(scene?.spec, shot.staging) ?? '',
       materialLine(project.style),

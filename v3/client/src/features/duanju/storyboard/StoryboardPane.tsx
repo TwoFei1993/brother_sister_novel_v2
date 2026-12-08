@@ -15,6 +15,7 @@ import { buildStoryboardMessages, parseStoryboard } from '../lib/prompts/prompts
 import { effectiveEpisodeScript } from '../lib/pipeline/source';
 import { usePipelineStore } from '../lib/pipeline/stores';
 import { storyboardHealth } from '../lib/stale';
+import { checkEpisodeStoryboard } from '../lib/storyboard-check';
 import ShotCard from './ShotCard';
 import BatchBar from './BatchBar';
 import VideoBatchBar from './VideoBatchBar';
@@ -45,6 +46,8 @@ export default function StoryboardPane({ workId }: { workId: string }) {
     () => (project && episode ? storyboardHealth(project, episode.id) : { stale: 0, withImage: 0, total: 0 }),
     [project, episode],
   );
+  /** 分镜整集机检（纯规则零成本；不阻塞）：时长闭合 / 台词预算 / 裸情绪词 / 必崩运镜 / 景别阶梯 / 钩子密度 */
+  const checkIssues = useMemo(() => checkEpisodeStoryboard(shots), [shots]);
   /** 本集的分集剧本（没有则为空：拆镜头回退「原文 + 梗概」） */
   const episodeScript = useMemo(
     () => (project && episode ? effectiveEpisodeScript(project, episode) : undefined),
@@ -252,6 +255,19 @@ export default function StoryboardPane({ workId }: { workId: string }) {
         <p className="mb-3 text-xs text-[hsl(var(--danger))]" role="alert">
           {error}
         </p>
+      )}
+
+      {checkIssues.length > 0 && (
+        <details className="mb-3 max-w-3xl rounded-lg border border-[hsl(var(--border-soft))] px-3 py-2 text-xs" data-testid="storyboard-check">
+          <summary className="cursor-pointer text-[hsl(var(--fg-muted))]">
+            ⚠ 分镜机检 {checkIssues.length} 条提示（不阻塞，建议处理后再出图）
+          </summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-[hsl(var(--fg-muted))]">
+            {checkIssues.map((m, i) => (
+              <li key={i}>{m}</li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {splitting && (

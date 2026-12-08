@@ -11,8 +11,8 @@ import { Clapperboard, Download, Grid2X2, Loader2, RefreshCw, SearchCheck } from
 import { useDuanjuStore } from '../store';
 import { useSettingsStore } from '../../../stores/settings';
 import { generateDuanjuImage, duanjuFileUrl, qcDuanjuFrame, imageProviderForApi } from '../../../api/duanju';
-import { buildFramePrompt, planFrameRefs } from '../lib/prompts/prompts-storyboard';
-import { downloadFrameGrid, missingFrames } from '../lib/cost/frameGrid';
+import { planFrameRefs } from '../lib/prompts/prompts-storyboard';
+import { buildFrameInput, downloadFrameGrid, missingFrames } from '../lib/cost/frameGrid';
 import type { DuanjuProject, DuanjuShot } from '@shared/duanju';
 
 interface Props {
@@ -70,26 +70,9 @@ export default function FramesGrid({ workId, shot, project, onPickFrame, pickBus
     // silent：批量补帧模式——busy 由外层 generateMissing 全程持有，帧结束不清（防间隙并发）
     if (!silent) setBusy(frameIndex);
     setError(null);
-    const plan = planFrameRefs(shot, project);
     try {
-      await generateDuanjuImage(workId, {
-        kind: 'frame',
-        refId: shot.id,
-        frameIndex,
-        prompt: buildFramePrompt(shot, frameIndex, project, plan?.refImagePath
-          ? { refMode: true, triRef: plan.mode === 'tri', ...(plan.duo ? { duoRef: plan.duo } : {}) }
-          : {}),
-        aspectRatio: '9:16', // 竖屏短剧视频规格（1080×1920 9:16），首帧图生视频免裁切
-        provider: imageProviderForApi(),
-        // 定妆照参考通道（Qwen-Edit-2511）：双人（A+B 特写）/ 三参考（特写+正面）/ 双参考——planFrameRefs 统一判定
-        ...(plan?.refImagePath
-          ? {
-              refImagePath: plan.refImagePath,
-              ...(plan.secondRefPath ? { bodyRefPath: plan.secondRefPath } : {}),
-              ...(plan.sceneRefPath ? { sceneRefPath: plan.sceneRefPath } : {}),
-            }
-          : {}),
-      });
+      // 参考档位（双人/三参考/双参考）与提示词「图N」槽位由 buildFrameInput 统一判定
+      await generateDuanjuImage(workId, buildFrameInput(shot, frameIndex, project, imageProviderForApi()));
       await useDuanjuStore.getState().load(workId);
       return true;
     } catch (err) {

@@ -10,6 +10,7 @@ import type { BuiltFromHint, DuanjuPatch, DuanjuProject, StoredImage } from '@sh
 import { generateImageOnComfy, loadComfyConfig } from '../features/duanju/lib/comfy';
 import { composeCharacterSheet, cropFrontView } from '../features/duanju/lib/comfyCompose';
 import { characterSheetSplitPrompts } from '../features/duanju/lib/prompts/prompts-image';
+import { validateImagePrompt } from '../features/duanju/lib/prompts/prompts-image-rules';
 // 本地 ComfyUI 尺寸档（2026-11-10 实测定稿：设定图/场景横版、分帧竖屏、锚点 4:5）——与试验台共用同一组尺寸
 import { comfySizeFor } from '../features/duanju/lib/lab/aspects';
 import { useSettingsStore } from '../stores/settings';
@@ -100,6 +101,9 @@ async function generateFrameWithRef(
     const bodyRes = await fetch(duanjuFileUrl(workId, input.bodyRefPath));
     if (bodyRes.ok) bodyRefBlob = await bodyRes.blob();
   }
+  // 出图提示词机检（告警不阻塞）：否定词根 / 夸张表情词 / 「图N」超过实际喂入的参考图数
+  const promptIssues = validateImagePrompt(input.prompt, { refCount: 1 + (bodyRefBlob ? 1 : 0) + (sceneRefBlob ? 1 : 0) });
+  if (promptIssues.length > 0) console.warn('[出图提示词机检]', promptIssues.join(' | '));
   const blob = await generateImageOnComfy(cfg, {
     prompt: input.prompt,
     width: 0,
