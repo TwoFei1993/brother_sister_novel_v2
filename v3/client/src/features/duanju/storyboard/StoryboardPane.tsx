@@ -48,7 +48,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
     [project, episode],
   );
   /** 分镜整集机检（纯规则零成本；不阻塞）：时长闭合 / 台词预算 / 裸情绪词 / 必崩运镜 / 景别阶梯 / 钩子密度 */
-  const checkIssues = useMemo(() => checkEpisodeStoryboard(shots), [shots]);
+  const checkIssues = useMemo(() => checkEpisodeStoryboard(shots, undefined, project?.characters ?? []), [shots, project?.characters]);
   /** 本集的分集剧本（没有则为空：拆镜头回退「原文 + 梗概」） */
   const episodeScript = useMemo(
     () => (project && episode ? effectiveEpisodeScript(project, episode) : undefined),

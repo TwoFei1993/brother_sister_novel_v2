@@ -108,6 +108,8 @@ export async function produceShotVideo(
   const firstPath = pickIdx !== null ? (pickFramePath(shot, pickIdx) ?? framePath) : framePath;
   onProgress({ phase: 'uploading', elapsedSec: 0 });
   const frameBlob = firstPath ? await fetchImageBlob(workId, firstPath) : null;
+  // 有首帧路径却读不到图时必须失败：否则下面会静默退化成纯文生视频（2026-12-09 实测大图偶发 fetch 失败）
+  if (firstPath && !frameBlob) throw new Error('首帧图读取失败（文件大或网络抖动）——请重试，已避免退化成文生视频');
   const lastFrameBlob = pickIdx === null && frames.length >= 2 ? await fetchImageBlob(workId, frames[frames.length - 1]!) : null;
   const chars = (shot.characterIds ?? [])
     .map((cid) => project.characters.find((c) => c.id === cid))

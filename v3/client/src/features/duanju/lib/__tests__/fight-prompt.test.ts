@@ -34,6 +34,10 @@ describe('武戏视频提示词', () => {
     expect(p).toContain('already in full motion from the very first frame');
   });
 
+  it('动作持续到最后一帧，末态仍在运动', () => {
+    expect(p).toContain('keeps moving until the very last frame');
+  });
+
   it('每击有结果 + 对手应对次数', () => {
     expect(p).toContain('a hit, a block, a dodge, a parry or a counter');
     expect(p).toContain('two to four effective responses');

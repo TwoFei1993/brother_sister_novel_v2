@@ -18,6 +18,10 @@ export const FIGHT_RE =
 const FIGHT_START_LINE =
   'The action is already in full motion from the very first frame — the blade, claw or fist is mid-strike at 0.00 seconds, bodies already committed to the exchange.';
 
+/** 末态仍在动：实测模型做完主冲击就站桩，要求动作持续到最后一帧 */
+const FIGHT_END_LINE =
+  'The action keeps moving until the very last frame; the shot ends mid-motion with the bodies still travelling and the camera still moving.';
+
 /** 每击必有结果 + 对手应对 */
 const FIGHT_RESULT_LINE =
   'Every strike resolves with exactly one clear result — a hit, a block, a dodge, a parry or a counter — and the opponent answers with two to four effective responses within this shot.';
@@ -49,5 +53,5 @@ export function fighterAnchorLine(chars: Array<{ name: string; identityMark?: st
 
 /** 武戏叙事段（顺序：0 秒发力 → 每击结果 → 冲击物理） */
 export function fightNarrativeLines(): string[] {
-  return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_IMPACT_LINE];
+  return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
 }

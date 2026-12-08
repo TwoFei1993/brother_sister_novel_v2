@@ -9,15 +9,20 @@
  * - 对口型段偏长：有台词的镜超过 7 秒（124 帧≈5.2 秒的对口型段最稳）
  * - 字幕卡：黑屏/字幕卡由剪辑烧录，不进视频生成
  */
-import type { DuanjuShot } from '@shared/duanju';
+import type { DuanjuCharacter, DuanjuShot } from '@shared/duanju';
+import { checkFightShots } from './fight-check';
 import { validateEpisodeDuration } from './prompts/prompts-dimensions';
 import { validateStoryboardIssues } from './prompts/prompts-storyboard';
 
 export const LIP_SYNC_MAX_SEC = 7;
 
-export function checkEpisodeStoryboard(shots: DuanjuShot[], targetSec?: number): string[] {
+export function checkEpisodeStoryboard(
+  shots: DuanjuShot[],
+  targetSec?: number,
+  characters: Pick<DuanjuCharacter, 'id' | 'name'>[] = [],
+): string[] {
   const sorted = [...shots].sort((a, b) => a.index - b.index);
-  const issues = [...validateStoryboardIssues(sorted)];
+  const issues = [...validateStoryboardIssues(sorted), ...checkFightShots(sorted, characters)];
   // 「未标时长」已由 validateStoryboardIssues 逐镜报告，这里只取总量闭合
   issues.push(...validateEpisodeDuration(sorted, targetSec).filter((m) => !m.includes('未标时长')));
   for (let i = 1; i < sorted.length; i++) {
