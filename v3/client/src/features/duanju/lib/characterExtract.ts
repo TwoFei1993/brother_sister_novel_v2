@@ -92,3 +92,51 @@ export function parseCharacterExtract(raw: string): ExtractedCharacter[] | null 
     }))
     .filter((x) => x.name.trim());
 }
+
+/** 资产卡四栏补全（2026-12-08 调研落地）：单角色从剧本+当前档案提取
+ *  固定识别点 / 禁忌词（附原因）/ 表情清单（微表情短描述）。
+ *  只填缺失的栏——调用侧对已填字段不回填，用户手改永远优先。 */
+export function buildAssetCardMessages(
+  scriptText: string,
+  name: string,
+  profile: string,
+): GenerateMessage[] {
+  const SYSTEM = `你是短剧角色资产管理员。为指定角色生成资产卡的三个栏位，输出 JSON（不要 markdown、不要解释）：
+{"identityMark": "固定识别点：一个一眼验同人的最小可见特征（泪痣/浅疤/耳后一缕白发/美人痣位置等），须与外观档案一致且生图画得出来；10-25字",
+ "tabooNotes": "禁忌词：这个角色最容易被 AI 画歪的 2-3 点，每条格式「不要X（原因）」，用；分隔。从外观特征推断易漂项（长发→不要盘发；有识别点→不要丢失识别点；素净脸→不要浓妆）",
+ "expressionBank": ["表情清单 4-6 句：该角色典型情绪的微表情短描述，每句只写可画的肌肉/视线/呼吸细节（如「平静（目光直视、嘴角自然）」「戒备（眉心微收、目光锐利、下颌绷紧）」），禁写抽象情绪词"]}
+要求：只依据外观档案与剧本设定，不发明档案里没有的特征；识别点选「越具体越能区分该角色与其他角色」的那一个。`;
+  return [
+    { role: 'system', content: SYSTEM },
+    {
+      role: 'user',
+      content: [`角色：${name}`, `外观档案：${profile}`, `剧本（背景参考）：\n${scriptText}`].join('\n\n'),
+    },
+  ];
+}
+
+export interface AssetCardFields {
+  identityMark?: string;
+  tabooNotes?: string;
+  expressionBank?: string[];
+}
+
+export function parseAssetCardOutput(raw: string): AssetCardFields | null {
+  const text = raw.trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const x = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    const bank = Array.isArray(x.expressionBank)
+      ? x.expressionBank.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim())
+      : [];
+    return {
+      identityMark: typeof x.identityMark === 'string' && x.identityMark.trim() ? x.identityMark.trim() : undefined,
+      tabooNotes: typeof x.tabooNotes === 'string' && x.tabooNotes.trim() ? x.tabooNotes.trim() : undefined,
+      expressionBank: bank.length > 0 ? bank.slice(0, 6) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}

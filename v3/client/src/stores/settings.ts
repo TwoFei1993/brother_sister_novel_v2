@@ -52,7 +52,7 @@ export interface ConfigDto {
  *  （三者正是为此设计的长程记忆机制）；桌面「模型与预算」面板可改，更大值供长篇连贯性优先场景 */
 const DEFAULT_PREFS: LlmPrefs = {
   source: 'claude',
-  model: 'MiniMax-M3.1-Flash',
+  model: 'MiniMax-M4',
   maxContext: 65536,
   maxTokens: 8192,
   temperature: 0.8,
@@ -106,6 +106,9 @@ export const useSettingsStore = create<SettingsState>()(
         if (llmPrefs.maxContext === 1000000) llmPrefs.maxContext = DEFAULT_PREFS.maxContext;
         // 4→5 生图强制本地 ComfyUI（用户决策：不用 minimax 生图）——旧存储的 minimax 通道迁移为 comfy
         if (llmPrefs.imageProvider === 'minimax') llmPrefs.imageProvider = 'comfy';
+        // 2026-12-08 全线切 MiniMax-M4：旧默认 M3.1-Flash 升级为 M4（仅当用户从未主动改过模型——
+        // 仍等于旧默认值；显式选过 M2/M3/其他模型的一律保留）
+        if (llmPrefs.model === 'MiniMax-M3.1-Flash') llmPrefs.model = DEFAULT_PREFS.model;
         return { llmPrefs, uiTheme: null };
       },
       storage: createJSONStorage(() => localStorage),

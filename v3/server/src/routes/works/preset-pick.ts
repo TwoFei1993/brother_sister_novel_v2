@@ -25,7 +25,7 @@ import { readJson } from '../../storage/store';
 import { readWork, wrap, worksDir } from './works';
 
 const IMPORT_SOURCE = 'claude' as const;
-const IMPORT_MODEL = 'MiniMax-M3.1-Flash';
+const IMPORT_MODEL = 'MiniMax-M4';
 
 const pickSchema = z.object({});
 

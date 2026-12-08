@@ -20,7 +20,7 @@ const THEMES = [
 
 /** 速度优先候选模型（实测当前推理通道 ~19 字/秒；非推理轻量模型通常快 3-5 倍——
  *  以服务商模型列表为准，此处是常用快捷候选 + 可自定义输入） */
-const FAST_MODELS = ['MiniMax-Text-01', 'MiniMax-M3.1-Flash', 'abab6.5s-chat'];
+const FAST_MODELS = ['MiniMax-M4', 'MiniMax-M3.1-Flash', 'MiniMax-Text-01', 'abab6.5s-chat'];
 
 export default function MePage() {
   const uiTheme = useSettingsStore((s) => s.uiTheme);

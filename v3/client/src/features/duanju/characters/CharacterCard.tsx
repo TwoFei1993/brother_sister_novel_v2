@@ -15,7 +15,7 @@ import { generateDuanjuImage, uploadDuanjuImageFile, duanjuFileUrl, imageProvide
 import { anchorPortraitPrompt, characterSheetPrompt } from '../lib/prompts/prompts-image';
 import { buildOutfitMessages } from '../lib/prompts/prompts-outfit';
 import { MINIMAX_VOICES } from '../../../lib/tts/voice-catalog';
-import { rebuildCharacterProfileMessages } from '../lib/characterExtract';
+import { rebuildCharacterProfileMessages, buildAssetCardMessages, parseAssetCardOutput } from '../lib/characterExtract';
 import { useBgLlmTask } from '../../../hooks/useBgLlmTask';
 import type { DuanjuCharacter } from '@shared/duanju';
 
@@ -34,6 +34,43 @@ export default function CharacterCard({ workId, character }: Props) {
   const profileBg = useBgLlmTask(`char-profile-${workId}-${character.id}`, (text) => {
     void save({ profile: text.trim() });
   }, (msg) => setError(msg));
+
+  /** AI 补全资产卡（2026-12-08）：只填缺失栏——identityMark/tabooNotes/expressionBank 已有值不覆盖 */
+  const assetCardBg = useBgLlmTask(`char-assetcard-${workId}-${character.id}`, (raw) => {
+    const fields = parseAssetCardOutput(raw);
+    if (!fields) {
+      setError('资产卡补全失败（模型未返回合法 JSON），请重试');
+      return;
+    }
+    void save({
+      ...(character.identityMark?.trim() ? {} : fields.identityMark ? { identityMark: fields.identityMark } : {}),
+      ...(character.tabooNotes?.trim() ? {} : fields.tabooNotes ? { tabooNotes: fields.tabooNotes } : {}),
+      ...((character.expressionBank?.length ?? 0) > 0 || !fields.expressionBank ? {} : { expressionBank: fields.expressionBank }),
+      versionLog: [
+        ...(character.versionLog ?? []),
+        { at: Date.now(), note: `AI 补全资产卡（${[fields.identityMark && '识别点', fields.tabooNotes && '禁忌', fields.expressionBank?.length && '表情清单'].filter(Boolean).join('/') || '无新增'}）` },
+      ],
+    });
+  }, (msg) => setError(msg));
+
+  function fillAssetCard(): void {
+    const busy = assetCardBg.state?.status === 'submitting' || assetCardBg.state?.status === 'running';
+    if (busy) return;
+    if (!character.name.trim() || !character.profile.trim()) {
+      setError('先填角色名和外观锚点（提取的依据）');
+      return;
+    }
+    setError(null);
+    const prefs = useSettingsStore.getState().llmPrefs;
+    assetCardBg.submit({
+      source: prefs.source,
+      model: prefs.model,
+      messages: buildAssetCardMessages(project!.script?.text ?? '', character.name, character.profile),
+      thinking: false,
+      params: { max_tokens: 1200 },
+      label: `资产卡·${character.name}`,
+    });
+  }
 
   /** 服装库 AI 生成（B5 闭环）：LLM 出 N 套白底商品图 prompt → 写 outfits → 逐套本地生图入 outfitImages */
   const [outfitBusy, setOutfitBusy] = useState(false);
@@ -246,6 +283,19 @@ export default function CharacterCard({ workId, character }: Props) {
         <summary className="cursor-pointer text-xs text-[hsl(var(--fg-muted))]">
           资产卡（识别点{character.identityMark ? '✓' : '未填'} · 禁忌{character.tabooNotes ? '✓' : '未填'} · 表情 {character.expressionBank?.length ?? 0} 句 · 版本 {character.versionLog?.length ?? 0} 条）
         </summary>
+        <button
+          type="button"
+          onClick={fillAssetCard}
+          disabled={assetCardBg.state?.status === 'submitting' || assetCardBg.state?.status === 'running' || !character.name.trim() || !character.profile.trim()}
+          data-testid="char-fill-asset-card"
+          title="AI 从剧本与档案提取识别点/禁忌词/表情清单——只填缺失栏，已填的不覆盖"
+          className="mt-1.5 flex h-8 w-full items-center justify-center gap-1 rounded-lg border border-[hsl(var(--border-soft))] text-xs text-[hsl(var(--accent))] disabled:opacity-40"
+        >
+          <WandSparkles className="h-3 w-3" aria-hidden />
+          {assetCardBg.state?.status === 'submitting' || assetCardBg.state?.status === 'running'
+            ? `AI 补全中…（${assetCardBg.state.elapsedSec ?? 0}s，可切出）`
+            : '✨ AI 补全资产卡（识别点/禁忌/表情）'}
+        </button>
         <input
           defaultValue={character.identityMark ?? ''}
           onBlur={(e) => {

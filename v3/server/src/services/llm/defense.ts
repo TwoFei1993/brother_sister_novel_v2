@@ -23,7 +23,7 @@ function retryDelaysMs(): number[] {
 
 /** 灾备通道默认模型（主通道持续过载时自动切换；用户未配密钥的通道自动跳过） */
 const FALLBACK_MODELS: Record<'openai' | 'claude' | 'gemini', string> = {
-  claude: 'MiniMax-M3.1-Flash',
+  claude: 'MiniMax-M4',
   openai: 'gpt-4o-mini',
   gemini: 'gemini-2.0-flash',
 };

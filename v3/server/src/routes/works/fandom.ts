@@ -27,7 +27,7 @@ import { join } from 'node:path';
 const importSchema = z.object({ source: z.string().min(1).max(100) });
 
 /** 资料导入固定走 claude/MiniMax 通道（web_search 仅该端点支持）+ 固定模型（当前生产同款） */
-const IMPORT_MODEL = 'MiniMax-M3.1-Flash';
+const IMPORT_MODEL = 'MiniMax-M4';
 
 /**
  * 原著资料专用客户端（直接调 MiniMax anthropic 端点，不走 services/llm 文本聚合层）：
