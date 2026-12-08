@@ -273,13 +273,13 @@ describe('buildFramePrompt 状态/道具/画内文字注入', () => {
       expect(p).not.toContain('脸部特写');
       expect(p).toContain('图1是甲的人物参考');
       expect(p).toContain('图2是乙的人物参考');
-      expect(p).toContain('不要把参考图里的头像、特写或原有姿势画进画面');
+      expect(p).toContain('参考图只提供人物的长相、发型与服装；画面是一个完整场景');
     });
 
     it('三人镜头：第三人没有参考槽 → 单列文字锚，且不在“人物保持”里点名', () => {
       const p = buildFramePrompt(makeShot({ characterIds: ['c1', 'c2', 'c3'] }), 1, three, duoOpts);
       expect(p).toContain('【无参考图的角色】丙（丙的档案：白衣青绿腰带）');
-      expect(p).toContain('不要与参考图中的人物混搭');
+      expect(p).toContain('每人只按各自的文字描述');
       const keep = p.split('\n').find((l) => l.startsWith('【人物保持】')) ?? '';
       expect(keep).toContain('甲');
       expect(keep).toContain('乙');
@@ -293,10 +293,10 @@ describe('buildFramePrompt 状态/道具/画内文字注入', () => {
       expect(solo).toContain('【无参考图的角色】乙（乙的档案）');
     });
 
-    it('有人物时写朝向与视线行（不看镜头为默认），纯场景帧不写', () => {
+    it('有人物时写朝向与视线行（视线落在对方/物件上为默认），纯场景帧不写', () => {
       const p = buildFramePrompt(makeShot({ characterIds: ['c1'] }), 1, three, { refMode: true });
       expect(p).toContain('【朝向与视线】');
-      expect(p).toContain('不看镜头');
+      expect(p).toContain('本帧描述写了看向镜头时才直视镜头');
       const empty = buildFramePrompt(makeShot({ characterIds: [] }), 1, three, { refMode: true });
       expect(empty).not.toContain('【朝向与视线】');
       expect(empty).not.toContain('【参考图用法】');

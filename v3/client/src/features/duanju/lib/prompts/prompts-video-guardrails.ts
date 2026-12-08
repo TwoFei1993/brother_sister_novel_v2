@@ -12,9 +12,9 @@
  *  （「林晚瞪眼，后退半步」→「林晚, eyes widening slightly with brows drawing together, 后退半步」），
  *  不带 her/she 主语，男女角色通用。未命中时原文透传。 */
 export const EMOTION_MICRO: Array<[RegExp, string]> = [
-  [/瞪眼|瞪大眼(睛)?|瞳孔地震/g, 'eyes widening slightly, brows drawing together'],
-  [/惊恐|惊骇|大惊/g, 'a flicker of alarm crossing the face, lips parting slightly'],
-  [/震惊|惊呆/g, 'freezing for a beat, gaze locked on it, lips slightly parted'],
+  [/瞪眼|瞪大眼(睛)?|瞳孔地震/g, 'upper eyelids lifted a little, brows level, gaze fixed forward'],
+  [/惊恐|惊骇|大惊/g, 'a flicker of alarm in the eyes, lips pressed together, breath held'],
+  [/震惊|惊呆/g, 'freezing for a beat, gaze locked on it, lips pressed together'],
   [/愤怒|暴怒|怒视/g, 'jaw setting, gaze turning cold and level'],
   [/崩溃|大哭|痛哭/g, 'tears welling up without falling, chin trembling faintly'],
   [/狂喜|大笑/g, 'corners of the mouth lifting into a bright closed-lip smile'],

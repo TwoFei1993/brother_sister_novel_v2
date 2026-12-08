@@ -203,7 +203,7 @@ describe('buildFramePrompt（分帧，成本优化 A 项）', () => {
   it('gridParts 为空 → 默认四段兜底；无人物 → 纯场景帧', () => {
     const p = buildFramePrompt(makeShot({ gridParts: [], characterIds: [] }), 3, makeProject());
     expect(p).toContain('高潮瞬间');
-    expect(p).toContain('【无人物】');
+    expect(p).toContain('【纯场景】');
   });
 });
 
@@ -469,7 +469,7 @@ describe('P2：状态时间线 + 道具锚点（drama-skills 对照）', () => {
     const line = propAnchorLine(withProp, proj);
     expect(line).toContain('旧怀表');
     expect(line).toContain('黄铜壳');
-    expect(line).toContain('逐字保持一致');
+    expect(line).toContain('与档案逐字一致');
     expect(propAnchorLine(makeShot(), proj)).toBe('');
   });
 

@@ -20,10 +20,10 @@ const project = (style: string) =>
   ({ style, characters: [], scenes: [], props: [], episodes: [{ id: 'ep1', index: 1 }], shots: [] }) as unknown as DuanjuProject;
 
 describe('画风锁：每种出图提示词都带', () => {
-  it('国漫锁句声明二维手绘，且声明不从参考图继承画风', () => {
+  it('国漫锁句声明二维手绘，且声明参考图只提供长相发型服装', () => {
     const lock = styleLock('国漫');
     expect(lock).toContain('二维手绘国风动漫插画');
-    expect(lock).toContain('不从参考图继承画风');
+    expect(lock).toContain('参考图只提供长相、发型与服装');
   });
 
   it('自定义画风也有兜底锁句', () => {
@@ -90,7 +90,7 @@ describe('画风锁：每种出图提示词都带', () => {
     const cn = characterSheetPrompt('国漫', '甲', '乙');
     expect(cn).not.toContain('纤毫毕现');
     expect(cn).not.toContain('影棚级柔光');
-    expect(cn).toContain('不做照片式毛发');
+    expect(cn).toContain('都用线条和色块概括');
     expect(characterSheetPrompt('写实', '甲', '乙')).toContain('毛发纤毫毕现');
   });
 
