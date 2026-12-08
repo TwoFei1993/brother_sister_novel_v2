@@ -86,6 +86,21 @@ describe('画风锁：每种出图提示词都带', () => {
     expect(triView).toContain(lock);
   });
 
+  it('二维画风的三视图不含写实用语；写实画风保留原写法', () => {
+    const cn = characterSheetPrompt('国漫', '甲', '乙');
+    expect(cn).not.toContain('纤毫毕现');
+    expect(cn).not.toContain('影棚级柔光');
+    expect(cn).toContain('不做照片式毛发');
+    expect(characterSheetPrompt('写实', '甲', '乙')).toContain('毛发纤毫毕现');
+  });
+
+  it('二维画风的场景图要求与人物同一套线稿；写实不加且无空行', () => {
+    expect(sceneImagePrompt('国漫', '客房', '石墙')).toContain('线稿一致');
+    const real = sceneImagePrompt('写实', '客房', '石墙');
+    expect(real).not.toContain('线稿一致');
+    expect(real).not.toMatch(/\n\n/);
+  });
+
   it('国漫画风层不再是泛泛一句，明确二维线稿', () => {
     expect(characterSheetPrompt('国漫', '甲', '乙')).toContain('二维国风动漫插画');
   });

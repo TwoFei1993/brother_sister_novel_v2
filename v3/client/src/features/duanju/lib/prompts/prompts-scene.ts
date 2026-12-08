@@ -35,6 +35,16 @@ const SCENE_MODE_PROMPTS: Record<SceneMode, string> = {
 };
 
 /**
+ * 场景与人物同一套线稿规则（2026-12-08 兰若寺判图：人物有勾线平涂，场景是无勾线厚涂，放一起不像同一部作品）。
+ * 写实画风不加这一句；其余画风要求景物轮廓也有清晰勾线、与人物同样的线条粗细与上色规则。
+ */
+export function sceneLineRule(style: string): string {
+  return style === '写实'
+    ? ''
+    : '【线稿一致】景物轮廓同样有清晰勾线，线条粗细与人物设定图一致，用平涂加柔和渐变上色；不做无勾线的厚涂、体积雾光或照片式渲染，保证与同项目的人物图出自同一套绘制规则。';
+}
+
+/**
  * 场景图 prompt v2：按 scene.mode 注入模式指令；未提供 mode 回退通用广角三层纵深。
  */
 export function sceneImagePrompt(style: string, name: string, spec: string, mode?: string): string {
@@ -44,6 +54,7 @@ export function sceneImagePrompt(style: string, name: string, spec: string, mode
   return [
     `${stylePrefix(style)}，电影级场景概念图（无人物）。`,
     styleLock(style),
+    sceneLineRule(style),
     `【场景：${name}】${spec}`,
     `空间模式（只按此执行）：${modePrompt}。`,
     '尺度要求：用可见比例关系交代空间大小，不用「宏大/豪华/开阔」等形容词——最近的物体越出画框；重复构件（取场景档案里真实存在的门框/廊柱/窗/栏杆）逐级缩小、汇聚到唯一消失点；门窗等开口与床/桌形成数倍比例差；天空、水面或地面等空旷区域占画面 45%-65%，且有远近与明暗层次。',
@@ -52,5 +63,7 @@ export function sceneImagePrompt(style: string, name: string, spec: string, mode
     '氛围要求：画出时间感与温度感（雨夜湿冷、清晨薄雾、黄昏暖尘），加入一种环境动态（雨丝飘落/雾气流动/水面波纹/光斑移动/蒸汽上升——只选一种）。',
     '关键道具：清晰可辨、位置合理，并记住其屏幕相对位置（位置写法如「门框：右侧三分之一」；道具与陈设只取场景档案里写明的，不添加档案没有的物件，更不添加与时代、地点不符的现代物件）供后续分镜锚定。',
     '纯净要求：删除所有人物后，画面自身即成立为完整环境。',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
