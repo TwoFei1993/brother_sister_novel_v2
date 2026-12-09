@@ -12,8 +12,8 @@
 import type { DuanjuCharacter, DuanjuShot } from '@shared/duanju';
 import { FIGHT_RE } from './prompts/prompts-video-fight';
 
-/** 武戏单元时长上限（秒）：>5 秒后半段站桩（实测 8 秒 5/10，拆 3-5 秒单元 6-7/10） */
-export const FIGHT_MAX_SEC = 5;
+/** 武戏单元时长上限（秒）：>5.2 秒后半段站桩（实测 8 秒 5/10，拆 3-5 秒单元 6-7/10；5.2 秒=124 帧，写 3 个分秒镜头可用，243 帧+打斗 LoRA 会爆显存） */
+export const FIGHT_MAX_SEC = 5.2;
 /** 帧通道人物参考槽数：超过只能靠文字描述 */
 export const FRAME_CHAR_REF_SLOTS = 2;
 
@@ -21,6 +21,12 @@ const FX_COLOR_RE = /鬼火|惨绿|绿火|绿光|绿雾|绿色烟|绿焰/;
 const EXIT_RE = /跃入|跃出|跃向|冲出|奔出|飞出|逃出|逃离|遁入|消失在/;
 const LANDING_RE = /落向|落入|落在|没入|吞没|廊柱|暗处|阴影里|暗影/;
 const STATIC_END_RE = /收剑|站定|定格|回到弓步|保持.{0,4}(姿势|站姿|不动)/;
+/** 慢动作措辞：模型会把整段动作拉长、世界变慢（h3-fight / Work-Fisher 共同禁忌） */
+const SLOWMO_RE = /慢动作|慢镜头|缓慢|慢慢|缓缓|减速|放慢|升格/;
+/** 前景物体被扫断：模型画成一根黑条横穿镜头前景、遮挡关键动作约 2 秒（2026-12-09 兰若寺 S2 实测） */
+const FOREGROUND_BREAK_RE = /(扫断|砍断|劈断|击断|打断|拦腰斩断).{0,4}(廊柱|柱子|立柱|门柱|横梁)/;
+/** 对手还手词：整段一个都没有 = 单方面挨打 */
+const COUNTER_RE = /反击|还手|反扑|反手|回击|反拍|反撩|反斩|反抓|格挡|硬挡|接住|拆招|闪避|让过|避开|躲/;
 
 export function checkFightShots(shots: DuanjuShot[], characters: Pick<DuanjuCharacter, 'id' | 'name'>[] = []): string[] {
   const issues: string[] = [];
@@ -34,6 +40,15 @@ export function checkFightShots(shots: DuanjuShot[], characters: Pick<DuanjuChar
     }
     if (FX_COLOR_RE.test(text)) {
       issues.push(`${tag} 武戏写了鬼火/绿色特效——会让角色整身变绿半透明，特效色改写具体物理（橙红火星、灰白细烟）`);
+    }
+    if (SLOWMO_RE.test(text)) {
+      issues.push(`${tag} 武戏写了慢动作/缓慢——模型会把动作拉长、整段变拖，删掉；节奏靠动作密度（每 0.5–1 秒一个新动作）`);
+    }
+    if (FOREGROUND_BREAK_RE.test(text)) {
+      issues.push(`${tag} 武戏写了「扫断廊柱/柱子」——会被画成黑条横穿前景遮挡动作；破坏物改成背景里固定的石灯笼/木架，人和镜头之间不放东西`);
+    }
+    if (!COUNTER_RE.test(text)) {
+      issues.push(`${tag} 武戏里没有对手还手/格挡/闪避——单方面挨打显得站桩；每个镜头对手至少 2 次主动应对（反击、格挡、闪避）`);
     }
     if (EXIT_RE.test(text) && !LANDING_RE.test(text)) {
       issues.push(`${tag} 有角色离场但没写画内落点——会被画框切出；写成蹲伏→蹬地→腾空弧线→落进画内的暗处`);

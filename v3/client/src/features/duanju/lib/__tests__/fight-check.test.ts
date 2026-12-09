@@ -8,7 +8,7 @@ import type { DuanjuShot } from '@shared/duanju';
 const shot = (extra: Partial<DuanjuShot> = {}): DuanjuShot =>
   ({
     index: 1, shotSize: '全景', cameraMove: '推', staging: '甲在左，乙在右', durationSec: 3, characterIds: ['c1', 'c2'],
-    gridParts: ['甲抽剑横斩，剑锋划过乙胸前', '乙被力道带得后滑一步', '乙踉跄撞上廊柱'],
+    gridParts: ['甲抽剑横斩，剑锋划过乙胸前', '乙被力道带得后滑一步，反手抓向甲手腕', '乙踉跄撞上廊柱'],
     actionStart: '甲抽剑横斩', actionEnd: '乙踉跄撞上廊柱', ...extra,
   }) as unknown as DuanjuShot;
 
@@ -24,7 +24,25 @@ describe('武戏分镜机检', () => {
   });
 
   it('时长 >5 秒提示拆单元', () => {
-    expect(checkFightShots([shot({ durationSec: 8 })], chars).join()).toContain('武戏拆成 ≤5 秒');
+    expect(checkFightShots([shot({ durationSec: 8 })], chars).join()).toContain('武戏拆成 ≤5.2 秒');
+    expect(checkFightShots([shot({ durationSec: 5.2 })], chars)).toEqual([]);
+  });
+
+  it('慢动作/缓慢措辞提示删除', () => {
+    const out = checkFightShots([shot({ gridParts: ['甲抽剑横斩，缓慢推近', '乙反手格挡', '乙后滑'] })], chars);
+    expect(out.join()).toContain('慢动作');
+  });
+
+  it('扫断廊柱（前景物体）提示改成背景固定物', () => {
+    const out = checkFightShots([shot({ gridParts: ['甲抽剑横斩', '乙反手扫断身旁廊柱，碎石飞溅', '乙后滑'] })], chars);
+    expect(out.join()).toContain('黑条');
+    // 撞上廊柱（落点）不触发
+    expect(checkFightShots([shot()], chars)).toEqual([]);
+  });
+
+  it('对手全程没有还手/格挡/闪避提示单方面挨打', () => {
+    const out = checkFightShots([shot({ gridParts: ['甲抽剑横斩，剑锋划过乙胸前', '乙被击中后滑一步', '乙踉跄撞上廊柱'] })], chars);
+    expect(out.join()).toContain('还手');
   });
 
   it('鬼火/惨绿提示改物理特效色', () => {

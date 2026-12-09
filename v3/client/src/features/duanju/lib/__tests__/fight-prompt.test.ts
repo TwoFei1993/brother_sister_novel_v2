@@ -43,6 +43,12 @@ describe('武戏视频提示词', () => {
     expect(p).toContain('two to four effective responses');
   });
 
+  it('节奏：正常速度不写慢动作、动作密度、双方都出手', () => {
+    expect(p).toContain('natural full speed in real time');
+    expect(p).toContain('a new effective action lands every half second to one second');
+    expect(p).toContain('both fighters keep attacking and answering');
+  });
+
   it('冲击物理项：空气压缩环、火花碎片扇形、地面凹痕', () => {
     expect(p).toContain('air compresses into a ring-shaped shock');
     expect(p).toContain('fan outward');

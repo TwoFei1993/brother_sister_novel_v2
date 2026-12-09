@@ -30,6 +30,10 @@ const FIGHT_RESULT_LINE =
 const FIGHT_IMPACT_LINE =
   'At each contact point the air compresses into a ring-shaped shock, sparks and fragments fan outward from the clash, dust and loose debris burst off the ground, the floor or wall shows a fresh dent or scrape, robes and hair whip in the shockwave, and the struck side is driven back half a step with the wrist or arm shuddering.';
 
+/** 节奏：正常速度 + 动作密度（h3-fight / Work-Fisher：写慢动作模型会把整段拉长；每 0.5–1 秒要有新的有效动作；双方都出手） */
+const FIGHT_PACE_LINE =
+  'Every action runs at natural full speed in real time; a new effective action lands every half second to one second, both fighters keep attacking and answering continuously, and each move uses the result of the previous one.';
+
 /** 打斗声音：远近分层，正向列出 */
 export const FIGHT_SOUNDSCAPE =
   'close-up metal scrape and ringing blade clash with a short 0.2-0.4 second echo off the walls, sharp cloth whips, heavy footfalls on damp stone, breath and grunts of effort, distant wind';
@@ -53,5 +57,5 @@ export function fighterAnchorLine(chars: Array<{ name: string; identityMark?: st
 
 /** 武戏叙事段（顺序：0 秒发力 → 每击结果 → 冲击物理） */
 export function fightNarrativeLines(): string[] {
-  return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
+  return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_PACE_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
 }
