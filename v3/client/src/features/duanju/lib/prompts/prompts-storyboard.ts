@@ -355,7 +355,7 @@ function charAnchorImage(c: DuanjuCharacter | undefined): string | undefined {
   return c.sheetImages.find((i) => i.id === c.refImageId)?.path;
 }
 
-/** 镜头朝向（2026-12-10 文章二「脸看特写、衣服拿全身对」固化）：站位/画面文字里出现背/侧字样则该镜头主导朝向为背/侧 */
+/** 镜头朝向（整镜级，v2 后仅供机检/统计用；参考路由用 charFacing 逐角色判断） */
 export function shotFacing(shot: Pick<DuanjuShot, 'staging' | 'gridParts'>): 'front' | 'side' | 'back' {
   const text = `${shot.staging ?? ''} ${(shot.gridParts ?? []).join(' ')}`;
   if (/背对|背影|背面|背身/.test(text)) return 'back';
@@ -372,8 +372,28 @@ export function charPoseImage(c: DuanjuCharacter | undefined, facing: 'front' | 
   return (pool[pool.length - 1] ?? c.sheetImages.filter((i) => i.prompt.startsWith('【正面全身】')).slice(-1)[0])?.path;
 }
 
-/** 景别路由（2026-12-10）：近景/特写脸主导 → 锚点特写；其余景别衣服主导 → 朝向全身图，缺图回退特写。
- *  （即梦工作流对照：脸看特写，衣服和发型拿正/侧/背全身对——背影镜头服装漂移的根治） */
+/** 角色在本帧的可见面（2026-12-10 v2 对照评审修正：按角色逐个判，不按整镜——
+ *  「夜叉背对」不代表燕赤霞也背对；背面参考用在正面出镜的角色上没有收益还丢脸部依据）。
+ *  判法：站位按「；」分句、画面格按句，取含角色名的子句，在名字后 10 字窗口内找朝向词（就近归属，
+ *  防止同段里别的角色的「背对」污染）；窗口无命中 → front。 */
+export function charFacing(
+  c: Pick<DuanjuCharacter, 'name'>,
+  shot: Pick<DuanjuShot, 'staging' | 'gridParts'>,
+): 'front' | 'side' | 'back' {
+  const clauses = [...(shot.staging ?? '').split(/[；;]/), ...(shot.gridParts ?? [])].filter((s) => s.includes(c.name));
+  for (const s of clauses) {
+    const at = s.indexOf(c.name);
+    const window = s.slice(at, at + c.name.length + 10);
+    if (/背对|背影|背面|背身/.test(window)) return 'back';
+    if (/侧面|侧身|侧脸|侧对/.test(window)) return 'side';
+  }
+  return 'front';
+}
+
+/** 参考路由 v2（2026-12-10 对照评审后修正）：
+ *  近景/特写 → 锚点特写（脸主导）；角色背对镜头 → 背面全身（衣服背面主导）；
+ *  其余（正面/侧面出镜的中远景）→ 正面全身（全身衣服信息 + 脸/领口依据），缺图回退锚点。
+ *  （v2 实测：背面参考喂正面出镜角色=丢脸依据无收益；A/B 图见 武戏样片/验证/） */
 export function charRouteRef(
   c: DuanjuCharacter | undefined,
   shot: Pick<DuanjuShot, 'staging' | 'gridParts' | 'shotSize'>,
@@ -381,7 +401,9 @@ export function charRouteRef(
   const closeUp = shot.shotSize === '近景' || shot.shotSize === '特写';
   const anchor = charAnchorImage(c);
   if (closeUp) return anchor;
-  return charPoseImage(c, shotFacing(shot)) ?? anchor;
+  const facing = c ? charFacing(c, shot) : 'front';
+  if (facing === 'back') return charPoseImage(c, 'back') ?? anchor;
+  return charPoseImage(c, 'front') ?? anchor;
 }
 
 export type FrameRefMode = 'duo' | 'tri' | 'ref';
