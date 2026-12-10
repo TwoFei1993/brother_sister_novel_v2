@@ -119,30 +119,21 @@ def execution_seconds(entry: dict) -> float:
 
 
 def build_workflow(uploaded: str, prefix: str, params: UpscaleParams) -> Workflow:
-    """一块视频的超分工作流。uploaded 是 LoadVideo 的 file 值，prefix 是 SaveVideo 的输出前缀。"""
+    """一块视频的超分工作流。uploaded 是 LoadVideo 的 file 值，prefix 是 SaveVideo 的输出前缀。
+
+    2026-12-11 从 SeedVR2 换成 RealESRGAN_x2：12GB 显存跑 1536×2688 输出时 SeedVR2 直接
+    CUDA OOM（硬件墙），RealESRGAN_x2 模型仅 64MB、峰值显存 ~7GB（文章三同款方案）。
+    """
     return {
         "1": {"class_type": "LoadVideo", "inputs": {"file": uploaded}},
         "2": {"class_type": "GetVideoComponents", "inputs": {"video": ["1", 0]}},
-        "3": {"class_type": "SeedVR2LoadDiTModel", "inputs": {
-            "model": params.dit_model, "device": "cuda:0", "blocks_to_swap": 0,
-            "swap_io_components": False, "offload_device": "none", "cache_model": False,
-            "attention_mode": "sdpa",
-        }},
-        "4": {"class_type": "SeedVR2LoadVAEModel", "inputs": {
-            "model": params.vae_model, "device": "cuda:0", "encode_tiled": False,
-            "decode_tiled": False, "offload_device": "none", "cache_model": False,
-        }},
-        "5": {"class_type": "SeedVR2VideoUpscaler", "inputs": {
-            "image": ["2", 0], "dit": ["3", 0], "vae": ["4", 0],
-            "seed": params.seed, "resolution": params.resolution, "max_resolution": 0,
-            "batch_size": params.batch_size, "uniform_batch_size": True,
-            "temporal_overlap": params.temporal_overlap, "prepend_frames": 0,
-            "color_correction": "lab", "input_noise_scale": 0.0, "latent_noise_scale": 0.0,
-            "offload_device": "cpu", "enable_debug": False,
+        "3": {"class_type": "UpscaleModelLoader", "inputs": {"model_name": "RealESRGAN_x2.pth"}},
+        "4": {"class_type": "ImageUpscaleWithModel", "inputs": {
+            "upscale_model": ["3", 0], "image": ["2", 0],
         }},
         # fps 直接接 GetVideoComponents 的输出，保证帧率原样传递；None 表示留给 SaveVideo 编码
         "6": {"class_type": "CreateVideo", "inputs": {
-            "images": ["5", 0], "fps": ["2", 2], "bit_depth": "auto", "color_space": "sRGB",
+            "images": ["4", 0], "fps": ["2", 2], "bit_depth": "auto", "color_space": "sRGB",
             "chroma_subsampling": "auto", "codec": "none",
         }},
         # SaveVideo 的动态组合在 API 里按路径展开：format → codec → encoding → crf
