@@ -49,13 +49,13 @@ describe('charRouteRef v2', () => {
     expect(charRouteRef(c, shot({ staging: '甲背对镜头爬墙' }))).toBe('back.png');
   });
 
-  it('正面出镜的中远景喂正面全身（全身衣服信息+脸部依据），不是锚点也不是背面', () => {
-    expect(charRouteRef(c, shot({ staging: '甲在画面左中，面朝右' }))).toBe('front.png');
+  it('正面出镜的中远景仍用锚点特写（v3 判定性 A/B：全身图稀释脸部依据）', () => {
+    expect(charRouteRef(c, shot({ staging: '甲在画面左中，面朝右' }))).toBe('anchor.png');
   });
 
-  it('缺背面全身回退正面全身（全身衣服信息仍优于特写）', () => {
+  it('缺背面全身回退锚点', () => {
     const noBack = char({ sheetImages: char().sheetImages.filter((i) => i.id !== 'back') });
-    expect(charRouteRef(noBack, shot({ staging: '甲背对镜头' }))).toBe('front.png');
+    expect(charRouteRef(noBack, shot({ staging: '甲背对镜头' }))).toBe('anchor.png');
   });
 });
 
@@ -63,10 +63,10 @@ describe('planFrameRefs 双人各自路由', () => {
   const b = { ...char({ id: 'c2', name: '乙', refImageId: 'anchor-b' }), sheetImages: char().sheetImages.map((i) => ({ ...i, id: i.id + '-b', path: i.path + '.b' })) };
   const project = { characters: [char(), b] } as unknown as DuanjuProject;
 
-  it('背对的角色拿背面全身、正面角色拿正面全身', () => {
+  it('背对的角色拿背面全身、正面角色拿锚点特写', () => {
     const plan = planFrameRefs(shot({ staging: '甲在画面左中，面朝右；乙背对镜头扑向院墙', characterIds: ['c1', 'c2'] }), project);
     expect(plan?.mode).toBe('duo');
-    expect(plan?.refImagePath).toBe('front.png');
+    expect(plan?.refImagePath).toBe('anchor.png');
     expect(plan?.secondRefPath).toBe('back.png.b');
   });
 });

@@ -364,12 +364,12 @@ export function shotFacing(shot: Pick<DuanjuShot, 'staging' | 'gridParts'>): 'fr
 }
 
 /** 该朝向最新的全身单图（归档 prompt 前缀【正面全身】/【侧面全身】/【背面全身】；取最新防旧画风割裂）。
- *  缺该朝向回退正面全身，再回退 undefined（调用方回退锚点特写）。 */
+ *  精确匹配该朝向，缺图返回 undefined（回退策略由调用方决定）。 */
 export function charPoseImage(c: DuanjuCharacter | undefined, facing: 'front' | 'side' | 'back'): string | undefined {
   if (!c) return undefined;
   const mark = facing === 'back' ? '【背面全身】' : facing === 'side' ? '【侧面全身】' : '【正面全身】';
   const pool = c.sheetImages.filter((i) => i.prompt.startsWith(mark));
-  return (pool[pool.length - 1] ?? c.sheetImages.filter((i) => i.prompt.startsWith('【正面全身】')).slice(-1)[0])?.path;
+  return pool[pool.length - 1]?.path;
 }
 
 /** 角色在本帧的可见面（2026-12-10 v2 对照评审修正：按角色逐个判，不按整镜——
@@ -390,10 +390,9 @@ export function charFacing(
   return 'front';
 }
 
-/** 参考路由 v2（2026-12-10 对照评审后修正）：
- *  近景/特写 → 锚点特写（脸主导）；角色背对镜头 → 背面全身（衣服背面主导）；
- *  其余（正面/侧面出镜的中远景）→ 正面全身（全身衣服信息 + 脸/领口依据），缺图回退锚点。
- *  （v2 实测：背面参考喂正面出镜角色=丢脸依据无收益；A/B 图见 武戏样片/验证/） */
+/** 参考路由 v3（2026-12-11 判定性 A/B 后定稿——夜叉真背影镜实测：背影主要由提示词决定，
+ *  背面参考喂背对角色无害略有益；正面全身参考会让露脸主角的脸降级（美颜感、多出道具）。
+ *  规则：近景/特写 → 锚点特写；角色背对镜头 → 背面全身（缺图回退锚点）；其余 → 锚点特写。 */
 export function charRouteRef(
   c: DuanjuCharacter | undefined,
   shot: Pick<DuanjuShot, 'staging' | 'gridParts' | 'shotSize'>,
@@ -403,7 +402,7 @@ export function charRouteRef(
   if (closeUp) return anchor;
   const facing = c ? charFacing(c, shot) : 'front';
   if (facing === 'back') return charPoseImage(c, 'back') ?? anchor;
-  return charPoseImage(c, 'front') ?? anchor;
+  return anchor;
 }
 
 export type FrameRefMode = 'duo' | 'tri' | 'ref';
