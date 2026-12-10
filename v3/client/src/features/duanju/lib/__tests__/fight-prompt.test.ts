@@ -49,6 +49,12 @@ describe('武戏视频提示词', () => {
     expect(p).toContain('both fighters keep attacking and answering');
   });
 
+  it('轴线/微运镜/兵器守恒三句（2026-12-10 六篇对照固化）', () => {
+    expect(p).toContain('one fixed side of the action axis');
+    expect(p).toContain('subtle push-in of about five percent');
+    expect(p).toContain('Weapons stay constant');
+  });
+
   it('冲击物理项：空气压缩环、火花碎片扇形、地面凹痕', () => {
     expect(p).toContain('air compresses into a ring-shaped shock');
     expect(p).toContain('fan outward');

@@ -19,6 +19,15 @@ describe('武戏分镜机检', () => {
     expect(checkFightShots([shot()], chars)).toEqual([]);
   });
 
+  it('站位没写左右/朝向提示补轴线；全景超单元上限提示表情落点', () => {
+    const noAxis = checkFightShots([shot({ staging: '两人对峙' })], chars);
+    expect(noAxis.join()).toContain('轴线');
+    const longWide = checkFightShots([shot({ durationSec: 8, staging: '甲在左，乙在右' })], chars);
+    expect(longWide.join()).toContain('表情落点');
+    const ok = checkFightShots([shot({ durationSec: 5.2, shotSize: '近景', staging: '甲在左，乙在右' })], chars);
+    expect(ok.join()).not.toContain('表情落点');
+  });
+
   it('非武戏镜不检查', () => {
     expect(checkFightShots([shot({ durationSec: 12, gridParts: ['甲在窗边看信', '甲抬头', '甲起身'], actionStart: '看信', actionEnd: '起身' })], chars)).toEqual([]);
   });

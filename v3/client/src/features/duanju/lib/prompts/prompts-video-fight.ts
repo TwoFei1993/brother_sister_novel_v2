@@ -34,9 +34,21 @@ const FIGHT_IMPACT_LINE =
 const FIGHT_PACE_LINE =
   'Every action runs at natural full speed in real time; a new effective action lands every half second to one second, both fighters keep attacking and answering continuously, and each move uses the result of the previous one.';
 
-/** 打斗声音：远近分层，正向列出 */
+/** 轴线句（2026-12-10 文章二/三对照补）：固定轴线一侧，左右站位与光源方向不翻转——机检/评审反复报月亮跳、换位、疑似越轴 */
+export const FIGHT_AXIS_LINE =
+  'The whole shot is filmed from one fixed side of the action axis: each fighter keeps the left or right position stated above from the first frame to the last, the camera stays on this one side for the entire shot, and the moonlight and every wall keep the same direction throughout.';
+
+/** 微运镜句（2026-12-10 文章一/三对照补）：机位锁死被评审报站桩冻结——改为全程小幅连续运镜，人不出画（全文正向） */
+export const FIGHT_CAMERA_LINE =
+  'The camera keeps one slow continuous move for the whole shot — a subtle push-in of about five percent with a slight handheld drift — staying with the two fighters and keeping them fully inside the frame from the first frame to the last.';
+
+/** 兵器守恒句（2026-12-10 文章三坑 4 对照补）：兵器数量与归属写死，防多出枪头/换兵器 */
+export const FIGHT_WEAPON_LINE =
+  'Weapons stay constant: each fighter uses only the single weapon stated in their profile, held in the hand stated there, for every strike in this shot.';
+
+/** 打斗声音：远近分层，正向列出；随时间演化（文章一：声音三层且随时间码变化） */
 export const FIGHT_SOUNDSCAPE =
-  'close-up metal scrape and ringing blade clash with a short 0.2-0.4 second echo off the walls, sharp cloth whips, heavy footfalls on damp stone, breath and grunts of effort, distant wind';
+  'close-up metal scrape and ringing blade clash with a short 0.2-0.4 second echo off the walls, sharp cloth whips, heavy footfalls on damp stone, breath and grunts of effort, distant wind; the impacts grow sharper and louder toward the final exchange, then settle into fading echoes';
 
 export interface FighterAnchor {
   name: string;
@@ -58,4 +70,9 @@ export function fighterAnchorLine(chars: Array<{ name: string; identityMark?: st
 /** 武戏叙事段（顺序：0 秒发力 → 每击结果 → 冲击物理） */
 export function fightNarrativeLines(): string[] {
   return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_PACE_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
+}
+
+/** 武戏附加段（轴线 / 微运镜 / 兵器守恒）：2026-12-10 六篇文章对照固化，见 docs/武戏制作经验.md */
+export function fightAxisAndCameraLines(): string[] {
+  return [FIGHT_AXIS_LINE, FIGHT_CAMERA_LINE, FIGHT_WEAPON_LINE];
 }

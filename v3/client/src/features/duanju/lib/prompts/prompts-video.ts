@@ -13,7 +13,7 @@
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
 import { applyVoiceFixes, type VoiceFix } from './prompts-voice-fix';
-import { FIGHT_RE, FIGHT_SOUNDSCAPE, fighterAnchorLine, fightNarrativeLines } from './prompts-video-fight';
+import { FIGHT_RE, FIGHT_SOUNDSCAPE, fightAxisAndCameraLines, fighterAnchorLine, fightNarrativeLines } from './prompts-video-fight';
 
 /** 运镜量化映射（v4 官方三维度词表）：类型 + 幅度 + 速度 → 自然英语镜头语言 */
 const CAMERA_QUANTIFY: Record<string, string> = {
@@ -172,6 +172,7 @@ export function buildLocalVideoPrompt(
     narrative.push(...fightNarrativeLines());
     const anchors = fighterAnchorLine(chars);
     if (anchors) narrative.push(anchors);
+    narrative.push(...fightAxisAndCameraLines());
   }
   parts.forEach((p, i) => {
     narrative.push(

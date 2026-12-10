@@ -50,6 +50,14 @@ export function checkFightShots(shots: DuanjuShot[], characters: Pick<DuanjuChar
     if (!COUNTER_RE.test(text)) {
       issues.push(`${tag} 武戏里没有对手还手/格挡/闪避——单方面挨打显得站桩；每个镜头对手至少 2 次主动应对（反击、格挡、闪避）`);
     }
+    // 轴线（2026-12-10 文章二/三对照固化）：站位不写左右/朝向 → 模型自定，评审反复报月亮跳、换位、越轴
+    if (!/(左|右|面朝|背对)/.test(s.staging ?? '')) {
+      issues.push(`${tag} 站位没写左右位置或朝向——建议按固定轴线一侧写清「谁在画面左/右、面朝哪」（机位从一侧拍到底，月亮方向不翻转）`);
+    }
+    // 表情落点（2026-12-10 文章四）：超过单元上限的全景武戏缺一次脸部特写，神态与情绪无处落
+    if ((s.durationSec ?? 0) > FIGHT_MAX_SEC && s.shotSize === '全景') {
+      issues.push(`${tag} 武戏全程全景——建议拆出一次近景/特写给表情落点（脸占画面 1/3 以上，情绪才读得出）`);
+    }
     if (EXIT_RE.test(text) && !LANDING_RE.test(text)) {
       issues.push(`${tag} 有角色离场但没写画内落点——会被画框切出；写成蹲伏→蹬地→腾空弧线→落进画内的暗处`);
     }
