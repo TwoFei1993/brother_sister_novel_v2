@@ -86,13 +86,14 @@ def _multipart(fields: dict[str, str], file_field: str, filename: str, data: byt
     boundary = "fightupscale" + uuid.uuid4().hex
     lines: list[str] = []
     for name, value in fields.items():
-        lines += [f"--{boundary}", f'Content-Disposition: form-data; name="{name}"', "", value]
+        lines += [f"--{boundary}", f'Content-Disposition: form-data; name="{name}"', "", str(value)]
     lines += [
         f"--{boundary}",
         f'Content-Disposition: form-data; name="{file_field}"; filename="{filename}"',
         "Content-Type: video/mp4", "", "",
     ]
-    return CRLF.join(lines).encode("utf-8") + data + CRLF + f"--{boundary}--{CRLF}", boundary
+    head = CRLF.join(lines).encode("utf-8")
+    return head + data + CRLF.encode("utf-8") + f"--{boundary}--{CRLF}".encode("utf-8"), boundary
 
 
 def _describe_failure(status: dict) -> str:
@@ -203,7 +204,7 @@ class ComfyClient:
                     f"等了 {timeout_s / 60:.0f} 分钟 ComfyUI 还没跑完（prompt_id={prompt_id}）。"
                     "任务仍留在队列里，本脚本不会去取消它"
                 )
-            on_poll(*self.queue_sizes())
+            on_poll(time.monotonic() if False else 0.0, *self.queue_sizes())
             time.sleep(poll_s)
             waited += poll_s
 
