@@ -355,6 +355,35 @@ function charAnchorImage(c: DuanjuCharacter | undefined): string | undefined {
   return c.sheetImages.find((i) => i.id === c.refImageId)?.path;
 }
 
+/** 镜头朝向（2026-12-10 文章二「脸看特写、衣服拿全身对」固化）：站位/画面文字里出现背/侧字样则该镜头主导朝向为背/侧 */
+export function shotFacing(shot: Pick<DuanjuShot, 'staging' | 'gridParts'>): 'front' | 'side' | 'back' {
+  const text = `${shot.staging ?? ''} ${(shot.gridParts ?? []).join(' ')}`;
+  if (/背对|背影|背面|背身/.test(text)) return 'back';
+  if (/侧面|侧身|侧脸|侧对/.test(text)) return 'side';
+  return 'front';
+}
+
+/** 该朝向最新的全身单图（归档 prompt 前缀【正面全身】/【侧面全身】/【背面全身】；取最新防旧画风割裂）。
+ *  缺该朝向回退正面全身，再回退 undefined（调用方回退锚点特写）。 */
+export function charPoseImage(c: DuanjuCharacter | undefined, facing: 'front' | 'side' | 'back'): string | undefined {
+  if (!c) return undefined;
+  const mark = facing === 'back' ? '【背面全身】' : facing === 'side' ? '【侧面全身】' : '【正面全身】';
+  const pool = c.sheetImages.filter((i) => i.prompt.startsWith(mark));
+  return (pool[pool.length - 1] ?? c.sheetImages.filter((i) => i.prompt.startsWith('【正面全身】')).slice(-1)[0])?.path;
+}
+
+/** 景别路由（2026-12-10）：近景/特写脸主导 → 锚点特写；其余景别衣服主导 → 朝向全身图，缺图回退特写。
+ *  （即梦工作流对照：脸看特写，衣服和发型拿正/侧/背全身对——背影镜头服装漂移的根治） */
+export function charRouteRef(
+  c: DuanjuCharacter | undefined,
+  shot: Pick<DuanjuShot, 'staging' | 'gridParts' | 'shotSize'>,
+): string | undefined {
+  const closeUp = shot.shotSize === '近景' || shot.shotSize === '特写';
+  const anchor = charAnchorImage(c);
+  if (closeUp) return anchor;
+  return charPoseImage(c, shotFacing(shot)) ?? anchor;
+}
+
 export type FrameRefMode = 'duo' | 'tri' | 'ref';
 
 export interface FrameRefPlan {
@@ -370,7 +399,8 @@ export interface FrameRefPlan {
 
 /**
  * 帧参考档位统一规划（调用点单点收口——替代散装 helper 组合判断）：
- * 双人（前两个出场角色都有定妆照）> 三参考（单人+有正面全身）> 双参考（单人特写+场景）。
+ * 双人（前两个出场角色都有参考）> 三参考（单人+有全身图）> 双参考（单人特写+场景）。
+ * 2026-12-10 路由升级：近景/特写用锚点特写（脸主导），中远景按镜头朝向用正/侧/背全身图（衣服主导）。
  */
 export function planFrameRefs(shot: DuanjuShot, project: DuanjuProject): FrameRefPlan | undefined {
   const chars = shot.characterIds
@@ -378,12 +408,12 @@ export function planFrameRefs(shot: DuanjuShot, project: DuanjuProject): FrameRe
     .filter((c): c is DuanjuCharacter => !!c);
   const sceneRefPath = frameSceneImage(shot, project);
   const [a, b] = chars;
-  const aImg = charAnchorImage(a);
-  // 双人：两个角色都有主参考特写——同框对话戏双脸锁定
-  if (chars.length >= 2 && aImg && charAnchorImage(b)) {
+  const aImg = charRouteRef(a, shot);
+  // 双人：两个角色都有可用参考——image1=A 路由参考、image2=B 路由参考（各自按景别/朝向）
+  if (chars.length >= 2 && aImg && charRouteRef(b, shot)) {
     return {
       refImagePath: aImg,
-      secondRefPath: charAnchorImage(b),
+      secondRefPath: charRouteRef(b, shot),
       sceneRefPath,
       mode: 'duo',
       duo: { aName: a!.name, bName: b!.name },

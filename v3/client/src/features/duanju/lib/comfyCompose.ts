@@ -41,19 +41,30 @@ export async function composeCharacterSheet(portrait: Blob, triView: Blob): Prom
 }
 
 /**
- * 从三视图原图（1344×1024，内含左中右三个全身）裁中间格——正面全身单图。
- * 2511 三参考档的 image2（锁身体/服装）：零生成成本（canvas 裁剪），归档后 prompt 带【正面全身】前缀。
+ * 从三视图原图（1344×1024，内含左中右三个全身）裁出正/侧/背三张全身单图。
+ * 布局按生成提示词顺序：左=正面、中=侧面、右=背面（2026-12-10 兰若寺实测核验：旧版只裁中间格当
+ * 「正面全身」，实际拿到的是侧面——背影/侧面镜头服装漂移的直接来源，故三格全裁并分别标记）。
+ * 归档 prompt 前缀：【正面全身】/【侧面全身】/【背面全身】（frameBodyRefImage 按前缀+朝向选图）。
  */
-export async function cropFrontView(triView: Blob): Promise<Blob> {
+export interface TriViewCrops {
+  front: Blob;
+  side: Blob;
+  back: Blob;
+}
+
+export async function cropTriViewSlots(triView: Blob): Promise<TriViewCrops> {
   const img = await blobToBitmap(triView);
   const w = Math.round(img.width / 3);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = img.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('正面全身裁剪失败：canvas 不可用');
-  ctx.drawImage(img, w, 0, w, img.height, 0, 0, w, img.height); // 中间格
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('正面全身裁剪失败'))), 'image/png'),
-  );
+  const cut = async (sx: number): Promise<Blob> => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = img.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('三视图裁剪失败：canvas 不可用');
+    ctx.drawImage(img, sx, 0, w, img.height, 0, 0, w, img.height);
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('三视图裁剪失败'))), 'image/png'),
+    );
+  };
+  return { front: await cut(0), side: await cut(w), back: await cut(w * 2) };
 }

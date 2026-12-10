@@ -8,7 +8,7 @@ import { apiFetch } from './client';
 import { setCharacterMainRef } from './duanjuMainRef';
 import type { BuiltFromHint, DuanjuPatch, DuanjuProject, StoredImage } from '@shared/duanju';
 import { generateImageOnComfy, loadComfyConfig } from '../features/duanju/lib/comfy';
-import { composeCharacterSheet, cropFrontView } from '../features/duanju/lib/comfyCompose';
+import { composeCharacterSheet, cropTriViewSlots } from '../features/duanju/lib/comfyCompose';
 import { characterSheetSplitPrompts } from '../features/duanju/lib/prompts/prompts-image';
 import { validateImagePrompt } from '../features/duanju/lib/prompts/prompts-image-rules';
 // 本地 ComfyUI 尺寸档（2026-11-10 实测定稿：设定图/场景横版、分帧竖屏、锚点 4:5）——与试验台共用同一组尺寸
@@ -163,16 +163,24 @@ async function generateCharacterSheetLocal(
     source: 'comfy',
     builtFromHint: genHint,
   });
-  // ②' 正面全身单图归档（2511 三参考档 image2——锁身体/服装；裁自三视图原图中间格，零生成成本）
-  //     prompt 带【正面全身】前缀供 frameBodyRefImage 识别
+  // ②' 正/侧/背全身三格归档（2026-12-10 修：旧版只裁中间格当「正面全身」，实测拿到的是侧面——
+  //     背影/侧面镜头服装漂移的直接来源。现三格全裁按【正面全身】/【侧面全身】/【背面全身】标记，
+  //     frameBodyRefImage 按镜头朝向选图；近景/特写仍用锚点特写（脸看特写、衣服拿全身对——即梦工作流对照）
   try {
-    const frontBlob = await cropFrontView(triViewBlob);
-    const frontFile = new File([frontBlob], 'comfy-front.png', { type: 'image/png' });
-    await uploadDuanjuImageFile(workId, upKind, input.refId, frontFile, {
-      prompt: `【正面全身】${input.prompt}`,
-      source: 'comfy',
-      builtFromHint: genHint,
-    });
+    const crops = await cropTriViewSlots(triViewBlob);
+    const poseMarks: Array<[Blob, string]> = [
+      [crops.front, '【正面全身】'],
+      [crops.side, '【侧面全身】'],
+      [crops.back, '【背面全身】'],
+    ];
+    for (const [poseBlob, mark] of poseMarks) {
+      const poseFile = new File([poseBlob], `comfy-${mark.slice(1, 3)}.png`, { type: 'image/png' });
+      await uploadDuanjuImageFile(workId, upKind, input.refId, poseFile, {
+        prompt: `${mark}${input.prompt}`,
+        source: 'comfy',
+        builtFromHint: genHint,
+      });
+    }
   } catch {
     /* 裁剪失败不阻塞设定图产出——分镜回退双参考 */
   }
