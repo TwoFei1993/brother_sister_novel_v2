@@ -21,8 +21,9 @@ while IFS='|' read -r f ss ts extra; do
   case "$f" in \#*) continue ;; esac
   i=$((i+1))
   ffmpeg -y -v error -ss "$ss" -to "$ts" -i "$DIR/$f" \
-    -vf "scale=768:1344:force_original_aspect_ratio=increase,crop=768:1344,fps=24,\
-colortemperature=6500,eq=saturation=0.94:contrast=1.04,unsharp=5:5:0.4${extra:+,$extra}" \
+    -vf "scale=768:1344:force_original_aspect_ratio=increase,crop=768:1344,setsar=1,fps=24,\
+colortemperature=6500,eq=saturation=0.94:contrast=1.04,unsharp=5:5:0.4${extra:+,$extra},format=yuv420p" \
+    -c:v libx264 -profile:v high \
     -an "$TMP/seg_$(printf '%02d' "$i").mp4"
 done < "$LIST"
 
@@ -34,6 +35,6 @@ ffmpeg -y -v error -f concat -safe 0 -i "$TMP/list.txt" -c copy "$TMP/joined.mp4
 DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$TMP/joined.mp4")
 ffmpeg -y -v error -i "$TMP/joined.mp4" -i "$BGM" \
   -filter_complex "[1:a]volume=${VOL},afade=t=in:d=0.6,afade=t=out:st=$(python -I -c "print(max(0,float('${DUR}')-1.2))"):d=1.2,atrim=0:${DUR},asetpts=PTS-STARTPTS[aout]" \
-  -map 0:v -map "[aout]" -shortest -c:v copy -c:a aac -b:a 160k "$OUT"
+  -map 0:v -map "[aout]" -shortest -c:v copy -c:a aac -b:a 160k -movflags +faststart "$OUT"
 
 echo "成片: $OUT（${DUR}s，${i} 段）"
