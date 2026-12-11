@@ -87,8 +87,9 @@ describe('画风锁：每种出图提示词都带', () => {
     expect(quad).toContain('侧面特写');
     expect(quad).toContain('正面全身');
     expect(quad).toContain('背面全身');
-    // 2026-12-12 实图目检：全身格脚底几乎贴边——补格内安全边距句
-    expect(quad).toContain('各留约半个头高的白色边距');
+    // 2026-12-12 实图目检两轮：首版边距句被模型打折执行——强化为具体数字约束
+    expect(quad).toContain('各留至少 10% 纯白边距');
+    expect(quad).toContain('完整露出鞋底');
   });
 
   it('二维画风的四格不含写实用语；写实画风保留原写法', () => {
