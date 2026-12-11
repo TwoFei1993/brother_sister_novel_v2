@@ -16,9 +16,12 @@ import type { RequestHandler } from 'express';
 
 import { HttpError } from '../../middleware/validate';
 import { logger } from '../../middleware/logger';
+import { withWorkLock } from '../../middleware/writer';
+import { readJson, writeJsonAtomic } from '../../storage/store';
 import { synthesizeMinimaxAudio } from '../tts';
 import { assertSafeId, worksDir, wrap } from '../works/works';
-import { readDuanjuProject } from './project';
+import { duanjuFile, readDuanjuProject } from './project';
+import type { DuanjuProject } from '@shared/duanju';
 
 const run = promisify(execFile);
 const FFMPEG_TIMEOUT = 10 * 60 * 1000;
@@ -168,6 +171,18 @@ export const mergeDuanjuEpisode: RequestHandler = async (req, res, next) => {
       ];
     }
     await run('ffmpeg', args, { cwd: tmpDir, timeout: FFMPEG_TIMEOUT, maxBuffer: 8 * 1024 * 1024 });
+
+    // 成片路径回写 episode.mergedVideo（2026-12-11 审片页：整集成片作为审片对象要能被列出）
+    await withWorkLock(id, async () => {
+      const cur = await readJson<DuanjuProject>(duanjuFile(id));
+      const ep = cur?.episodes.find((e) => e.id === episode.id);
+      if (cur && ep) {
+        ep.mergedVideo = { path: `duanju/videos/${outName}`, mergedAt: Date.now() };
+        cur.updatedAt = Date.now();
+        cur.revision += 1;
+        await writeJsonAtomic(duanjuFile(id), cur);
+      }
+    });
 
     const totalDur = Math.round(cursor);
     res.json({

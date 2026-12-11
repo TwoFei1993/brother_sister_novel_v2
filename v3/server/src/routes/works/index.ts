@@ -15,6 +15,7 @@ import { mountDuanjuLab } from '../duanju/lab';
 import { mountDuanjuExport } from '../duanju/export';
 import { mountDuanjuMerge } from '../duanju/merge';
 import { mountDuanjuQc } from '../duanju/qc';
+import { mountDuanjuReview } from '../duanju/review';
 import { mountDuanjuVideos } from '../duanju/videos';
 import { commentsRouter } from './comments';
 import { convertToDuanju } from './convert';
@@ -66,6 +67,8 @@ mountDuanjuMerge(worksRouter);
 mountDuanjuQc(worksRouter);
 // duanju 成品视频回传（multer mp4/webm → shot.finalVideo），见 duanju/videos.ts
 mountDuanjuVideos(worksRouter);
+// duanju 审片意见（reviewNotes 增删改，审片页用），见 duanju/review.ts
+mountDuanjuReview(worksRouter);
 // duanju 试验台（测试生图的历史 / 云端生成 / 本地产物回流 / 删除），见 duanju/lab.ts
 mountDuanjuLab(worksRouter);
 // 小说 → 短剧一键转换（新建短剧作品，剧本=小说全文），见 convert.ts

@@ -8,9 +8,11 @@
 import { z } from 'zod';
 
 import { DuanjuPipelineSchema, EpisodeScriptSourceSchema, ScriptScopeSchema } from './duanju/script';
+import { ReviewNoteSchema } from './duanju/review';
 
 // 分集剧本与流水线的契约自本处转出：调用方统一从 @shared/duanju 导入
 export * from './duanju/script';
+export * from './duanju/review';
 
 // ---------- 基础件 ----------
 
@@ -192,6 +194,8 @@ export const DuanjuEpisodeSchema = z.strictObject({
   /** 本集对应原文的首句 / 末句（各 20 字内，逐字抄录）——改编时用来切片 */
   sourceStart: z.string().optional(),
   sourceEnd: z.string().optional(),
+  /** 本集成片（merge 成功后 server 回写；文件在 duanju/videos/merged-E{n}.mp4）——审片页列表用 */
+  mergedVideo: z.strictObject({ path: z.string().min(1), mergedAt: tsSchema }).optional(),
 });
 export type DuanjuEpisode = z.infer<typeof DuanjuEpisodeSchema>;
 
@@ -316,6 +320,8 @@ export const DuanjuProjectSchema = z.strictObject({
   shots: z.array(DuanjuShotSchema),
   /** 生图记账（server 追加，cap 5000；旧数据无此字段 → 代码侧 ?? [] 防御） */
   spendLog: z.array(SpendEntrySchema).default([]),
+  /** 审片意见（2026-12-11 审片页；server 专用路由增删改，PATCH 白名单不含；旧数据 → 代码侧 ?? [] 防御） */
+  reviewNotes: z.array(ReviewNoteSchema).default([]),
   /** 流水线偏好（按作品；旧数据无此字段） */
   pipeline: DuanjuPipelineSchema.optional(),
   createdAt: tsSchema,
@@ -338,6 +344,7 @@ export function newDuanjuProject(init: DuanjuInit, now: number): DuanjuProject {
     episodes: [],
     shots: [],
     spendLog: [],
+    reviewNotes: [],
     createdAt: now,
     updatedAt: now,
   };
