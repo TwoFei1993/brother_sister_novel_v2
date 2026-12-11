@@ -52,6 +52,7 @@ function makeProject(overrides: Partial<DuanjuProject> = {}): DuanjuProject {
     episodes: [{ id: 'ep1', index: 1, title: '第一集', synopsis: '' }],
     shots: [],
     spendLog: [],
+    reviewNotes: [],
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,

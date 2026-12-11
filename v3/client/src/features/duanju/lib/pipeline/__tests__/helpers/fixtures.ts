@@ -86,6 +86,7 @@ function baseProject(): DuanjuProject {
     episodes: [],
     shots: [],
     spendLog: [],
+    reviewNotes: [],
     createdAt: 1,
     updatedAt: 1,
   };

@@ -34,6 +34,10 @@ const FIGHT_IMPACT_LINE =
 const FIGHT_PACE_LINE =
   'Every action runs at natural full speed in real time; a new effective action lands every half second to one second, both fighters keep attacking and answering continuously, and each move uses the result of the previous one.';
 
+/** 四拍节奏（2026-12-11 文章「120 个导演级分镜」对照补：打得好看是因为有停顿——交手回合之间留一拍可见的间歇，动作才有标点） */
+const FIGHT_BEAT_LINE =
+  'The fight reads in four-beat measures: each exchange of strike and answer is followed by one short visible beat — half a second where stances settle, dust drifts and the fighters lock eyes — before the next exchange begins, giving the action clear punctuation.';
+
 /** 轴线句（2026-12-10 文章二/三对照补）：固定轴线一侧，左右站位与光源方向不翻转——机检/评审反复报月亮跳、换位、疑似越轴 */
 export const FIGHT_AXIS_LINE =
   'The whole shot is filmed from one fixed side of the action axis: each fighter keeps the left or right position stated above from the first frame to the last, the camera stays on this one side for the entire shot, and the moonlight and every wall keep the same direction throughout.';
@@ -67,9 +71,9 @@ export function fighterAnchorLine(chars: Array<{ name: string; identityMark?: st
     .join('; ')}. Their clothing colours and weapons stay sharply different from each other.`;
 }
 
-/** 武戏叙事段（顺序：0 秒发力 → 每击结果 → 冲击物理） */
+/** 武戏叙事段（顺序：0 秒发力 → 每击结果 → 四拍节奏 → 冲击物理） */
 export function fightNarrativeLines(): string[] {
-  return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_PACE_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
+  return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_PACE_LINE, FIGHT_BEAT_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
 }
 
 /** 武戏附加段（轴线 / 微运镜 / 兵器守恒）：2026-12-10 六篇文章对照固化，见 docs/武戏制作经验.md */

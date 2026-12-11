@@ -34,7 +34,8 @@ const makeProject = (o: Partial<DuanjuProject> = {}): DuanjuProject => ({
   style: '动漫风', targetEpisodes: 12, protagonists: '',
   characters: [], scenes: [], props: [],
   episodes: [{ id: 'ep1', index: 1, title: '一', synopsis: '' }],
-  shots: [], spendLog: [], createdAt: NOW, updatedAt: NOW, ...o,
+  shots: [], spendLog: [],
+    reviewNotes: [], createdAt: NOW, updatedAt: NOW, ...o,
 });
 
 // ---------- P0：对白预算边界穷尽 ----------

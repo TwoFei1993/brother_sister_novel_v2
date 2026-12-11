@@ -12,7 +12,7 @@ import { useDuanjuStore } from '../store';
 import CharacterStates from './CharacterStates';
 import { useSettingsStore } from '../../../stores/settings';
 import { generateDuanjuImage, uploadDuanjuImageFile, duanjuFileUrl, imageProviderForApi } from '../../../api/duanju';
-import { anchorPortraitPrompt, characterSheetPrompt } from '../lib/prompts/prompts-image';
+import { anchorPortraitPrompt, characterQuadSheetPrompt } from '../lib/prompts/prompts-image';
 import { buildOutfitMessages } from '../lib/prompts/prompts-outfit';
 import { MINIMAX_VOICES } from '../../../lib/tts/voice-catalog';
 import { rebuildCharacterProfileMessages, buildAssetCardMessages, parseAssetCardOutput } from '../lib/characterExtract';
@@ -153,12 +153,12 @@ export default function CharacterCard({ workId, character }: Props) {
     setGenerating(true);
     setError(null);
     try {
-      const prompt = characterSheetPrompt(project!.style, character.name, character.profile);
+      const prompt = characterQuadSheetPrompt(project!.style, character.name, character.profile);
       await generateDuanjuImage(workId, {
         kind: 'character',
         refId: character.id,
         prompt,
-        aspectRatio: '3:2',
+        aspectRatio: '1:1',
         provider: imageProviderForApi(),
         sheetSplit: { style: project!.style, name: character.name, profile: character.profile },
       });

@@ -8,8 +8,8 @@ import { apiFetch } from './client';
 import { setCharacterMainRef } from './duanjuMainRef';
 import type { BuiltFromHint, DuanjuPatch, DuanjuProject, StoredImage } from '@shared/duanju';
 import { generateImageOnComfy, loadComfyConfig } from '../features/duanju/lib/comfy';
-import { composeCharacterSheet, cropTriViewSlots } from '../features/duanju/lib/comfyCompose';
-import { characterSheetSplitPrompts } from '../features/duanju/lib/prompts/prompts-image';
+import { cropQuadSheetSlots } from '../features/duanju/lib/comfyCompose';
+import { characterQuadSheetPrompt } from '../features/duanju/lib/prompts/prompts-image';
 import { validateImagePrompt } from '../features/duanju/lib/prompts/prompts-image-rules';
 // 本地 ComfyUI 尺寸档（2026-11-10 实测定稿：设定图/场景横版、分帧竖屏、锚点 4:5）——与试验台共用同一组尺寸
 import { comfySizeFor } from '../features/duanju/lib/lab/aspects';
@@ -124,11 +124,12 @@ async function generateFrameWithRef(
 }
 
 /**
- * 设定图双段生成（版式硬规定 v3 + 参考图修正）：三视图 + 头像特写按同比例 8MP 档生成
- * （704×1024 → 2240×3264、1344×1024 → 3104×2368，面积对齐 7.2MP 分镜档；2026-11-27 用户裁定全通道 8MP）
- * → 版式合成图 2048×1024（人看，大源自动缩放入槽）+ **特写单图单独归档并设为主参考**（AI 参考用——
- * 2511 参考生图的定妆照必须是单主体干净图；版式拼图（多只猫/多人）会让参考通道理解混乱跨帧漂移）。
- * 特写主参考以生成原分辨率归档：分镜参考通道拿到的底图从 704×1024 升到 2240×3264。
+ * 设定图生成（2026-12-11 v4：田字四格单次生成，替代双段）：
+ * 一张 2752×2752（面积对齐 7.2MP 分镜档，2026-11-27 用户裁定全通道 8MP）出
+ * 上排正/侧胸像特写 + 下排正/背全身——覆盖参考路由 v3 全部图型，GPU 时间约为双段的一半。
+ * 裁格后逐张归档：正脸特写为主参考（单主体干净图，2511 参考生图纪律——版式拼图会让参考通道跨帧漂移），
+ * 其余三格按【侧面特写】/【正面全身】/【背面全身】标记（frameBodyRefImage 按前缀+朝向选图）；
+ * 四格原图整张归档当卡面。裁格失败时整图兜底归档并设为主参考，不阻塞出图。
  */
 async function generateCharacterSheetLocal(
   workId: string,
@@ -138,40 +139,30 @@ async function generateCharacterSheetLocal(
   const cfg = loadComfyConfig();
   if (!cfg.url.trim()) throw new Error('本地 ComfyUI 未配置地址——请到设置页「本地引擎」填写并保存');
   const split = input.sheetSplit;
-  if (!split) throw new Error('设定图双段生成缺少角色数据（style/name/profile）');
-  const { portrait, triView } = characterSheetSplitPrompts(split.style, split.name, split.profile);
-  const seed = () => Math.floor(Math.random() * 2_147_483_647);
-  const [portraitBlob, triViewBlob] = await Promise.all([
-    generateImageOnComfy(cfg, { prompt: portrait, width: 2240, height: 3264, seed: seed() }),
-    generateImageOnComfy(cfg, { prompt: triView, width: 3104, height: 2368, seed: seed() }),
-  ]);
-  // ① 特写单图先归档（单主体干净图——分镜参考通道的定妆照）
-  const upKind = assertUploadKind(input.kind);
-  const portraitFile = new File([portraitBlob], 'comfy-portrait.png', { type: 'image/png' });
-  const { image: portraitImg, project: afterPortrait } = await uploadDuanjuImageFile(
-    workId,
-    upKind,
-    input.refId,
-    portraitFile,
-    { prompt: input.prompt, source: 'comfy', builtFromHint: genHint },
-  );
-  // ② 版式合成图随后归档（人看的完整设定图）
-  const blob = await composeCharacterSheet(portraitBlob, triViewBlob);
-  const file = new File([blob], 'comfy-sheet.png', { type: 'image/png' });
-  await uploadDuanjuImageFile(workId, upKind, input.refId, file, {
-    prompt: input.prompt,
-    source: 'comfy',
-    builtFromHint: genHint,
+  if (!split) throw new Error('设定图生成缺少角色数据（style/name/profile）');
+  const prompt = characterQuadSheetPrompt(split.style, split.name, split.profile);
+  const blob = await generateImageOnComfy(cfg, {
+    prompt,
+    width: 2752,
+    height: 2752,
+    seed: Math.floor(Math.random() * 2_147_483_647),
   });
-  // ②' 正/侧/背全身三格归档（2026-12-10 修：旧版只裁中间格当「正面全身」，实测拿到的是侧面——
-  //     背影/侧面镜头服装漂移的直接来源。现三格全裁按【正面全身】/【侧面全身】/【背面全身】标记，
-  //     frameBodyRefImage 按镜头朝向选图；近景/特写仍用锚点特写（脸看特写、衣服拿全身对——即梦工作流对照）
+  const upKind = assertUploadKind(input.kind);
+  // ① 主参考：上排左格正脸特写裁出归档（脸看特写、衣服拿全身对——即梦工作流对照）
+  let mainImg: StoredImage;
   try {
-    const crops = await cropTriViewSlots(triViewBlob);
+    const crops = await cropQuadSheetSlots(blob);
+    const portraitFile = new File([crops.frontCloseup], 'comfy-portrait.png', { type: 'image/png' });
+    const archived = await uploadDuanjuImageFile(workId, upKind, input.refId, portraitFile, {
+      prompt: `【正面特写】${input.prompt}`,
+      source: 'comfy',
+      builtFromHint: genHint,
+    });
+    mainImg = archived.image;
     const poseMarks: Array<[Blob, string]> = [
-      [crops.front, '【正面全身】'],
-      [crops.side, '【侧面全身】'],
-      [crops.back, '【背面全身】'],
+      [crops.sideCloseup, '【侧面特写】'],
+      [crops.frontFull, '【正面全身】'],
+      [crops.backFull, '【背面全身】'],
     ];
     for (const [poseBlob, mark] of poseMarks) {
       const poseFile = new File([poseBlob], `comfy-${mark.slice(1, 3)}.png`, { type: 'image/png' });
@@ -182,12 +173,26 @@ async function generateCharacterSheetLocal(
       });
     }
   } catch {
-    /* 裁剪失败不阻塞设定图产出——分镜回退双参考 */
+    /* 裁格失败：整图兜底归档并当主参考——分镜回退双参考 */
+    const fallback = new File([blob], 'comfy-sheet.png', { type: 'image/png' });
+    const archived = await uploadDuanjuImageFile(workId, upKind, input.refId, fallback, {
+      prompt: input.prompt,
+      source: 'comfy',
+      builtFromHint: genHint,
+    });
+    mainImg = archived.image;
   }
+  // ② 卡面：四格原图整张归档（人看的完整设定图）
+  const cardFile = new File([blob], 'comfy-sheet.png', { type: 'image/png' });
+  await uploadDuanjuImageFile(workId, upKind, input.refId, cardFile, {
+    prompt: input.prompt,
+    source: 'comfy',
+    builtFromHint: genHint,
+  });
   // ③ 主参考显式指向特写单图（server 首图逻辑只在 refImageId 为空时生效，覆盖不了存量）
-  // 注意：不能沿用归档合成图那次返回的 revision——其后「正面全身」又归档了一次，revision 已 +1，必然 409（旧写法静默吞掉，主参考停留在旧图）
-  const project = await setCharacterMainRef(workId, input.refId, portraitImg.id);
-  return { image: portraitImg, project };
+  // 注意：不能用归档过程返回的 revision——其后多次归档 revision 已前进，沿用必 409（旧写法静默吞掉）
+  const project = await setCharacterMainRef(workId, input.refId, mainImg.id);
+  return { image: mainImg, project };
 }
 
 /**

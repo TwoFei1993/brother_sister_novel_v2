@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyEmotionGuardrails } from '../prompts/prompts-video-guardrails';
-import { anchorPortraitPrompt, characterSheetPrompt, characterSheetSplitPrompts, propImagePrompt } from '../prompts/prompts-image';
+import { anchorPortraitPrompt, characterQuadSheetPrompt, propImagePrompt } from '../prompts/prompts-image';
 import { validateImagePrompt } from '../prompts/prompts-image-rules';
 import { sceneImagePrompt } from '../prompts/prompts-scene';
 import { buildFramePrompt, buildGridPrompt, expressionLine, positiveTabooNotes } from '../prompts/prompts-storyboard';
@@ -42,12 +42,10 @@ const shot = {
 } as unknown as DuanjuShot;
 
 describe.each(STYLES)('出图提示词零否定词根：%s', (style) => {
-  it('设定图/胸像/双段/道具/场景', () => {
+  it('设定图/胸像/定妆四格/道具/场景', () => {
     const outs = [
-      characterSheetPrompt(style, '宁采臣', '清瘦书生'),
+      characterQuadSheetPrompt(style, '宁采臣', '清瘦书生'),
       anchorPortraitPrompt(style, '宁采臣', '清瘦书生', '青年'),
-      characterSheetSplitPrompts(style, '宁采臣', '清瘦书生').portrait,
-      characterSheetSplitPrompts(style, '宁采臣', '清瘦书生').triView,
       propImagePrompt(style, '铜灯', '铜绿锈迹'),
       sceneImagePrompt(style, '僧舍客房', '石墙木梁，窗下旧木榻', 'interior-depth'),
     ];

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { anchorPortraitPrompt, characterSheetPrompt, characterSheetSplitPrompts, propImagePrompt, qualityLine, styleLock } from '../prompts/prompts-image';
+import { anchorPortraitPrompt, characterQuadSheetPrompt, propImagePrompt, qualityLine, styleLock } from '../prompts/prompts-image';
 import { sceneImagePrompt } from '../prompts/prompts-scene';
 import { buildFramePrompt, buildGridPrompt, frameBodyRefImage } from '../prompts/prompts-storyboard';
 import type { DuanjuProject, DuanjuShot } from '@shared/duanju';
@@ -48,11 +48,11 @@ describe('画风锁：每种出图提示词都带', () => {
     expect(buildFramePrompt(shot, 1, project('写实'))).toContain('光影真实');
   });
 
-  it('场景图/道具图/三视图/胸像都带画风锁', () => {
+  it('场景图/道具图/定妆四格/胸像都带画风锁', () => {
     const lock = styleLock('国漫');
     expect(sceneImagePrompt('国漫', '客房', '石墙木梁')).toContain(lock);
     expect(propImagePrompt('国漫', '铜灯', '铜绿锈迹')).toContain(lock);
-    expect(characterSheetPrompt('国漫', '宁采臣', '清瘦书生')).toContain(lock);
+    expect(characterQuadSheetPrompt('国漫', '宁采臣', '清瘦书生')).toContain(lock);
     expect(anchorPortraitPrompt('国漫', '宁采臣', '清瘦书生')).toContain(lock);
   });
 
@@ -79,19 +79,22 @@ describe('画风锁：每种出图提示词都带', () => {
     expect(frameBodyRefImage(s, p)).toBe('new-body.png');
   });
 
-  it('设定图双段（特写+三视图）两段都带画风锁', () => {
-    const { portrait, triView } = characterSheetSplitPrompts('国漫', '宁采臣', '清瘦书生');
+  it('定妆四格 prompt 覆盖路由所需四格与画风锁', () => {
+    const quad = characterQuadSheetPrompt('国漫', '宁采臣', '清瘦书生');
     const lock = styleLock('国漫');
-    expect(portrait).toContain(lock);
-    expect(triView).toContain(lock);
+    expect(quad).toContain(lock);
+    expect(quad).toContain('正面特写');
+    expect(quad).toContain('侧面特写');
+    expect(quad).toContain('正面全身');
+    expect(quad).toContain('背面全身');
   });
 
-  it('二维画风的三视图不含写实用语；写实画风保留原写法', () => {
-    const cn = characterSheetPrompt('国漫', '甲', '乙');
+  it('二维画风的四格不含写实用语；写实画风保留原写法', () => {
+    const cn = characterQuadSheetPrompt('国漫', '甲', '乙');
     expect(cn).not.toContain('纤毫毕现');
     expect(cn).not.toContain('影棚级柔光');
     expect(cn).toContain('都用线条和色块概括');
-    expect(characterSheetPrompt('写实', '甲', '乙')).toContain('毛发纤毫毕现');
+    expect(characterQuadSheetPrompt('写实', '甲', '乙')).toContain('毛发纤毫毕现');
   });
 
   it('二维画风的场景图要求与人物同一套线稿；写实不加且无空行', () => {
@@ -102,6 +105,6 @@ describe('画风锁：每种出图提示词都带', () => {
   });
 
   it('国漫画风层不再是泛泛一句，明确二维线稿', () => {
-    expect(characterSheetPrompt('国漫', '甲', '乙')).toContain('二维国风动漫插画');
+    expect(characterQuadSheetPrompt('国漫', '甲', '乙')).toContain('二维国风动漫插画');
   });
 });

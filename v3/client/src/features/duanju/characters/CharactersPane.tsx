@@ -15,7 +15,7 @@ import { imageProviderForApi } from '../../../api/duanju';
 import { useSettingsStore } from '../../../stores/settings';
 import CharacterCard from './CharacterCard';
 import { ImageQueue } from '../lib/imageQueue';
-import { characterSheetPrompt } from '../lib/prompts/prompts-image';
+import { characterQuadSheetPrompt } from '../lib/prompts/prompts-image';
 import { ImagePlus } from 'lucide-react';
 import { buildCharacterExtractMessages, parseCharacterExtract } from '../lib/characterExtract';
 import { validateCharacterDistinctness } from '../lib/prompts/prompts-dimensions';
@@ -168,9 +168,11 @@ export default function CharactersPane({ workId }: { workId: string }) {
                   input: {
                     kind: 'character' as const,
                     refId: c.id,
-                    prompt: characterSheetPrompt(project!.style, c.name, c.profile),
-                    aspectRatio: '3:4',
+                    prompt: characterQuadSheetPrompt(project!.style, c.name, c.profile),
+                    aspectRatio: '1:1' as const,
                     provider: imageProviderForApi(),
+                    // 批量入口同样走裁格+设主参考全流程（此前裸生成不裁格、不设主参考）
+                    sheetSplit: { style: project!.style, name: c.name, profile: c.profile },
                   },
                   label: c.name,
                 })),
