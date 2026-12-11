@@ -547,4 +547,10 @@ describe('T8 机制锚注入（#6）', () => {
     expect(sys).toContain('形状 + 主色 + 副色');
     expect(sys).toContain('框内装不下的人不写可见动作');
   });
+
+  it('导演四问进系统词（2026-12-11 120 分镜手册对照补）', () => {
+    const sys = String(buildStoryboardMessages('梗概', '剧本', [char], [scene], [])[0]!.content);
+    expect(sys).toContain('导演四问');
+    expect(sys).toContain('落幅镜头');
+  });
 });

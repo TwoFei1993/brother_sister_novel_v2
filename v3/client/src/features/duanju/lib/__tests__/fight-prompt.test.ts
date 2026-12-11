@@ -49,6 +49,11 @@ describe('武戏视频提示词', () => {
     expect(p).toContain('both fighters keep attacking and answering');
   });
 
+  it('四拍节奏句（2026-12-11 120 分镜手册对照补：交手间留一拍停顿）', () => {
+    expect(p).toContain('four-beat measures');
+    expect(p).toContain('one short visible beat');
+  });
+
   it('轴线/微运镜/兵器守恒三句（2026-12-10 六篇对照固化）', () => {
     expect(p).toContain('one fixed side of the action axis');
     expect(p).toContain('subtle push-in of about five percent');
