@@ -76,7 +76,7 @@ export interface DefendedResult {
  * 必须流式：长输入/长生成任务靠增量 chunk 重置上游空闲超时（llm 双超时设计）。
  */
 export async function collectWithDefense(input: {
-  source: 'openai' | 'claude' | 'gemini';
+  source: 'openai' | 'claude' | 'gemini' | 'zhipu';
   model: string;
   messages: GenerateInput['messages'];
   params?: Record<string, unknown>;

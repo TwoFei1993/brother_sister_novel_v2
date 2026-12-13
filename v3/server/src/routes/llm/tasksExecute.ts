@@ -11,7 +11,7 @@ import { collectWithDefense } from '../../services/llm/defense';
 import { enqueueTaskWrite, llmTasksDir } from './tasksNovel';
 import type { TaskFile } from './tasks';
 
-export async function execute(task: TaskFile, source: 'openai' | 'claude' | 'gemini', model: string): Promise<void> {
+export async function execute(task: TaskFile, source: 'openai' | 'claude' | 'gemini' | 'zhipu', model: string): Promise<void> {
   const t0 = Date.now();
   const messages = task.messages ?? [];
   const baseParams = task.params ?? {};

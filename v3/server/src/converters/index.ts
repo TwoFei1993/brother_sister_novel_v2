@@ -17,6 +17,7 @@ export function convert(
 ): OpenAIBody | ClaudeBody | GeminiBody {
   switch (source) {
     case 'openai':
+    case 'zhipu': // GLM v4 是 openai chat 兼容协议（thinking 参数不透传，默认关闭）
       return toOpenAI(messages, params);
     case 'claude':
       return toClaude(messages, params);

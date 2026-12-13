@@ -13,7 +13,7 @@
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
 import { applyVoiceFixes, type VoiceFix } from './prompts-voice-fix';
-import { FIGHT_RE, FIGHT_SOUNDSCAPE, fightAxisAndCameraLines, fighterAnchorLine, fightNarrativeLines } from './prompts-video-fight';
+import { FIGHT_RE, FIGHT_SOUNDSCAPE, fightAxisAndCameraLines, fightNarrativeLines, fightSoloLines, fighterAnchorLine } from './prompts-video-fight';
 
 /** 运镜量化映射（v4 官方三维度词表）：类型 + 幅度 + 速度 → 自然英语镜头语言 */
 const CAMERA_QUANTIFY: Record<string, string> = {
@@ -169,10 +169,17 @@ export function buildLocalVideoPrompt(
   if (light) narrative.push(light);
   const isFight = FIGHT_RE.test(parts.join(' ') + (shot.actionStart ?? '') + (shot.actionEnd ?? ''));
   if (isFight) {
-    narrative.push(...fightNarrativeLines());
-    const anchors = fighterAnchorLine(chars);
-    if (anchors) narrative.push(anchors);
-    narrative.push(...fightAxisAndCameraLines());
+    // 武戏分级（2026-12-14 镜 1 实测 4/10 教训）：单人持械镜是戒备不是交战——
+    // 全武戏规则（对手应对/冲击物理）会诱导模型凭空造对手对着空气砍。
+    const soloFight = (chars?.length ?? 0) < 2;
+    if (soloFight) {
+      narrative.push(...fightSoloLines());
+    } else {
+      narrative.push(...fightNarrativeLines());
+      const anchors = fighterAnchorLine(chars);
+      if (anchors) narrative.push(anchors);
+      narrative.push(...fightAxisAndCameraLines());
+    }
   }
   parts.forEach((p, i) => {
     narrative.push(

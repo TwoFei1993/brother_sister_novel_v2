@@ -14,7 +14,7 @@ export interface ChannelSecret {
 }
 
 /** secrets.json 明文结构（与 routes/core/secrets.ts 同一文件，此处为服务端消费视角） */
-export type SecretsFull = { openai?: ChannelSecret; gemini?: ChannelSecret; claude?: ChannelSecret };
+export type SecretsFull = { openai?: ChannelSecret; gemini?: ChannelSecret; claude?: ChannelSecret; zhipu?: ChannelSecret };
 
 /** 组好的上游请求（url 已含密钥时，禁止原样进日志/错误消息） */
 export interface UpstreamRequest {
@@ -68,6 +68,16 @@ export function buildUpstreamRequest(
         body: converted,
       };
     }
+    case 'zhipu': {
+      // GLM v4 openai 兼容协议（converted 已由 toOpenAI 产出；model 在 body 里）
+      const ch = secrets.zhipu;
+      const base = trimBase(ch?.baseUrl ?? 'https://open.bigmodel.cn/api/paas/v4');
+      return {
+        url: `${base}/chat/completions`,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ch?.apiKey}` },
+        body: { ...converted, ...withStream },
+      };
+    }
   }
 }
 
@@ -102,7 +112,7 @@ export interface DeltaResult {
 
 /** 从上游单个 SSE chunk JSON 提取增量文本与结束信号（三通道取值路径） */
 export function extractStreamDelta(source: LlmSource, json: Record<string, unknown>): DeltaResult {
-  if (source === 'openai') {
+  if (source === 'openai' || source === 'zhipu') {
     const chunk = json as OpenAiChunk;
     const finish = typeof chunk.choices?.[0]?.finish_reason === 'string' ? chunk.choices[0]!.finish_reason : undefined;
     return { text: chunk.choices?.[0]?.delta?.content ?? '', ...(finish ? { finish } : {}), done: false };
@@ -147,7 +157,7 @@ export function extractStreamDelta(source: LlmSource, json: Record<string, unkno
 
 /** 非流式完整响应 → 全文（openai message.content / claude content[].text 合并 / gemini parts 合并） */
 export function extractFullText(source: LlmSource, json: Record<string, unknown>): string {
-  if (source === 'openai') return (json as OpenAiFull).choices?.[0]?.message?.content ?? '';
+  if (source === 'openai' || source === 'zhipu') return (json as OpenAiFull).choices?.[0]?.message?.content ?? '';
   if (source === 'claude') {
     const blocks = (json as ClaudeFull).content ?? [];
     return blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');

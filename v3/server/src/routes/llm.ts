@@ -72,6 +72,7 @@ const TEST_MODEL: Record<LlmSource, string> = {
   openai: 'gpt-4o-mini',
   claude: 'claude-3-5-haiku-latest',
   gemini: 'gemini-1.5-flash',
+  zhipu: 'glm-4-flash',
 };
 
 /** SSE 头（禁用代理缓冲，X-Accel-Buffering 供 nginx 场景） */

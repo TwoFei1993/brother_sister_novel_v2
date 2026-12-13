@@ -34,7 +34,7 @@ export function llmTasksDir(): string {
 }
 
 /** 与 routes/llm.ts 同源（内联避免循环依赖）——本文件是唯一权威，tasks.ts 反向导入 */
-export const sourceSchema = z.enum(['openai', 'claude', 'gemini']);
+export const sourceSchema = z.enum(['openai', 'claude', 'gemini', 'zhipu']);
 
 /**
  * 章节生成参数（模型通道与采样偏好；repetitionPenalty 为治重复循环三道防线之二）。

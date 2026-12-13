@@ -76,6 +76,19 @@ export function fightNarrativeLines(): string[] {
   return [FIGHT_START_LINE, FIGHT_RESULT_LINE, FIGHT_PACE_LINE, FIGHT_BEAT_LINE, FIGHT_IMPACT_LINE, FIGHT_END_LINE];
 }
 
+/**
+ * 单人持械戒备镜的轻量武戏段（2026-12-14 镜 1 实测 4/10 教训）：
+ * 单人镜没有对手，「每击必有结果/对手应对/冲击物理」会诱导模型凭空造对手对着空气砍。
+ * 只保留「0 秒发力 + 末态在动」防站桩，武器只做持握与戒备动作。
+ */
+export function fightSoloLines(): string[] {
+  return [
+    FIGHT_START_LINE,
+    'The weapon stays in its carried state — drawn for readiness and held in a guard stance, with no strikes thrown and no opponent engaging; the only actions are turning, scanning the surroundings and giving commands.',
+    FIGHT_END_LINE,
+  ];
+}
+
 /** 武戏附加段（轴线 / 微运镜 / 兵器守恒）：2026-12-10 六篇文章对照固化，见 docs/武戏制作经验.md */
 export function fightAxisAndCameraLines(): string[] {
   return [FIGHT_AXIS_LINE, FIGHT_CAMERA_LINE, FIGHT_WEAPON_LINE];

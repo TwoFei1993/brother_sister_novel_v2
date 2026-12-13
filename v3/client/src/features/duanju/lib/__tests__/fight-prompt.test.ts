@@ -54,6 +54,15 @@ describe('武戏视频提示词', () => {
     expect(p).toContain('one short visible beat');
   });
 
+  it('单人持械镜走轻量戒备规则，不挂对手应对/冲击物理（2026-12-14 镜 1 实测 4/10 教训：文戏被空气砍带偏）', () => {
+    const solo = buildLocalVideoPrompt(shot(FIGHT), [chars[0]!]);
+    expect(solo).toContain('no strikes thrown and no opponent engaging');
+    expect(solo).toContain('already in full motion from the very first frame');
+    expect(solo).toContain('keeps moving until the very last frame');
+    expect(solo).not.toContain('a hit, a block, a dodge, a parry or a counter');
+    expect(solo).not.toContain('air compresses into a ring-shaped shock');
+  });
+
   it('轴线/微运镜/兵器守恒三句（2026-12-10 六篇对照固化）', () => {
     expect(p).toContain('one fixed side of the action axis');
     expect(p).toContain('subtle push-in of about five percent');
