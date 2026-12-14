@@ -112,7 +112,8 @@ describe('画风锁：每种出图提示词都带', () => {
     expect(real).toContain('真实拍摄现场用相机拍下的实景照片');
     expect(real).not.toContain('概念图');
     expect(real).not.toContain('边缘光');
-    expect(real).toContain('使用痕迹');
+    // 「使用痕迹」列举句实测有害（固化版 4.6 vs 无此句实验版 6.0）：细节列举被模型画成贴图化假细节
+    expect(real).not.toContain('使用痕迹');
     const anime = sceneImagePrompt('国漫', '客房', '石墙');
     expect(anime).toContain('场景概念图');
   });
