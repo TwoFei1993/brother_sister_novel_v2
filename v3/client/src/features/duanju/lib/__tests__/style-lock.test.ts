@@ -107,6 +107,16 @@ describe('画风锁：每种出图提示词都带', () => {
     expect(real).not.toMatch(/\n\n/);
   });
 
+  it('写实场景图走实拍语境，不走「概念图」任务词（2026-12-14 D 臂盲评 2.5→6.0：概念词把模型带进 3D 渲染模式）', () => {
+    const real = sceneImagePrompt('写实', '北城楼城头', '青砖垛口');
+    expect(real).toContain('真实拍摄现场用相机拍下的实景照片');
+    expect(real).not.toContain('概念图');
+    expect(real).not.toContain('边缘光');
+    expect(real).toContain('使用痕迹');
+    const anime = sceneImagePrompt('国漫', '客房', '石墙');
+    expect(anime).toContain('场景概念图');
+  });
+
   it('国漫画风层不再是泛泛一句，明确二维线稿', () => {
     expect(characterQuadSheetPrompt('国漫', '甲', '乙')).toContain('二维国风动漫插画');
   });
