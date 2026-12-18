@@ -19,10 +19,11 @@ export const LIP_SYNC_MAX_SEC = 7;
 export function checkEpisodeStoryboard(
   shots: DuanjuShot[],
   targetSec?: number,
-  characters: Pick<DuanjuCharacter, 'id' | 'name'>[] = [],
+  characters?: Pick<DuanjuCharacter, 'id' | 'name'>[],
+  scenes?: readonly { id: string }[],
 ): string[] {
   const sorted = [...shots].sort((a, b) => a.index - b.index);
-  const issues = [...validateStoryboardIssues(sorted), ...checkFightShots(sorted, characters)];
+  const issues = [...validateStoryboardIssues(sorted), ...checkFightShots(sorted, characters ?? [])];
   // 「未标时长」已由 validateStoryboardIssues 逐镜报告，这里只取总量闭合
   issues.push(...validateEpisodeDuration(sorted, targetSec).filter((m) => !m.includes('未标时长')));
   for (let i = 1; i < sorted.length; i++) {
@@ -32,7 +33,17 @@ export function checkEpisodeStoryboard(
       issues.push(`S${b.index} 与上一镜同景别（${b.shotSize}）同运镜（${b.cameraMove}）——相邻镜头要换景别或机位，否则像同一镜头重复`);
     }
   }
+  const cast = characters && new Set(characters.map(c => c.id));
+  const locations = scenes && new Set(scenes.map(scene => scene.id));
   for (const s of sorted) {
+    if (cast && s.characterIds.some(id => !cast.has(id))) {
+      issues.push(`S${s.index} 角色引用失效，请在出场角色中移除旧条目并重新选择。`);
+    }
+    if (locations && s.sceneId && !locations.has(s.sceneId)) {
+      issues.push(`S${s.index} 场景引用失效，请重新选择场景。`);
+    } else if (locations?.size && !s.sceneId) {
+      issues.push(`S${s.index} 未绑定场景，如需保持空间一致，请选择场景。`);
+    }
     if ((s.dialog ?? '').trim() && s.durationSec !== undefined && s.durationSec > LIP_SYNC_MAX_SEC) {
       issues.push(`S${s.index} 有台词但时长 ${s.durationSec}s——对口型段 5 秒左右最稳，建议拆成两镜`);
     }

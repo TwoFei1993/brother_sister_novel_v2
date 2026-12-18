@@ -4,6 +4,9 @@
  * Phase1 先放最小可用集；LLM 参数等完整设置项沿用桌面 /settings（共识：设置内容全部归「我的」，
  * 移动端逐步补齐入口）。
  */
+import { useState } from 'react';
+import { SourcePicker } from '../../settings/LlmPanel';
+import SecretsPanel from '../../settings/SecretsPanel';
 import { Link } from 'react-router-dom';
 import { Brain, Gauge } from 'lucide-react';
 
@@ -27,6 +30,8 @@ export default function MePage() {
   const setUiTheme = useSettingsStore((s) => s.setUiTheme);
   const thinkingOn = useSettingsStore((s) => s.llmPrefs.thinking !== false);
   const setLlmPrefs = useSettingsStore((s) => s.setLlmPrefs);
+  const [showKeys, setShowKeys] = useState(false);
+  const source = useSettingsStore((s) => s.llmPrefs.source);
   const currentModel = useSettingsStore((s) => s.llmPrefs.model);
   const user = useAuthStore((s) => s.user);
   const logout = useLogout();
@@ -82,17 +87,25 @@ export default function MePage() {
 
       {!isReader && (
         <>
+          <div className="mb-3">
+            <SourcePicker />
+            <button type="button" aria-expanded={showKeys} className="my-2 min-h-11 text-sm"
+              onClick={() => setShowKeys(!showKeys)}>
+              {showKeys ? '收起密钥设置' : '配置密钥与测试连接'}
+            </button>
+            {showKeys && <SecretsPanel />}
+          </div>
           {/* ⚡ 生成提速建议（实测归因：输出速度是硬瓶颈 ~19字/秒；换快模型是最大杠杆） */}
           <section className="mb-3 rounded-xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-4" data-testid="speed-card">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold">
               <Gauge className="h-4 w-4" aria-hidden />
-              生成提速
+              文本模型
             </h2>
             <p className="mt-1 text-xs leading-5 text-[hsl(var(--fg-muted))]">
-              实测当前通道约 19 字/秒——换非推理轻量模型通常快 3-5 倍；配合「关思考 + 调小每章目标字数」效果最佳。
+              请填写所选服务商提供的模型名。切换模型前请确认使用权限和费用。
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {FAST_MODELS.map((m) => (
+              {source === 'claude' && FAST_MODELS.map((m) => (
                 <button
                   key={m}
                   type="button"

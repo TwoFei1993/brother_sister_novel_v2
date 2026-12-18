@@ -17,6 +17,7 @@ import multer from 'multer';
 import { ZodError } from 'zod';
 
 import { httpLogger, logger } from './middleware/logger';
+import { isDiskFull, SPACE_ERROR } from './storage/media';
 import { requireAuthor } from './middleware/auth';
 import { HttpError, formatZodError } from './middleware/validate';
 import { communityRouter } from './routes/community';
@@ -39,6 +40,11 @@ function notFound(_req: Request, res: Response): void {
 
 /** 统一错误处理：zod/HttpError → 400 人话；坏 JSON → 400；未知 → 500（细节进日志） */
 function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+  if (isDiskFull(err) || (err instanceof HttpError && err.status === 507)) {
+    logger.warn({ err }, '存储空间不足');
+    res.status(507).json({ error: SPACE_ERROR });
+    return;
+  }
   if (err instanceof ZodError) {
     res.status(400).json({ error: `请求不合法：${formatZodError(err)}` });
     return;

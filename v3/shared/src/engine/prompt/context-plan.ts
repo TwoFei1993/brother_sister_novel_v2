@@ -33,7 +33,7 @@ export interface GenerateMessage {
 
 /** summarizeDropped 的 prefs 结构最小类型（client LlmPrefs 的可兼容子集） */
 export interface SummarizePrefs {
-  source: 'openai' | 'gemini' | 'claude' | 'zhipu';
+  source: import('../../llm/source').LlmSource;
   model?: string;
   maxContext?: number;
   maxTokens?: number;

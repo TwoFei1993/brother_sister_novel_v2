@@ -25,7 +25,8 @@ export const CHARACTERS_JSON = JSON.stringify([
 ]);
 export const SCENES_JSON = JSON.stringify([{ name: '家门口', spec: '木门青瓦，晨光斜照' }]);
 export const SHOTS_JSON = JSON.stringify([
-  { shotSize: '中景', gridParts: ['小明站在门口。'.repeat(5)], dialog: '', characters: ['小明'], scene: '家门口' },
+  { shotSize: '中景', scriptScene:1, actionStart:'走到门口', actionEnd:'停住', durationSec:6,
+    endState:'站在门口', gridParts: ['走近','伸手','敲门','站定'], dialog: '', characters: ['小明'], scene: '家门口' },
 ]);
 
 export interface TaskReplyLike {

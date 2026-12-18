@@ -10,6 +10,7 @@
  * 2. 摘要 LLM 与摘要落库 = helpers.ts（runGenerate 非流式 + work.json 锁内读-改-写）；
  * 3. 全局变量 = 调用方读 data/config.json 传入快照（server 无内存 store）。
  */
+import { summaryDelta } from '@shared/engine/prompt/novel/memory';
 import type { Message } from '@shared/message';
 import type { TavernPreset } from '@shared/tavern';
 import type { PresetAsset } from '@shared/preset';
@@ -52,6 +53,7 @@ export type NovelGenPrefs = SummarizePrefs & {
   temperature?: number;
   thinking?: boolean;
   polishModel?: string;
+  semanticReview?: boolean;
   frequencyPenalty?: number;
   presencePenalty?: number;
   repetitionPenalty?: number;
@@ -139,6 +141,9 @@ export async function scanAndAssemble(
   assets: AssembleAssets,
   env: MacroEnv,
   prefs: NovelGenPrefs,
+  chapterNumber = nextChapterIndex(messages),
+  expansionGoal?: number,
+  persistSummary = true,
 ): Promise<FittedPrompt> {
   const scan = scanWorldInfo({
     books: assets.worldbooks,
@@ -155,12 +160,17 @@ export async function scanAndAssemble(
   // 防失忆（§5.3 滚动摘要）：预算切出的最旧部分压缩成摘要注入（增量游标 summaryUpTo 防重复）
   const plan = planContext(messages, budget);
   let summary = work.settings.rollingSummary;
-  if (plan.dropped.length > 0 && (work.settings.summaryUpTo ?? 0) < plan.dropped.length) {
-    const fresh = await summarizeDropped(prefs, summary, plan.dropped.map((m) => m.content));
+  const newTexts = summaryDelta(plan.dropped, summary, work.settings.summaryUpTo);
+  if (newTexts.length > 0) {
+    const fresh = await summarizeDropped(prefs, summary, newTexts);
     if (fresh !== null) {
       summary = fresh;
       // best-effort 持久化（失败仅影响本次组装的磁盘态，摘要照常注入）
-      await persistRollingSummary(work.id, fresh, plan.dropped.length);
+      if (persistSummary) {
+        await persistRollingSummary(work.id, fresh, plan.dropped.length);
+        work.settings.rollingSummary = fresh;
+        work.settings.summaryUpTo = plan.dropped.length;
+      }
     }
   }
 
@@ -179,12 +189,12 @@ export async function scanAndAssemble(
   // 章节大纲联动（一键导入大纲）：第 N 章有预设大纲时 directive 末尾追加本章要点（仅进提示词）
   const outlineHint =
     tail.kind === 'directive'
-      ? chapterOutlineDirective(work.settings.chapterOutlines, nextChapterIndex(messages))
+      ? chapterOutlineDirective(work.settings.chapterOutlines, chapterNumber)
       : '';
   // 分卷规划联动（卷规划层）：第 N 章按 startChapter 定位所属卷，追加本卷主线（仅进提示词）
   const volumeHint =
     tail.kind === 'directive'
-      ? volumeOutlineDirective(work.settings.volumeOutlines, nextChapterIndex(messages))
+      ? volumeOutlineDirective(work.settings.volumeOutlines, chapterNumber)
       : '';
   // 远距记忆检索（P2-1）：被预算裁掉的最旧章节按当前指令相关性召回 top3 窗口（仅 novel，仅进提示词）
   const recallHint =
@@ -233,10 +243,10 @@ export async function scanAndAssemble(
               expandChapter: tail.expandChapter,
               segment: tail.segment,
               continueRemaining: tail.continueRemaining,
-              targetWords,
+              targetWords: expansionGoal ?? targetWords,
               format: work.settings.format,
               progress: {
-                chapter: nextChapterIndex(messages),
+                chapter: chapterNumber,
                 total: work.settings.desiredChapterCount,
               },
               styleBits,

@@ -1,6 +1,6 @@
 /**
  * 生图通道面板（短剧）：GLM-Image（智谱，文字渲染强 0.1元/次）/ MiniMax image-01 切换
- * + 智谱密钥录入（独立端点读-合-写，不影响对话通道密钥）。
+ * + 智谱密钥录入（独立端点读-合-写，与智谱文本共享密钥）。
  */
 import { useCallback, useEffect, useState } from 'react';
 
@@ -30,7 +30,7 @@ const PROVIDERS: ReadonlyArray<{
   {
     id: 'zhipu',
     label: 'GLM-Image（智谱）',
-    desc: '中文文字渲染与多格一致性突出，需智谱密钥（bigmodel.cn）',
+    desc: '中文文字渲染与多格一致性突出，与智谱文本共用密钥，更新后两处同时生效',
     price: '0.1 元/张',
   },
 ];
@@ -40,6 +40,7 @@ export default function ImageProviderPanel() {
   const setLlmPrefs = useSettingsStore((s) => s.setLlmPrefs);
   const [maskZhipu, setMaskZhipu] = useState<boolean | null>(null);
   const [maskArk, setMaskArk] = useState<boolean | null>(null);
+  const configured = imageProvider === 'zhipu' ? maskZhipu : maskArk;
   const [keyInput, setKeyInput] = useState('');
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -58,6 +59,8 @@ export default function ImageProviderPanel() {
 
   useEffect(() => {
     refresh();
+    window.addEventListener('secrets-changed', refresh);
+    return () => window.removeEventListener('secrets-changed', refresh);
   }, [refresh]);
 
   async function saveKey(): Promise<void> {
@@ -74,7 +77,7 @@ export default function ImageProviderPanel() {
         setMsg('✅ 智谱密钥已保存');
       }
       setKeyInput('');
-      refresh();
+      window.dispatchEvent(new Event('secrets-changed'));
     } catch (err) {
       setMsg(err instanceof Error ? err.message : '保存失败');
     } finally {
@@ -105,7 +108,12 @@ export default function ImageProviderPanel() {
               <input
                 type="radio"
                 checked={active}
-                onChange={() => setLlmPrefs({ imageProvider: pr.id })}
+                disabled={saving}
+                onChange={() => {
+                  setKeyInput('');
+                  setMsg(null);
+                  setLlmPrefs({ imageProvider: pr.id });
+                }}
                 className="mt-1"
               />
               <span className="min-w-0 flex-1">
@@ -133,14 +141,14 @@ export default function ImageProviderPanel() {
         <div className="mt-3 rounded-lg border border-[hsl(var(--border-soft))] p-3">
           <p className="mb-2 text-xs text-[hsl(var(--fg-muted))]">
             {imageProvider === 'zhipu' ? '智谱密钥：' : '火山方舟 API Key：'}
-            {(imageProvider === 'zhipu' ? maskZhipu : maskArk) === true ? '✅ 已配置' : '未配置'}
+            {configured === true ? '✅ 已配置' : '未配置'}
           </p>
           <div className="flex gap-2">
             <input
               type="password"
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
-              placeholder={maskZhipu || maskArk ? '已配置——输入新密钥可覆盖' : imageProvider === 'zhipu' ? '粘贴智谱 API Key…' : '粘贴火山方舟 API Key…'}
+              placeholder={configured ? '已配置——输入新密钥可覆盖' : imageProvider === 'zhipu' ? '粘贴智谱 API Key…' : '粘贴火山方舟 API Key…'}
               className="h-10 min-w-0 flex-1 rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))]"
               aria-label="生图 API Key"
             />

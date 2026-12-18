@@ -10,7 +10,7 @@ import request from 'supertest';
 
 import { createApp } from '../../../app';
 
-import { GEN_BODY, loginCookie, withUpstream, seedSecrets } from './llm-setup';
+import { GEN_BODY, loginCookie, withUpstream, seedRawSecrets, seedSecrets } from './llm-setup';
 
 describe('鉴权与请求校验', () => {
   it('未登录访问 generate / test / tokenize 一律 401', async () => {
@@ -32,6 +32,23 @@ describe('鉴权与请求校验', () => {
 });
 
 describe('POST /api/llm/test 探活', () => {
+  it('智谱使用已选模型连接，并支持前台生成', async () => {
+    await withUpstream((req, res, raw) => {
+      expect(req.url).toBe('/chat/completions');
+      expect(JSON.parse(raw).model).toBe('glm-test');
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: '你好' } }] }));
+    }, async (baseUrl) => {
+      const app = createApp();
+      await seedRawSecrets('zhipu', { baseUrl, apiKey: 'test-only' });
+      const cookie = await loginCookie(app);
+      const input = { source: 'zhipu', model: 'glm-test' };
+      await request(app).post('/api/llm/test').set('Cookie', cookie).send(input).expect(200, { ok: true });
+      await request(app).post('/api/llm/generate').set('Cookie', cookie)
+        .send({ ...GEN_BODY, ...input, stream: false }).expect(200, { text: '你好' });
+    });
+  });
+
   it('上游正常 → {ok:true}', async () => {
     await withUpstream(
       (_req, res, raw) => {
@@ -124,6 +141,14 @@ describe('POST /api/llm/generate 非流式', () => {
 });
 
 describe('POST /api/tokenize', () => {
+  it('长串无标点的中文分块计数，保留全部字符并标记估算', async () => {
+    const app = createApp();
+    const res = await request(app).post('/api/tokenize').set('Cookie', await loginCookie(app))
+      .send({source:'openai', text:'星'.repeat(1024)});
+    expect(res.body.approximate).toBe(true);
+    expect(res.body.count).toBeGreaterThanOrEqual(512);
+  });
+
   it('openai（js-tiktoken）→ approximate:false 且 count>0', async () => {
     const app = createApp();
     const res = await request(app)

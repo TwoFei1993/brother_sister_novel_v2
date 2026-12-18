@@ -98,3 +98,10 @@ describe('ReviewCards 违审替换', () => {
     expect(useDuanjuStore.getState().project!.reviewCards.riskReplacements.map((r) => r.status)).toEqual(['accepted', 'dismissed']);
   });
 });
+
+it('无内容不能确认，不提供跳过逐项核对的按钮', async () => {
+  const c = await mount();
+  expect(c.querySelector('[data-testid="review-confirm-all"]')).toBeNull();
+  expect(c.querySelector<HTMLButtonElement>('[aria-label="确认conflict"]')?.disabled).toBe(true);
+  expect(c.querySelector<HTMLButtonElement>('[aria-label="确认summary"]')?.disabled).toBe(false);
+});

@@ -41,7 +41,22 @@ export async function countTokens(
     const name = O200K_PATTERN.test(model ?? '') ? 'o200k_base' : 'cl100k_base';
     try {
       const enc = await getEncoding(name);
-      return { count: enc.encode(text).length, approximate: false };
+      // js-tiktoken 对无边界长词逐次合并，数千汉字就可能阻塞整个服务数秒。
+      // 只切超长连续串，按码点保留全部字符。切口可能影响跨界合并，因此显式标为估算。
+      let start = 0;
+      let count = 0;
+      for (const match of text.matchAll(/[\p{L}\p{M}]+|[^\s\p{L}\p{M}\p{N}]+|\s+/gu)) {
+        if (match[0].length <= 256) continue;
+        const chars = Array.from(match[0]);
+        if (chars.length <= 256) continue;
+        const offset = match.index;
+        count += enc.encode(text.slice(start, offset)).length;
+        for (let i = 0; i < chars.length; i += 128) {
+          count += enc.encode(chars.slice(i, i + 128).join('')).length;
+        }
+        start = offset + match[0].length;
+      }
+      return { count: count + enc.encode(text.slice(start)).length, approximate: start > 0 };
     } catch {
       // rank 文件加载失败 → 启发式回退（approximate 降级，标注估算）
     }

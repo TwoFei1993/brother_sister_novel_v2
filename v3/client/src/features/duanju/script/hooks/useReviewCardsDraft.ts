@@ -60,6 +60,8 @@ export function useReviewCardsDraft(workId: string) {
   async function save(next: Partial<ReviewCardsData> = {}, confirmedNext: Record<string, boolean> = {}): Promise<void> {
     const base = draftRef.current;
     if (!base) return;
+    if (!Object.keys(confirmedNext).length && !Object.keys(next).length &&
+        JSON.stringify(base) === JSON.stringify(lastSyncedRef.current)) return;
     const merged: ReviewCardsData = { ...base, ...next, updatedAt: Date.now() };
     applyDraft(merged);
     // 确认状态以服务端最新的为准：草稿里那份可能比流水线刚写入的旧
@@ -80,7 +82,7 @@ export function useReviewCardsDraft(workId: string) {
     }
     applyDraft({ ...base, riskReplacements: risks });
     await patch(workId, {
-      reviewCards: { ...base, riskReplacements: risks },
+      reviewCards: { ...base, confirmed: cur.reviewCards.confirmed, riskReplacements: risks },
       ...(scriptPatch ? { script: { ...cur.script, text: scriptPatch.text, updatedAt: Date.now() } } : {}),
     });
   }

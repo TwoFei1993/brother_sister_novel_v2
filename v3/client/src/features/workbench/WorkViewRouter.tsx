@@ -1,3 +1,4 @@
+import { needsReview } from '@shared/hooks/chapter-check';
 /**
  * 写作台视图路由（设计 §7.1）：按 mode/viewPreference 渲染主区 + 底部指挥条
  *
@@ -13,22 +14,23 @@ import type { Message } from '@shared/message';
 import type { TavernRegexScript } from '@shared/tavern';
 import type { Work, ViewPreference } from '@shared/work';
 
-import { patchMessage } from '../../api/works';
+import { useChapterActions } from './review/useChapterActions';
 import { exportTxt } from '../../lib/export';
 import { batchProgressText } from '../../hooks/generation-flow';
 import { loadRegexScripts } from '../../hooks/generation-pipeline';
 import type { UseGenerateResult } from '../../hooks/useGenerate';
 import { useWorkbenchData } from '../../hooks/useWorkbenchData';
-import { getGenSlot, useGenSlot } from '../../stores/generation';
+import { useGenSlot } from '../../stores/generation';
 import { useWorkStore } from '../../stores/work';
 
 import ChatWorkspace from '../chat/ChatWorkspace';
 import EmptyGuide from './bench/EmptyGuide';
 import WorkbenchView from './bench/WorkbenchView';
 import CommandBar from './CommandBar';
-import SelectionTools from './SelectionTools';
+import ChapterSelection from './review/ChapterSelection';
 import DialogView from './dialog/DialogView';
 import ReadingView from './ReadingView';
+import ChapterReview from './review/ChapterReview';
 import WorkTtsBar from '../tts/WorkTtsBar';
 
 export interface WorkViewRouterProps {
@@ -67,6 +69,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
   const chapters = messages.filter(
     (m): m is Message & { chapter: NonNullable<Message['chapter']> } => m.chapter !== undefined,
   );
+  const pendingChapter = chapters.find(needsReview);
   const lastChapter = chapters.length > 0 ? chapters[chapters.length - 1] : null;
   /** 长上下文质量警示：按「作品+章节数」记 sessionStorage——同数量不再打扰，章节数变化才重新提醒 */
   const driftSeenKey = `drift-warn-seen:${work.id}:${chapters.length}`;
@@ -97,105 +100,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
     [chapters, work.voiceMap],
   );
 
-  // ---------- novel 生成动作（CommandBar） ----------
-
-  async function handleGenerate(directive: string): Promise<void> {
-    const msg = await gen.generateChapter(work, messages, directive);
-    if (msg) upsertLocal(msg);
-  }
-
-  async function handleContinue(): Promise<void> {
-    const partial = getGenSlot(work.id)?.buffer ?? '';
-    const msg = await gen.continueFromPartial(work, messages, partial);
-    if (msg) upsertLocal(msg);
-  }
-
-  /** 🎲换一支：多候选 ◀▶ 切换（PATCH）；仅一支时同指令重生成（追加候选） */
-  async function handleToggleSwipe(delta: 1 | -1): Promise<void> {
-    if (lastChapter && lastChapter.swipes.length > 1) {
-      const n = lastChapter.swipes.length;
-      await useWorkStore.getState().updateSwipe(lastChapter.id, (lastChapter.swipeId + delta + n) % n);
-      return;
-    }
-    if (lastChapter && !gen.streaming) {
-      const msg = await gen.swipeRegenerate(work, messages, lastChapter);
-      if (msg) upsertLocal(msg);
-    }
-  }
-
-  /** 🎲 恒为重roll：对最后一章同指令追加新候选（多候选时也可用，与 ◀▶ 切换互补） */
-  async function handleRerollLast(): Promise<void> {
-    if (gen.streaming || !lastChapter) return;
-    const msg = await gen.swipeRegenerate(work, useWorkStore.getState().messages, lastChapter);
-    if (msg) upsertLocal(msg);
-  }
-
-  /** 本章加长/续写（用户需求）：对最后一章 append（续写新剧情）或 expand（扩写加厚），新内容为其新候选 */
-  async function handleExtendChapter(mode: 'append' | 'expand'): Promise<void> {
-    if (gen.streaming || !lastChapter) return;
-    const msg = await gen.extendChapter(work, useWorkStore.getState().messages, lastChapter, mode);
-    if (msg) upsertLocal(msg);
-    else alert(`${mode === 'append' ? '续写' : '加长'}未产出有效内容（模型可能过载），请重试`);
-  }
-
-  // ---------- A 对话流视图（DialogView）动作 ----------
-
-  /** A 视图：任意章节 ◀▶ 切候选（updateSwipe 本地 + PATCH，失败回滚在 store 内） */
-  async function handleBubbleSwipe(messageId: string, delta: 1 | -1): Promise<void> {
-    if (gen.streaming) return;
-    const m = useWorkStore.getState().messages.find((x) => x.id === messageId);
-    if (!m || m.swipes.length < 2) return;
-    const n = m.swipes.length;
-    await useWorkStore.getState().updateSwipe(messageId, (m.swipeId + delta + n) % n);
-  }
-
-  /** A 视图：↻ 重roll——同 directive 重生成该章，候选追加（swipeTarget 路径） */
-  async function handleReroll(target: Message): Promise<void> {
-    if (gen.streaming) return;
-    const msg = await gen.swipeRegenerate(work, messages, target);
-    if (msg) upsertLocal(msg);
-  }
-
-  /** A 视图：✏️ 编辑正文——写回当前版本（版本切换恢复编辑后文本），PATCH 失败回滚 */
-  async function handleEditContent(target: Message, content: string): Promise<void> {
-    const updated: Message = {
-      ...target,
-      content,
-      swipes: target.swipes.map((v, i) => (i === target.swipeId ? { ...v, content } : v)),
-    };
-    upsertLocal(updated);
-    try {
-      await patchMessage(work.id, updated);
-    } catch {
-      console.warn('[WorkViewRouter] 正文编辑持久化失败，已回滚');
-      upsertLocal(target);
-    }
-  }
-
-  /** A 视图：指令重放——directive 变更先 PATCH（last-write-wins），再对目标章节 swipeRegenerate 追加候选 */
-  async function handleReplay(target: Message, directive: string): Promise<void> {
-    if (gen.streaming) return;
-    let updated = target;
-    if ((target.directive ?? '') !== directive) {
-      updated = { ...target, directive };
-      upsertLocal(updated);
-      try {
-        await patchMessage(work.id, updated);
-      } catch {
-        console.warn('[WorkViewRouter] 指令更新持久化失败，已回滚');
-        upsertLocal(target);
-        return;
-      }
-    }
-    const msg = await gen.swipeRegenerate(work, useWorkStore.getState().messages, updated);
-    if (msg) upsertLocal(msg);
-  }
-
-  /** A 视图：🗑 删除本章（D3）——store 乐观移除 + DELETE 持久化 + stats 回拉；失败已在 store 回滚 */
-  async function handleDeleteMessage(target: Message): Promise<boolean> {
-    if (gen.streaming) return false;
-    return useWorkStore.getState().removeMessage(target.id);
-  }
+  const {handleGenerate, handleContinue, handleToggleSwipe, handleRerollLast, handleExtendChapter, handleBubbleSwipe, handleReroll, handleEditContent, handleReplay, handleDeleteMessage} = useChapterActions(work,gen,lastChapter);
 
   // ---------- 渲染 ----------
 
@@ -203,6 +108,9 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
 
   return (
     <>
+      {lastChapter && !gen.streaming && (
+        <ChapterReview chapter={pendingChapter??lastChapter} target={work.settings?.targetChapterWords} onAppend={() => void handleExtendChapter('append',pendingChapter??lastChapter)} />
+      )}
       {/* 上下文截断提示（生成完成入库后由 useGenerate 记录；⚠ 手动可关） */}
       {gen.lastTruncated && (
         <div
@@ -283,29 +191,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
       {/* novel TTS 听书条（引擎常驻；A/B/C 三视图均显示，写作时也能随时听书；高亮由 ReadingView 读 tts store） */}
       {work.mode === 'novel' && <WorkTtsBar work={work} chapters={ttsChapters} />}
 
-      {/* 选段 AI 工具（润色/扩写/重写）：novel 模式挂载，应用后 PATCH 幂等覆盖（失败回滚本地） */}
-      {work.mode === 'novel' && (
-        <SelectionTools
-          getTarget={(sel) => {
-            for (const m of useWorkStore.getState().messages) {
-              if (m.content.includes(sel)) return { messageId: m.id, content: m.content };
-            }
-            return null;
-          }}
-          onApplied={(messageId, nextContent) => {
-            const store = useWorkStore.getState();
-            const m = store.messages.find((x) => x.id === messageId);
-            if (!m) return;
-            const updated: Message = {
-              ...m,
-              content: nextContent,
-              swipes: m.swipes.map((v, i) => (i === m.swipeId ? { ...v, content: nextContent } : v)),
-            };
-            store.upsertLocal(updated);
-            void patchMessage(work.id, updated).catch(() => store.upsertLocal(m)); // 持久化失败回滚本地
-          }}
-        />
-      )}
+      <ChapterSelection workId={work.id} />
 
       {/* 长上下文质量警示（深度测试实测：累积 6 章起出现句式重复/节奏退化，可手动关闭） */}
       {work.mode === 'novel' && chapters.length >= 6 && !driftWarnDismissed && (

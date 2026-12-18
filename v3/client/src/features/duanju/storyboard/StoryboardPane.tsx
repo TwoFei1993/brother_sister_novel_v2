@@ -16,6 +16,9 @@ import { effectiveEpisodeScript } from '../lib/pipeline/source';
 import { usePipelineStore } from '../lib/pipeline/stores';
 import { storyboardHealth } from '../lib/stale';
 import { checkEpisodeStoryboard } from '../lib/storyboard-check';
+import { auditStoryboard } from '@shared/duanju/storyboard-audit';
+import { AuditPanel } from './audit/AuditPanel';
+import { insertDraft } from './audit/insert';
 import ShotCard from './ShotCard';
 import BatchBar from './BatchBar';
 import VideoBatchBar from './VideoBatchBar';
@@ -48,7 +51,9 @@ export default function StoryboardPane({ workId }: { workId: string }) {
     [project, episode],
   );
   /** 分镜整集机检（纯规则零成本；不阻塞）：时长闭合 / 台词预算 / 裸情绪词 / 必崩运镜 / 景别阶梯 / 钩子密度 */
-  const checkIssues = useMemo(() => checkEpisodeStoryboard(shots, undefined, project?.characters ?? []), [shots, project?.characters]);
+  const checkIssues = useMemo(() => checkEpisodeStoryboard(shots, undefined, project?.characters, project?.scenes), [shots, project?.characters, project?.scenes]);
+  const errors = useMemo(() => project && episode
+    ? auditStoryboard(project, episode.id).filter(i => i.severity === 'error') : [], [project, episode]);
   /** 本集的分集剧本（没有则为空：拆镜头回退「原文 + 梗概」） */
   const episodeScript = useMemo(
     () => (project && episode ? effectiveEpisodeScript(project, episode) : undefined),
@@ -80,7 +85,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
         // 失败：raw 留在恢复键里，下次 mount 的 bg.resume() 不会自动重放（无 pending taskId），
         // 显式暂存一份原文供 conflict 解决后手动恢复
         localStorage.setItem(`duanju-split-raw-${workId}`, raw);
-        setError('拆镜头结果保存失败（版本冲突/网络）——已暂存，请点「刷新」后重试拆解或从浏览器存储恢复');
+        setError('拆镜头结果保存失败，已暂存。' + (useDuanjuStore.getState().saveError ?? '请刷新后重试。'));
       }
     });
   }
@@ -101,29 +106,9 @@ export default function StoryboardPane({ workId }: { workId: string }) {
 
   if (!project) return null;
 
-  async function addShot(): Promise<void> {
-    if (!episode) return;
-    const next = {
-      id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      episodeId: episode.id,
-      index: shots.length + 1,
-      shotSize: '中景',
-      cameraMove: '固定',
-      actionStart: '',
-      actionEnd: '',
-      staging: '',
-      dialog: '',
-      sound: '',
-      gridParts: [],
-      gridPrompt: '',
-      durationSec: 8,
-      frames: [],
-      characterIds: [],
-      propIds: [],
-      sceneId: null,
-      updatedAt: Date.now(),
-    };
-    await patch(workId, { shots: [...project!.shots, next] });
+  async function addShot(position = shots.length): Promise<void> {
+    if (!episode || splitting || pipelineRunning || useDuanjuStore.getState().saving) return;
+    await patch(workId, { shots: insertDraft(project!.shots, episode.id, position) });
   }
 
   /** AI 拆镜头（替换本集镜头清单；二次确认防误清）→ server 后台任务（切出安全）
@@ -188,7 +173,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
         <button
           type="button"
           onClick={() => void addShot()}
-          disabled={!episode}
+          disabled={!episode || splitting || pipelineRunning}
           className="flex h-9 items-center gap-1 rounded-lg border border-[hsl(var(--border-soft))] px-3 text-xs disabled:opacity-40"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden />
@@ -197,6 +182,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
         {shots.length > 0 && (
           <button
             type="button"
+            disabled={!!errors.length}
             onClick={() => setBatchOpen(true)}
             className="flex h-9 items-center gap-1 rounded-lg bg-[hsl(var(--accent))] px-3 text-xs font-medium text-[hsl(var(--accent-fg))]"
             data-testid="storyboard-batch"
@@ -207,6 +193,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
         {shots.length > 0 && (
           <button
             type="button"
+            disabled={!!errors.length}
             onClick={() => setVideoBatchOpen(true)}
             className="flex h-9 items-center gap-1 rounded-lg border border-[hsl(var(--accent))]/60 bg-[hsl(var(--accent))]/10 px-3 text-xs font-medium text-[hsl(var(--accent))]"
             data-testid="storyboard-video-batch"
@@ -266,10 +253,12 @@ export default function StoryboardPane({ workId }: { workId: string }) {
         </p>
       )}
 
+      {!!shots.length && <AuditPanel issues={errors} script={episodeScript} shots={shots}
+        disabled={splitting || pipelineRunning} insert={addShot} />}
       {checkIssues.length > 0 && (
         <details className="mb-3 max-w-3xl rounded-lg border border-[hsl(var(--border-soft))] px-3 py-2 text-xs" data-testid="storyboard-check">
           <summary className="cursor-pointer text-[hsl(var(--fg-muted))]">
-            ⚠ 分镜机检 {checkIssues.length} 条提示（不阻塞，建议处理后再出图）
+            ⚠ 分镜机检 {checkIssues.length} 条提示（另见分镜结构验收）
           </summary>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[hsl(var(--fg-muted))]">
             {checkIssues.map((m, i) => (
@@ -294,11 +283,11 @@ export default function StoryboardPane({ workId }: { workId: string }) {
 
       <div className="flex flex-col gap-4">
         {shots.map((shot) => (
-          <ShotCard key={shot.id} workId={workId} shot={shot} />
+          <div key={shot.id} id={'storyboard-'+shot.id}><ShotCard workId={workId} shot={shot} /></div>
         ))}
       </div>
 
-      {batchOpen && episode && (
+      {batchOpen && !errors.length && episode && (
         <BatchBar
           workId={workId}
           episodeTitle={`第 ${episode.index} 集《${episode.title}》`}
@@ -306,7 +295,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
           onClose={() => setBatchOpen(false)}
         />
       )}
-      {videoBatchOpen && episode && (
+      {videoBatchOpen && !errors.length && episode && (
         <VideoBatchBar
           workId={workId}
           episodeTitle={`第 ${episode.index} 集《${episode.title}》`}

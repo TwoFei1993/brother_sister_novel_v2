@@ -243,3 +243,11 @@ describe('启动方式', () => {
     expect(isPipelineRunning(WORK)).toBe(false);
   });
 });
+
+it('不完整分镜保留草稿并报告未验收，不能把非空清单当成成功', async () => {
+  happy();
+  backend.setReplies(shotLabel(2), [{ status:'done', text:'[{"scriptScene":1,"durationSec":3,"gridParts":["一"]}]' }]);
+  const out = await startPipeline(WORK);
+  expect(out?.failed).toEqual([expect.objectContaining({step:'storyboard',index:2,reason:expect.stringContaining('草稿')})]);
+  expect(backend.project.shots.find(s=>s.episodeId==='ep-2')?.gridParts).toEqual(['一']);
+});

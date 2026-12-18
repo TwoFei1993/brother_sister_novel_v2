@@ -6,7 +6,8 @@
  * 持锁更新 shot.finalVideo。播放走已有 files 路由（mp4 Range 206 已支持）。
  */
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
+import { writeMedia } from '../../storage/media';
 import { join } from 'node:path';
 import { Router, type RequestHandler } from 'express';
 import multer from 'multer';
@@ -50,9 +51,8 @@ export const uploadDuanjuVideo: RequestHandler = async (req, res, next) => {
 
     // 落盘（视频目录独立于 images；files 路由扩展名白名单已含 mp4/webm）
     const dir = videosDir(id);
-    await mkdir(dir, { recursive: true });
     const name = `${randomUUID()}${ext}`;
-    await writeFile(join(dir, name), file.buffer);
+    await writeMedia(join(dir, name), file.buffer);
 
     const path = `duanju/videos/${name}`;
     try {

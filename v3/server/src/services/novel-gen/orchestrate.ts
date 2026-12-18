@@ -1,14 +1,10 @@
 /**
  * server 端章节编排入口（M2 Task 3.2）：章循环（书架批量多章链）+ 模式分发
  * （chapter/swipe/continue/append/expand）。单章链机械见 chapterChain.ts，收尾见 finalize.ts。
- *
- * 语义移植源：client useGenerate.ts（generateChapter/swipeRegenerate/continueFromPartial/
- * extendChapter 与旧批量循环的指令编排——批量循环已随客户端任务化删除）。
- * 章循环：第 1 章用 input.directive，第 2..N 章 = outline ? OUTLINE_DIRECTIVE : ''；
- * isCancelled 在章间与段间检查（真 → 返回已 done，D6）；单章失败停链返回 failed
- * （该章不入库，已入库保留）；批次屏障（BATCH_CHUNK_SIZE）重读磁盘最新态 + 强制进度落盘 +
- * 记忆抽取同步执行完再续写。
+ * 多章链每章提取记忆，分批重读磁盘。失败时停止，已入库的章节及待补草稿保留。
  */
+import { needsReview } from '@shared/hooks/chapter-check';
+import { reviewChapter } from './steps/review';
 import { randomUUID } from 'node:crypto';
 
 import type { Message } from '@shared/message';
@@ -19,6 +15,7 @@ import {
   GenerationFlowError,
   buildContinueDirective,
   historyBeforeTarget,
+  nextChapterIndex,
   swipeLimitError,
   withPartialInHistory,
 } from '@shared/hooks/generation-flow';
@@ -76,7 +73,10 @@ function invalidReasonText(st: ChainState): string {
 }
 
 /** 单目标模式成功收尾：saving 进度（done+1）+ messageIds 登记 */
-function finishSingle(st: ChainState, messageIds: string[], msg: Message): OrchestrateResult {
+async function finishSingle(st: ChainState, messageIds: string[], msg: Message, target=st.work.settings.targetChapterWords??3000): Promise<OrchestrateResult> {
+  const reviewed=await reviewChapter(st,msg,msg.directive===OUTLINE_DIRECTIVE,target);
+  if(reviewed.failed) return {done:0,failed:reviewed.failed,messageIds:[msg.id]};
+  msg=reviewed.msg;
   st.done = 1;
   st.onProgress(progressOf(st, 'saving', msg.content));
   messageIds.push(msg.id);
@@ -126,7 +126,18 @@ export async function orchestrateNovelChapters(input: OrchestrateInput): Promise
 // ---------- chapter 模式：多章链（书架批量；client 一键连写/按大纲的编排语义移植） ----------
 
 async function runChapterChain(st: ChainState, input: OrchestrateInput, messageIds: string[]): Promise<OrchestrateResult> {
+  const pending=st.messages.find(m=>m.chapter && needsReview(m));
+  if(pending) return {done:0,messageIds,failed:'第'+pending.chapter!.index+'章尚未完成，请先补写、修订或确认当前稿。'};
   const total = Math.max(1, Math.min(Math.floor(input.chapters) || 1, 50));
+  if (input.outline) {
+    const start = nextChapterIndex(st.messages);
+    for (let index = start; index < start + total; index++) {
+      const matches = st.work.settings.chapterOutlines?.filter(c => c.index === index) ?? [];
+      if (matches.length !== 1 || !matches[0].plot.trim()) {
+        return { done: 0, messageIds, failed: `第${index}章大纲缺失、重复或无剧情要点，请先编辑大纲，或使用自由生成。` };
+      }
+    }
+  }
   st.chapterTotal = total;
   let completedInBatch = 0;
   for (let i = 1; i <= total; i += 1) {
@@ -137,6 +148,10 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
     if (outcome.cancelled) return { done: st.done, stopped: 'cancelled-or-timeout', messageIds }; // 段间取消/超时
     if (!outcome.msg) return { done: st.done, failed: outcome.reason ?? '生成失败', messageIds };
     messageIds.push(outcome.msg.id);
+    const target = st.work.settings.targetChapterWords ?? 3000;
+    const reviewed=await reviewChapter(st,outcome.msg,input.outline,target,true);
+    if(reviewed.failed) return {done:st.done,messageIds,failed:reviewed.failed};
+    outcome.msg=reviewed.msg;
     st.done += 1;
     st.chapterText = outcome.msg.content;
     // 入库完成上报（saving + done+1；换章 text 由下一章链重置）
@@ -144,9 +159,10 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
     // 自动记忆抽取（每 N 章一次；client 为 fire-and-forget，server 同步执行——批次屏障语义）
     const chapterIndex = outcome.msg.chapter?.index ?? 0;
     if (chapterIndex > 0 && chapterIndex % MEMORY_EXTRACT_EVERY === 0) {
-      await extractAndStoreMemoryServer(input.workId, outcome.msg.content, chapterIndex, input.prefs).catch((e) =>
+      await extractAndStoreMemoryServer(input.workId, outcome.msg.content, chapterIndex, input.prefs, st.work.settings.characterState).catch((e) =>
         console.warn('[novel-gen] 记忆抽取失败（不影响本章入库）', e),
       );
+      st.work = await readWork(input.workId);
     }
     st.messages = [...st.messages, outcome.msg]; // 后续章上下文纳入本章（client upsertLocal 同语义）
     completedInBatch += 1;
@@ -204,8 +220,17 @@ async function runSwipeMode(st: ChainState, input: OrchestrateInput, messageIds:
 // ---------- continue 模式：断流半成品续写（client continueFromPartial 同构） ----------
 
 async function runContinueMode(st: ChainState, input: OrchestrateInput, messageIds: string[]): Promise<OrchestrateResult> {
+  if (input.targetId) {
+    const saved = st.messages.find(m => m.id === input.targetId);
+    if (!saved?.chapter || saved.content !== input.partial) return { done: 0, failed: '残章已变化，请刷新后重试', messageIds };
+    return runExtendMode(st, input, messageIds, 'append');
+  }
   const partial = input.partial ?? '';
   if (!partial.trim()) return { done: 0, failed: '缺少续写基底（partial）', messageIds };
+  // 旧版入口只传正文。已落盘的残章应回到原章，不得新增一章。
+  const matches = st.messages.filter(m => m.chapter && m.content.trim() === partial.trim());
+  if (matches.length > 1) return { done: 0, failed: '多章正文相同，请选择目标章节后补写', messageIds };
+  if (matches.length === 1) return runExtendMode(st, { ...input, targetId: matches[0].id }, messageIds, 'append');
   // 续写轮语义（反馈③）：半章进历史 grounding + continuation 要求块（不要求章标题、禁止重开）
   const targetId = input.targetId ?? randomUUID();
   const directive = buildContinueDirective(partial);
@@ -229,7 +254,8 @@ async function runExtendMode(
   mode: 'append' | 'expand',
 ): Promise<OrchestrateResult> {
   const target = st.messages.find((m) => m.id === input.targetId);
-  if (!target) return { done: 0, failed: '目标消息不存在（extend）', messageIds };
+  if (!target?.chapter) return { done: 0, failed: '目标消息不存在（extend）', messageIds };
+  if (target.swipes.length >= MAX_SWIPES) return { done: 0, failed: swipeLimitError().message, messageIds };
   const idx = st.messages.findIndex((m) => m.id === target.id);
   // 上下文含本章（含 target 本体，模型看得到要续写/扩写的正文）；其后章节不进上下文
   const ctx = idx === -1 ? st.messages : st.messages.slice(0, idx + 1);
@@ -246,7 +272,7 @@ async function runExtendMode(
     initialBuffer: isAppend ? target.content : '',
     swipeTarget: target,
     // 扩写轮关思考（生产实测：推理模型思考吞掉输出预算 → meta 空产出静默失败）
-    ...(isAppend ? { continuation: true } : { expandChapter: true, thinkingOff: true }),
+    ...(isAppend ? { continuation: true, ...(target.content.length < tw ? { continueRemaining: tw - target.content.length } : {}) } : { expandChapter: true, thinkingOff: true }),
     maxTokensScale: 2, // 扩写/续写都是长输出：预算 2 倍（封顶 64000）
   };
   let msg = await runOnce(st, ctx, directive, baseOpts);
@@ -269,5 +295,5 @@ async function runExtendMode(
   if (!msg || invalidReasonOf(msg) !== null) {
     return { done: 0, failed: invalidReasonText(st), messageIds };
   }
-  return finishSingle(st, messageIds, msg);
+  return finishSingle(st, messageIds, msg, isAppend?tw:expandTarget);
 }

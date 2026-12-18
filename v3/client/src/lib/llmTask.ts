@@ -135,13 +135,14 @@ export const NOVEL_CHAPTERS_MAX = 50;
 
 /** 章节生成参数（非敏感字段；与 server prefsSchema 一一对应，漏传 repetitionPenalty 会漂移 server 生成行为） */
 export interface NovelTaskPrefs {
-  source: 'openai' | 'claude' | 'gemini';
+  source: import('@shared/llm/source').LlmSource;
   model: string;
   temperature?: number;
   maxContext?: number;
   maxTokens?: number;
   thinking?: boolean;
   polishModel?: string;
+  semanticReview?: boolean;
   frequencyPenalty?: number;
   presencePenalty?: number;
   repetitionPenalty?: number;
@@ -174,6 +175,7 @@ export function taskPrefsOf(prefs: LlmPrefs): NovelTaskPrefs {
     ...(prefs.maxContext !== undefined ? { maxContext: prefs.maxContext } : {}),
     ...(prefs.maxTokens !== undefined ? { maxTokens: prefs.maxTokens } : {}),
     thinking: prefs.thinking !== false,
+    ...(prefs.semanticReview ? { semanticReview: true } : {}),
     ...(prefs.polishModel ? { polishModel: prefs.polishModel } : {}),
     ...(prefs.frequencyPenalty !== undefined ? { frequencyPenalty: prefs.frequencyPenalty } : {}),
     ...(prefs.presencePenalty !== undefined ? { presencePenalty: prefs.presencePenalty } : {}),

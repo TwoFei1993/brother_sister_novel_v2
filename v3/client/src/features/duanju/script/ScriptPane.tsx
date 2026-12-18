@@ -14,6 +14,7 @@ import { useDuanjuStore } from '../store';
 import { buildBreakdownMessages } from '../lib/prompts/prompts-script';
 import { useSettingsStore } from '../../../stores/settings';
 import ScriptGenerateForm from './ScriptGenerateForm';
+import { scriptIssues } from '@shared/duanju/delivery';
 import ReviewCards from './ReviewCards';
 import EpisodeScripts from './EpisodeScripts';
 import { useBreakdownFlow } from './hooks/useBreakdownFlow';
@@ -178,6 +179,12 @@ export default function ScriptPane({ workId }: { workId: string }) {
         />
       )}
 
+      {!project.reviewCards.summary && (
+        <details className="rounded-xl border border-[hsl(var(--border-soft))] p-3">
+          <summary className="cursor-pointer text-sm">手动填写六张审核卡</summary>
+          <ReviewCards workId={workId} />
+        </details>
+      )}
       {/* 保存 + 定稿 */}
       <div className="flex flex-wrap items-center gap-3">
         <button
@@ -192,15 +199,21 @@ export default function ScriptPane({ workId }: { workId: string }) {
         <label className="flex items-center gap-2 text-sm text-[hsl(var(--fg-muted))]" data-testid="script-confirm">
           <input
             type="checkbox"
+            disabled={saving || (!confirmed && !text.trim())}
             checked={confirmed}
             onChange={(e) => {
               setConfirmed(e.target.checked);
               void saveScript({ confirmed: e.target.checked });
             }}
           />
-          定稿（解锁角色/场景/分镜）
+          自主定稿（解锁角色、场景和分镜）
         </label>
       </div>
+
+      <p className="text-xs leading-5 text-[hsl(var(--fg-muted))]" data-testid="script-review-status">
+        {dirty ? '原文有未保存的修改，请先保存再核对审核卡。'
+          : scriptIssues(project).join('。') || '六项审核已完成。合成前还需在导出区逐镜复核。'}
+      </p>
 
       {bgRunning && (
         <p className="text-xs text-[hsl(var(--fg-muted))]" data-testid="breakdown-bg-hint">

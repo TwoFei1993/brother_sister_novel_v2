@@ -5,6 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/lib/test-env.sh
 
 echo "[test] 运行全部子包测试 ..."
 pnpm -r --if-present test

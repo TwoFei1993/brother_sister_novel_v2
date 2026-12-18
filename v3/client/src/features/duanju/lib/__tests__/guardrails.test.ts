@@ -145,3 +145,14 @@ describe('分镜整集机检 checkEpisodeStoryboard', () => {
     expect(bad.some((m) => m.includes('微计量'))).toBe(true);
   });
 });
+
+it('按镜号提示失效角色和场景引用，空镜允许无角色', () => {
+  const issues = checkEpisodeStoryboard([
+    mk({index: 1, characterIds:['已删除'], sceneId:'旧场景'}),
+    mk({index: 2, characterIds:[], sceneId:null}),
+  ], undefined, [], [{id:'新场景'}]);
+  expect(issues.join('\n')).toContain('S1 角色引用失效');
+  expect(issues.join('\n')).toContain('S1 场景引用失效');
+  expect(issues.join('\n')).toContain('S2 未绑定场景');
+  expect(issues.join('\n')).not.toContain('S2 角色引用失效');
+});

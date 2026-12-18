@@ -10,6 +10,7 @@
  * v2/v3 保留项：人物规格交叉验证 + 锁面逐字 + (S1) 说话人绑定 + 同框闭嘴 + 画面文字边界 + 正向声音。
  * 铁律不变：H3 对否定不敏感、对词根敏感——禁「no X」，一律正向描述（A2）。
  */
+import { splitDialogSpeakers } from '@shared/duanju/dialog';
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
 import { applyVoiceFixes, type VoiceFix } from './prompts-voice-fix';
@@ -82,18 +83,6 @@ const SHOT_SIZE_EN: Record<string, string> = {
 };
 
 
-/** 对白分句/说话人拆分（drama-skills 协议）：dialog 用「；」分句、speaker 用「、」分名一一配对。
- *  句数多于名字时多余句子归最后一名；名字多于句子时多余说话人闭嘴。 */
-function splitDialogSpeakers(dialog: string, speaker: string): Array<{ name: string; line: string }> {
-  const lines = dialog.split('；').map((s) => s.trim()).filter(Boolean);
-  const names = speaker.split(/[、,，]/).map((s) => s.trim()).filter(Boolean);
-  if (lines.length === 0) return [];
-  return lines.map((line, i) => ({
-    line,
-    name: names[Math.min(i, names.length - 1)] ?? '',
-  }));
-}
-
 /** 秒 → 官方 MM:SS.mmm 时刻（时间推进用，如 00:02.000） */
 const mmss = (v: number): string => {
   const m = Math.floor(v / 60);
@@ -122,7 +111,7 @@ export function frameTimeline(durationSec: number, partCount: number): Array<[nu
  * 铁律不变：H3 对否定不敏感——除官方 no-clip 系字段外一律正向描述。
  */
 export function buildLocalVideoPrompt(
-  shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize'>,
+  shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize' | 'sound'>,
   chars: Pick<DuanjuCharacter, 'name' | 'profile' | 'lockPhrase'>[] & Array<{ identityMark?: string }> = [],
   opts: { hasLastFrame?: boolean; prevEndState?: string; textToVideo?: boolean; styleGuard?: string; sceneSpec?: string; voiceFixes?: readonly VoiceFix[] } = {},
 ): string {
@@ -130,7 +119,7 @@ export function buildLocalVideoPrompt(
   const spoken = (t: string): string => applyVoiceFixes(t, opts.voiceFixes);
   const duration = shot.durationSec ?? 5;
   // 微表情转译（guardrails）：裸情绪词在进提示词前收敛为可见肌肉/视线描述——转译是兜底，机检仍提示创作者改写
-  const parts = (shot.gridParts.length > 0 ? shot.gridParts : [`${shot.actionStart} → ${shot.actionEnd}`]).map(applyEmotionGuardrails);
+  const parts = (shot.gridParts?.length > 0 ? shot.gridParts : [`${shot.actionStart} → ${shot.actionEnd}`]).map(applyEmotionGuardrails);
   const tl = frameTimeline(duration, parts.length);
   const lines: string[] = [];
 
@@ -224,7 +213,7 @@ export function buildLocalVideoPrompt(
       : `[Text] The frame is the clean picture itself, showing only the scene and the people in it.`,
   );
   // 声音层（官方字段）：正向环境/动作声 + 显式无画内配乐（省略该字段 H3 会自行补乐）
-  lines.push(`overall_soundscape: ${isFight ? FIGHT_SOUNDSCAPE : DEFAULT_AUDIO}.`);
+  lines.push(`overall_soundscape: ${isFight ? FIGHT_SOUNDSCAPE : DEFAULT_AUDIO}.${shot.sound?.trim() ? ` ${shot.sound.trim()}` : ''}`);
   lines.push(`non_diegetic_music: N/A`);
   return lines.join('\n');
 }
@@ -236,7 +225,7 @@ export const MAX_SEGMENT_SEC = 8;
 
 export interface ShotSegment {
   /** 子镜头：时长/gridParts/起落势按段重写；台词按字数均衡分配到段（drama-skills 对白预算） */
-  shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize'>;
+  shot: Pick<DuanjuShot, 'gridParts' | 'actionStart' | 'actionEnd' | 'cameraMove' | 'staging' | 'dialog' | 'speaker' | 'onScreenText' | 'durationSec' | 'shotSize' | 'sound'>;
   /**
    * 本段首帧来源：
    * - 0..n = 第几张分镜帧（0-based，design-frame 策略）
@@ -265,7 +254,7 @@ export function splitShotSegments(
   const dur = shot.durationSec ?? 5;
   if (dur <= MAX_SEGMENT_SEC) return [{ shot, frameIdx: 0 }];
   const segCount = Math.min(3, Math.ceil(dur / MAX_SEGMENT_SEC));
-  const parts = shot.gridParts.length > 0 ? shot.gridParts : [shot.actionStart, shot.actionEnd];
+  const parts = shot.gridParts?.length > 0 ? shot.gridParts : [shot.actionStart, shot.actionEnd];
   const frameCount = Math.max(1, shot.frames?.length ?? 1);
   // 对白按字数均衡分句到段（drama-skills 对白预算：全部塞首段必超 4 字/秒容量——S9 教训）
   const pairs = splitDialogSpeakers(shot.dialog ?? '', shot.speaker ?? '');
@@ -311,7 +300,7 @@ export function buildVideoPrompt(shot: DuanjuShot, project: DuanjuProject): stri
   const scene = shot.sceneId ? project.scenes.find((s) => s.id === shot.sceneId) : undefined;
   const duration = shot.durationSec ?? 5;
   // 四帧时间轴（与本地 H3 v2 同构）：首帧起势→尾帧落势的路径分段，即梦同样吃结构化时间轴
-  const parts = shot.gridParts.length > 0 ? shot.gridParts : [shot.actionStart, shot.actionEnd];
+  const parts = shot.gridParts?.length > 0 ? shot.gridParts : [shot.actionStart, shot.actionEnd];
   const step = duration / parts.length;
   const timeline = parts
     .map((p, i) => `${(i * step).toFixed(1)}-${((i + 1) * step).toFixed(1)}秒：${p}${i === 0 ? '（精确复刻首帧画面）' : ''}${i === parts.length - 1 ? '（到达尾帧画面）' : ''}`)
@@ -323,7 +312,7 @@ export function buildVideoPrompt(shot: DuanjuShot, project: DuanjuProject): stri
     `动作时间轴：`,
     timeline,
     shot.dialog ? `对白：「${shot.dialog}」（口型同步）` : '无对白',
-    `声音：只有环境音与动作声（脚步/衣料/环境基调）`,
+    shot.sound?.trim() ? `声音：${shot.sound.trim()}` : `声音：只有环境音与动作声（脚步/衣料/环境基调）`,
     `画风：${project.style}，与参考图保持一致`,
   ].join('\n');
 }

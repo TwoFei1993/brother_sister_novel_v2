@@ -8,7 +8,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 
-import { getConfig, getSecretsMask } from '../api';
+import MePage from '../../mobile/misc/MePage';
+import { useSettingsStore } from '../../../stores/settings';
+import { getConfig, getSecretsMask, testLlm } from '../api';
 import type { SecretsMask } from '../types';
 import SettingsPage from '../../../pages/SettingsPage';
 
@@ -30,7 +32,7 @@ const configMock = vi.mocked(getConfig);
 const roots: Root[] = [];
 const containers: HTMLElement[] = [];
 
-async function renderSettings(): Promise<HTMLElement> {
+async function renderSettings(mobile = false): Promise<HTMLElement> {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -39,7 +41,7 @@ async function renderSettings(): Promise<HTMLElement> {
   await act(async () => {
     root.render(
       <MemoryRouter>
-        <SettingsPage />
+        {mobile ? <MePage /> : <SettingsPage />}
       </MemoryRouter>,
     );
   });
@@ -56,6 +58,7 @@ async function clickSection(container: HTMLElement, label: string): Promise<void
 }
 
 beforeEach(() => {
+  useSettingsStore.setState({ modelsBySource: {}, llmPrefs: useSettingsStore.getInitialState().llmPrefs });
   maskMock.mockReset();
   configMock.mockReset();
   document.body.innerHTML = '';
@@ -71,8 +74,8 @@ afterEach(async () => {
 });
 
 describe('SettingsPage', () => {
-  it('默认展示 LLM 接入：三通道卡片 + 已配置徽标', async () => {
-    const mask: SecretsMask = { openai: true, gemini: false, claude: false };
+  it('默认展示 LLM 接入：四通道卡片 + 已配置徽标', async () => {
+    const mask: SecretsMask = { openai: true, gemini: false, claude: false, zhipu: false };
     maskMock.mockResolvedValue(mask);
     const container = await renderSettings();
     const text = container.textContent ?? '';
@@ -82,14 +85,34 @@ describe('SettingsPage', () => {
     expect(text).toContain('Anthropic Claude');
     expect(text).toContain('已配置'); // 仅 openai 徽标
     expect(maskMock).toHaveBeenCalledTimes(2); // SecretsPanel + ImageProviderPanel（生图通道）各自拉掩码
-    // 密码框与地址框数量 = 三通道各一（生图面板智谱 key 框仅在切到 zhipu 时渲染）
-    expect(container.querySelectorAll('input[type="password"]').length).toBe(3);
+    // 密码框与地址框数量 = 智谱固定官方地址（生图面板智谱 key 框仅在切到 zhipu 时渲染）
+    expect(container.querySelectorAll('input[type="password"]').length).toBe(4);
+    expect(container.querySelector('#apikey-zhipu')).toBeTruthy();
+    const radio = container.querySelector<HTMLInputElement>('input[name="llm-source"][value="zhipu"]');
+    expect(radio).toBeTruthy();
+    await act(async () => radio!.click());
+    expect(container.querySelector<HTMLInputElement>('#llm-model')?.value).toBe('glm-4-flash');
     expect(container.querySelectorAll('input[type="url"]').length).toBe(3);
     expect(text).toContain('生图通道'); // ImageProviderPanel 已挂载
   });
 
+  it('手机端选智谱、探活当前模型、切回旧通道时保留原模型', async () => {
+    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: true, zhipu: true });
+    vi.mocked(testLlm).mockResolvedValue({ ok: true });
+    useSettingsStore.getState().setLlmPrefs({ source: 'claude', model: 'my-custom-model' });
+    const container = await renderSettings(true);
+    await act(async () => container.querySelector<HTMLInputElement>('input[value="zhipu"]')!.click());
+    expect(container.querySelector<HTMLInputElement>('[data-testid="speed-model-input"]')?.value).toBe('glm-4-flash');
+    await clickSection(container, '配置密钥与测试连接');
+    const card = container.querySelector('#apikey-zhipu')!.parentElement!;
+    await clickSection(card, '测试连接');
+    expect(testLlm).toHaveBeenCalledWith('zhipu', 'glm-4-flash');
+    await act(async () => container.querySelector<HTMLInputElement>('input[value="claude"]')!.click());
+    expect(useSettingsStore.getState().llmPrefs.model).toBe('my-custom-model');
+  });
+
   it('切到 TTS 分区：展示服务地址', async () => {
-    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: false });
+    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: false, zhipu: false });
     configMock.mockResolvedValue({ ttsBaseUrl: 'https://tts.example.com' });
     const container = await renderSettings();
     await clickSection(container, 'TTS');
@@ -100,7 +123,7 @@ describe('SettingsPage', () => {
   });
 
   it('切到界面偏好分区：主题选择器（跟随作品 + 7 固定主题）', async () => {
-    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: false });
+    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: false, zhipu: false });
     const container = await renderSettings();
     await clickSection(container, '界面偏好');
     const text = container.textContent ?? '';
@@ -119,7 +142,7 @@ describe('SettingsPage', () => {
   });
 
   it('切到旧站迁移分区：展示导出引导与上传入口（Task 31）', async () => {
-    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: false });
+    maskMock.mockResolvedValue({ openai: false, gemini: false, claude: false, zhipu: false });
     const container = await renderSettings();
     await clickSection(container, '旧站迁移');
     const text = container.textContent ?? '';

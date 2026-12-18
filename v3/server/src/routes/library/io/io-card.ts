@@ -8,7 +8,8 @@
  * 存储：data/characters/<uuid>.json（资产）+ <uuid>.png（头像底图）。
  * avatar 暂存本地路径 /data-assets/characters/<uuid>.png，静态托管由后续任务接入。
  */
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile, mkdir } from 'node:fs/promises';
+import { writeMedia } from '../../../storage/media';
 import { join } from 'node:path';
 import { Router } from 'express';
 import multer from 'multer';
@@ -54,7 +55,7 @@ export async function persist(asset: CharacterAsset, png?: Buffer): Promise<void
   const dir = charDir();
   await mkdir(dir, { recursive: true });
   if (png) {
-    await writeFile(join(dir, `${asset.id}.png`), png);
+    await writeMedia(join(dir, `${asset.id}.png`), png);
     asset.avatar = `/data-assets/characters/${asset.id}.png`;
   }
   await writeJsonAtomic(join(dir, `${asset.id}.json`), asset);

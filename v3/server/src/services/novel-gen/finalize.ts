@@ -1,3 +1,4 @@
+import { chapterRange } from '@shared/hooks/chapter-length';
 /**
  * server 端完成收尾（M2 Task 3.2；client generation-pipeline.finalizeGeneration 移植）：
  * postprocessMessage（正则/标题/状态块/闲聊剥离全参）→ parseNewAssets 剥离 →
@@ -14,6 +15,7 @@
  */
 import { join } from 'node:path';
 
+import { bodyLength, polishCandidate } from '@shared/hooks/novel-review';
 import type { Message } from '@shared/message';
 import type { Work } from '@shared/work';
 import type { MacroEnv } from '@shared/engine/types';
@@ -108,6 +110,7 @@ export interface FinalizeChapterInput {
   pending: PendingVars;
   /** 本轮聚合全文（server 无 store：调用方传入 initialBuffer 种子 + LLM 产出） */
   buffer: string;
+  initialBuffer?: string;
   /** 流式思考聚合（D4 thinking 帧；与正文内嵌 <think> 兜底合并） */
   thinking?: string;
   /** 无效输出重试覆盖语义：重跑携带首次消息 id，落库行按 messageId 幂等覆盖 */
@@ -161,8 +164,15 @@ export async function finalizeChapter(input: FinalizeChapterInput): Promise<Mess
         newAssets: detected.length > 0 ? detected : undefined,
         ...(input.messageId ? { id: input.messageId } : {}),
       });
-  const metaOnly = !pp.content.trim(); // 整轮输出只有思考/元信息：不入库，交由上层自动重试
+  if (input.initialBuffer && cleanContent.trim() === input.initialBuffer.trim()) {
+    throw new Error('本次续写没有新增正文，已保留原稿');
+  }
+  const metaOnly = invalidReasonOf(message) !== null; // 整轮输出只有思考/元信息：不入库，交由上层自动重试
   if (!metaOnly) {
+    // 每一段先以待核稿落盘。取消、超时或进程退出后不得沿用为完章。
+    message.swipes[message.swipeId]!.review = {
+      status:'pending', target:work.settings.targetChapterWords ?? 3000, issues:['生成或校验尚未完成'],
+    };
     try {
       await upsertMessageInternal(work.id, message);
     } catch (err) {
@@ -209,18 +219,10 @@ export async function polishChapter(st: ChainState, msg: Message | null): Promis
       ],
     })) {
       if (ev.kind === 'text') text += ev.text;
-      if (ev.kind === 'error') break;
+      if (ev.kind === 'error') return msg;
     }
-    const polished = text.trim();
-    if (!polished) return msg;
-    const activeId = msg.swipeId;
-    const next: Message = {
-      ...msg,
-      content: polished,
-      swipes: msg.swipes.map((v, i) => (i === activeId ? { ...v, content: polished } : v)),
-    };
-    await upsertMessageInternal(st.workId, next); // 同 id 幂等覆盖：落库行更新为润色稿
-    st.chapterText = next.content;
+    const next = polishCandidate(msg, text);
+    await upsertMessageInternal(st.workId, next, msg);
     return next;
   } catch {
     return msg; // 润色失败保留原稿（静默——正文本身已可用）
@@ -232,7 +234,7 @@ export async function polishChapter(st: ChainState, msg: Message | null): Promis
 export async function markTruncatedSwipe(st: ChainState, msg: Message | null, mark: number): Promise<Message | null> {
   if (!msg || invalidReasonOf(msg) !== null) return msg;
   const tw = st.work.settings.targetChapterWords ?? 3000;
-  if (!looksTruncated(st.finish, msg.content, tw)) return msg;
+  if (bodyLength(msg.content) >= chapterRange(tw).min && !looksTruncated(st.finish, msg.content, tw)) return msg;
   const next: Message = { ...msg, extra: { ...msg.extra, truncatedSwipeId: mark } };
   try {
     await upsertMessageInternal(st.workId, next);
@@ -257,6 +259,7 @@ export async function extractAndStoreMemoryServer(
   chapterText: string,
   chapterNumber: number,
   prefs: NovelGenPrefs,
+  previousState?: string,
 ): Promise<void> {
   let text = '';
   for await (const ev of runGenerate({
@@ -266,7 +269,7 @@ export async function extractAndStoreMemoryServer(
     params: { max_tokens: 800, temperature: 0.2 },
     messages: [
       { role: 'system', content: MEMORY_EXTRACT_SYSTEM },
-      { role: 'user', content: `【最新一章（第${chapterNumber}章）】\n${chapterText.slice(-6000)}` },
+      { role: 'user', content: `请保留未发生变化的旧状态，并根据本章更新。\n【原人物状态】${previousState ?? ''}\n【最新一章（第${chapterNumber}章）】\n${chapterText.slice(-6000)}` },
     ],
   })) {
     if (ev.kind === 'text') text += ev.text;
@@ -278,7 +281,9 @@ export async function extractAndStoreMemoryServer(
     const current = await readJson<Work>(workFile(workId));
     if (!current) return;
     const foreshadows = mergeForeshadows(current.settings.foreshadows, chapterNumber, parsed.foreshadows);
-    const settings = { ...current.settings, characterState: parsed.characterState, foreshadows };
+    const characterState = current.settings.characterState === previousState && parsed.characterState
+      ? parsed.characterState : current.settings.characterState;
+    const settings = { ...current.settings, characterState, foreshadows };
     await writeJsonAtomic(workFile(workId), { ...current, settings });
   });
 }

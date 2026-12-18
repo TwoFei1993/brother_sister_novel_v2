@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Message } from '@shared/message';
 
-import { buildSummarizePrompt, shouldSummarize } from '../prompt/novel/memory';
+import { summaryDelta, buildSummarizePrompt, shouldSummarize } from '../prompt/novel/memory';
 
 /** 构造 n 条带 chapter 元数据的 assistant 章节消息 */
 function chapters(n: number): Message[] {
@@ -71,5 +71,15 @@ describe('buildSummarizePrompt', () => {
     const { user } = buildSummarizePrompt('', ['唯一章节']);
     expect(user).not.toContain('【已有摘要】');
     expect(user).toContain('唯一章节');
+  });
+});
+
+describe('增量摘要的历史窗口', () => {
+  it('只将已有摘要游标之后的内容交给模型', () => {
+    expect(summaryDelta(chapters(4), '已有摘要', 2)).toEqual(['第2章', '第3章']);
+    expect(summaryDelta(chapters(2), '已有摘要', 3)).toEqual([]);
+  });
+  it('没有有效摘要时从头补齐，避免空游标跳过前文', () => {
+    expect(summaryDelta(chapters(2), ' ', 2)).toEqual(['第0章', '第1章']);
   });
 });

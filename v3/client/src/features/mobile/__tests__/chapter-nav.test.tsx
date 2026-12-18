@@ -128,7 +128,7 @@ function makeGen(overrides: Partial<Gen> = {}): Gen {
 }
 
 describe('TextPane 残章提示', () => {
-  it('当前章结尾无句末标点（≥30 字）→ 提示条与「接着写」可见，点击调 continueFromPartial', async () => {
+  it('当前章结尾无句末标点（≥30 字）→ 提示条与「接着写」可见，点击按原消息 ID 追加', async () => {
     const content =
       '雨夜的码头一片死寂，船老大收了钱便解了缆，他攥紧手里的信跳上船头，回头望了一眼那座他再也回不去的城，然后头也不回地跳进了舱里';
     const gen = makeGen();
@@ -141,7 +141,8 @@ describe('TextPane 残章提示', () => {
     await act(async () => {
       (c.querySelector('[data-testid="truncated-tip"] button') as HTMLButtonElement).click();
     });
-    expect(gen.continueFromPartial).toHaveBeenCalled();
+    expect(gen.continueFromPartial).not.toHaveBeenCalled();
+    expect(gen.extendChapter).toHaveBeenCalledWith(baseWork, expect.any(Array), expect.objectContaining({ content }), 'append');
   });
 
   it('写完的章（句号收尾）不显示残章提示', async () => {

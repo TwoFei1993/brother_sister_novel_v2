@@ -9,6 +9,7 @@ import { Check, Undo2, Users } from 'lucide-react';
 
 import type { ReviewCards as ReviewCardsData } from '@shared/duanju';
 
+import { filled } from '@shared/duanju/delivery';
 import { useReviewCardsDraft } from './hooks/useReviewCardsDraft';
 
 const TEXT_CARDS: ReadonlyArray<{ key: 'summary' | 'conflict' | 'characterRelations'; title: string; hint: string; rows: number }> = [
@@ -32,7 +33,7 @@ export default function ReviewCards({ workId }: { workId: string }) {
   if (!project || !draft) return null;
   const cards = project.reviewCards;
   const confirmedMap = cards.confirmed ?? {};
-  const confirmedCount = ALL_KEYS.filter((k) => confirmedMap[k]).length;
+  const confirmedCount = ALL_KEYS.filter((k) => confirmedMap[k] && filled(cards, k)).length;
   const progressPct = Math.round((confirmedCount / ALL_KEYS.length) * 100);
 
   const cardShell = (k: CardKey): string =>
@@ -44,6 +45,7 @@ export default function ReviewCards({ workId }: { workId: string }) {
   const confirmBtn = (k: CardKey) => (
     <button
       type="button"
+      disabled={saving || (!confirmedMap[k] && !filled(draft, k))}
       onClick={() => void save(undefined, { [k]: !confirmedMap[k] })}
       className={`flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium transition-colors ${
         confirmedMap[k]
@@ -65,7 +67,7 @@ export default function ReviewCards({ workId }: { workId: string }) {
       <header className="flex flex-col gap-3 border-b border-[hsl(var(--border-soft))] px-4 py-4 sm:flex-row sm:items-center sm:gap-x-5 sm:gap-y-3 sm:px-5">
         <div className="min-w-0">
           <h3 className="m-serif text-base font-semibold">拆解审核卡</h3>
-          <p className="mt-0.5 text-xs leading-5 text-[hsl(var(--fg-muted))]">AI 已从剧本提取六项创作要素——逐项核对微调后确认，作为分镜拆解的锁定依据</p>
+          <p className="mt-0.5 text-xs leading-5 text-[hsl(var(--fg-muted))]">逐项填写或核对这六项内容，保存后逐卡确认。修改原文会清除旧确认，单卡修改只需重新确认该项。</p>
         </div>
         <div className="flex items-center gap-4 sm:ml-auto">
           <div className="flex items-center gap-2.5">
@@ -80,16 +82,7 @@ export default function ReviewCards({ workId }: { workId: string }) {
               {confirmedCount === ALL_KEYS.length ? '✅ 全部确认' : `${confirmedCount}/${ALL_KEYS.length}`}
             </span>
           </div>
-          {confirmedCount < ALL_KEYS.length && (
-            <button
-              type="button"
-              onClick={() => void save(undefined, Object.fromEntries(ALL_KEYS.map((k) => [k, true])))}
-              className="h-8 rounded-lg bg-[hsl(var(--accent))] px-3 text-xs font-medium text-[hsl(var(--accent-fg))]"
-              data-testid="review-confirm-all"
-            >
-              一键全部确认
-            </button>
-          )}
+
         </div>
       </header>
 

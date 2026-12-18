@@ -7,7 +7,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { patchMessage } from '../../../api/works';
 import { apiFetch } from '../../../api/client';
 import DuanjuWorkbench from '../../duanju/DuanjuWorkbench';
 import WorkTitleInline from '../../../components/WorkTitleInline';
@@ -15,7 +14,7 @@ import { useGenerate } from '../../../hooks/useGenerate';
 import { useWorkStore } from '../../../stores/work';
 import type { Message } from '@shared/message';
 
-import SelectionTools from '../../workbench/SelectionTools';
+import ChapterSelection from '../../workbench/review/ChapterSelection';
 import BindingsPane from './BindingsPane';
 import StylePane from './style/StylePane';
 import PublishPanel from './publish/PublishPanel';
@@ -232,26 +231,7 @@ export default function MobileWork() {
             </div>
           </div>
           {/* 选段 AI 工具（润色/扩写/重写）：与桌面同源组件，应用后 PATCH 幂等覆盖（失败回滚） */}
-          <SelectionTools
-            getTarget={(sel) => {
-              for (const m of useWorkStore.getState().messages) {
-                if (m.content.includes(sel)) return { messageId: m.id, content: m.content };
-              }
-              return null;
-            }}
-            onApplied={(messageId, nextContent) => {
-              const store = useWorkStore.getState();
-              const m = store.messages.find((x) => x.id === messageId);
-              if (!m) return;
-              const updated: Message = {
-                ...m,
-                content: nextContent,
-                swipes: m.swipes.map((v, i) => (i === m.swipeId ? { ...v, content: nextContent } : v)),
-              };
-              store.upsertLocal(updated);
-              void patchMessage(work.id, updated).catch(() => store.upsertLocal(m));
-            }}
-          />
+          <ChapterSelection workId={work.id} />
 
           {publishOpen && <PublishPanel chapters={chapters} onClose={() => setPublishOpen(false)} />}
 

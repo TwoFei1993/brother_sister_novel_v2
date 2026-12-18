@@ -16,6 +16,13 @@ export const MessageRoleSchema = z.enum(['user', 'assistant']);
 export type MessageRole = z.infer<typeof MessageRoleSchema>;
 
 /** 消息级版本（原 swipe 候选的结构化形态） */
+export const AcceptChapterSchema = z.strictObject({versionId:z.string().min(1), content:z.string().min(1).refine(value=>!!value.trim())});
+
+export const ChapterVerdictSchema = z.strictObject({
+  plot: z.boolean(), continuity: z.boolean(), characters: z.boolean(), instructions: z.boolean(),
+  issues: z.array(z.string().trim().min(1).max(500)).max(10),
+});
+
 export const MessageVersionSchema = z
   .object({
     /** 版本 id（uuid；迁移产物用 randomUUID，重跑幂等由「已结构化即跳过」保证） */
@@ -24,6 +31,12 @@ export const MessageVersionSchema = z
     name: z.string().min(1),
     content: z.string(),
     /** 来源：ai=模型生成（含重roll追加），手改=复制当前版本后人工修改 */
+    review: z.strictObject({
+      status: z.enum(['pending','checked','model','accepted']),
+      target: z.number().int().positive(),
+      issues: z.array(z.string()),
+      outline: z.boolean().optional(),
+    }).optional(),
     origin: z.enum(['ai', '手改']),
     createdAt: z.number(),
   })

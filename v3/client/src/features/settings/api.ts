@@ -12,9 +12,9 @@ export function getSecretsMask(): Promise<SecretsMask> {
   return apiFetch<SecretsMask>('/api/secrets');
 }
 
-/** 写入密钥（整文件覆盖：body 里未带的通道会被清空，调用方须自行合并） */
+/** 单独更新密钥，其他通道保留 */
 export function putSecrets(body: SecretsPutBody): Promise<{ ok: true }> {
-  return apiFetch<{ ok: true }>('/api/secrets', { method: 'PUT', body: JSON.stringify(body) });
+  return apiFetch<{ ok: true }>('/api/secrets', { method: 'PATCH', body: JSON.stringify(body) });
 }
 
 /** 读取运行配置 */
@@ -40,7 +40,7 @@ export function getHealth(): Promise<HealthDto> {
   return apiFetch<HealthDto>('/api/health');
 }
 
-/** PUT /api/secrets/zhipu：仅写生图通道（GLM-Image）密钥——server 读-合-写，不影响对话通道 */
+/** PUT /api/secrets/zhipu：更新智谱文本和 GLM-Image 共享密钥 */
 export function putZhipuKey(apiKey: string): Promise<{ ok: true }> {
   return apiFetch<{ ok: true }>('/api/secrets/zhipu', {
     method: 'PUT',

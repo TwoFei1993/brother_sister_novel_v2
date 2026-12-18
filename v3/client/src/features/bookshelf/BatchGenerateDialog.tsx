@@ -1,20 +1,14 @@
-/**
- * 书架批量同步生成弹窗（Chunk 6 Task 6.1）：多选书逐本提交 novel-chapter 后台任务
- *
- * - 表单：每本书章数（1-10 默认 1）+ 并发数（1-4 默认 2；server 全局并发编排器目前走
- *   env NOVEL_GEN_PARALLEL，字段前向预留随 body 透传）
- * - 提交：逐本 POST /api/llm/tasks（顺序发起）；409 GEN_BUSY 的书跳过并计数不中断；
- *   全部完成后展示汇总（「已发起 X 本，Y 本跳过…」）并自动关闭
- * - prefs 取 useSettingsStore.llmPrefs 非敏感字段全量（与 useNovelTask 同款映射 taskPrefsOf，
- *   含 repetitionPenalty）；样式对齐 NewWorkDialog 遮罩+卡片结构
- */
-import { useState, type FormEvent } from 'react';
+/** 两端共用。只重试未确认提交的作品，通道实测需要用户主动勾选。 */
+import { useEffect, useState } from 'react';
 
 import type { WorkSummary } from '../../api/works';
 import { ApiError } from '../../api/client';
 import { novelTaskSlotKey } from '../../hooks/useNovelTask';
 import { submitNovelChapter, taskPrefsOf } from '../../lib/llmTask';
 import { useSettingsStore } from '../../stores/settings';
+
+import { getSecretsMask, testLlm } from '../settings/api';
+import { describeLlmCode } from '../settings/types';
 
 interface BatchGenerateDialogProps {
   works: WorkSummary[];
@@ -35,19 +29,41 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
   const [chapters, setChapters] = useState(1);
   const [parallel, setParallel] = useState(2);
   const [submitting, setSubmitting] = useState(false);
-  const [summary, setSummary] = useState<{ submitted: number; skipped: number; failed: number } | null>(null);
+  const [summary, setSummary] = useState<{ submitted: number; skipped: number; failed: WorkSummary[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>): Promise<void> {
-    e.preventDefault();
-    if (submitting || works.length === 0) return;
+  const [probe, setProbe] = useState(false);
+  const [detail, setDetail] = useState('');
+  const success = summary?.failed.length === 0;
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(onClose, SUMMARY_AUTO_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [success, onClose]);
+
+  async function submit(): Promise<void> {
+    const pending = summary?.failed ?? works;
+    if (submitting || pending.length === 0) return;
     setSubmitting(true);
     setError(null);
     const prefs = taskPrefsOf(useSettingsStore.getState().llmPrefs);
-    let submitted = 0;
-    let skipped = 0;
-    let failed = 0;
-    for (const w of works) {
+    try {
+      if (!prefs.model.trim()) throw new Error('请先在设置中选择模型');
+      const mask = await getSecretsMask();
+      if (!mask[prefs.source]) throw new Error(`请先在设置中配置 ${prefs.source} 密钥`);
+      if (probe) {
+        const result = await testLlm(prefs.source, prefs.model);
+        if (!result.ok) throw new Error(describeLlmCode(result.code));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '通道检查失败，请重试');
+      setSubmitting(false);
+      return;
+    }
+    let submitted = summary?.submitted ?? 0;
+    let skipped = summary?.skipped ?? 0;
+    const failed: WorkSummary[] = [];
+    for (const w of pending) {
       try {
         const taskId = await submitNovelChapter({
           kind: 'novel-chapter',
@@ -70,12 +86,15 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
       } catch (err) {
         // 409 GEN_BUSY：该书已有任务进行中 → 跳过计数，不中断其余书
         if (err instanceof ApiError && err.status === 409) skipped += 1;
-        else failed += 1;
+        else {
+          failed.push(w);
+          if (failed.length === 1) setDetail(err instanceof Error ? err.message : '请求失败');
+        }
       }
     }
     setSubmitting(false);
     setSummary({ submitted, skipped, failed });
-    setTimeout(onClose, SUMMARY_AUTO_CLOSE_MS);
+
   }
 
   const inputCls =
@@ -88,7 +107,7 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
       role="presentation"
     >
       <form
-        onSubmit={(e) => void handleSubmit(e)}
+        onSubmit={(e) => { e.preventDefault(); void submit(); }}
         role="dialog"
         aria-modal="true"
         aria-label="批量同步生成"
@@ -122,11 +141,20 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
               已发起 {summary.submitted} 本
               {summary.skipped > 0 ? `，${summary.skipped} 本跳过（已有任务进行中）` : ''}
             </p>
-            {summary.failed > 0 && (
-              <p className="mt-1 text-[hsl(var(--danger))]">{summary.failed} 本提交失败（网络异常，可重试）</p>
+            {summary.failed.length > 0 && (
+              <>
+                <p className="mt-1 break-words text-[hsl(var(--danger))]">
+                  {summary.failed.length} 本提交失败（{summary.failed.map(w => w.title).join('、')}）。{detail}
+                </p>
+                <p className="mt-2 text-xs">网络中断时任务可能已经开始，请核对进度后再重试。</p>
+                <button type="button" disabled={submitting} data-testid="batch-retry" className="mt-2 h-11 w-full rounded-lg border" onClick={() => void submit()}>
+                  {submitting ? '重试中…' : '仅重试失败的作品'}
+                </button>
+              </>
             )}
             <button
               type="button"
+              disabled={submitting}
               onClick={onClose}
               className="mt-3 h-10 w-full rounded-lg bg-[hsl(var(--accent))] text-sm font-medium text-[hsl(var(--accent-fg))] transition-opacity hover:opacity-90"
             >
@@ -140,6 +168,7 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
               <span className="mb-1.5 block text-sm text-[hsl(var(--fg-muted))]">每本书章数（1-10）</span>
               <input
                 type="number"
+                disabled={submitting}
                 min={1}
                 max={CHAPTERS_MAX}
                 value={chapters}
@@ -155,6 +184,7 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
               <span className="mb-1.5 block text-sm text-[hsl(var(--fg-muted))]">并发数（1-4）</span>
               <input
                 type="number"
+                disabled={submitting}
                 min={1}
                 max={PARALLEL_MAX}
                 value={parallel}
@@ -168,13 +198,13 @@ export default function BatchGenerateDialog({ works, onClose }: BatchGenerateDia
               </span>
             </label>
 
-            {error && (
-              <p role="alert" className="mb-3 text-sm text-[hsl(var(--danger))]">
-                {error}
-              </p>
-            )}
+            <label className="mb-3 flex items-center gap-2 text-xs">
+              <input type="checkbox" data-testid="batch-probe" disabled={submitting} checked={probe} onChange={e => setProbe(e.target.checked)} />
+              提交前实测模型连接（额外请求一次，可能计费）
+            </label>
           </>
         )}
+        {error && <p role="alert" className="mb-3 text-sm text-[hsl(var(--danger))]">{error}</p>}
 
         {!summary && (
           <div className="flex justify-end gap-3">

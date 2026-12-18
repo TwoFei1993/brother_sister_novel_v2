@@ -17,7 +17,7 @@ import { Router } from 'express';
 import { HttpError, zodBody } from '../../middleware/validate';
 import { withWorkLock } from '../../middleware/writer';
 import { appendLine, readAll, readWindow, rewriteAll } from '../../storage/jsonl';
-import { MessageSchema, type Message } from '@shared/message';
+import { AcceptChapterSchema, MessageSchema, type Message } from '@shared/message';
 import type { WorkStats } from '@shared/work';
 import { assertSafeId, readWork, updateWorkStats, wrap, worksDir } from './works';
 
@@ -91,12 +91,14 @@ function computeStats(messages: Message[]): WorkStats {
  * 不存在追加 → stats 缓存重算落盘 → 返回新 revision。
  * 调用方须自行保证 id 合法（RequestHandler 侧 assertSafeId；服务内部由调用入口校验）。
  */
-export async function upsertMessageInternal(workId: string, msg: Message): Promise<number | undefined> {
+export async function upsertMessageInternal(workId: string, msg: Message, expected?: Message): Promise<number | undefined> {
   return withWorkLock(workId, async () => {
     await readWork(workId); // 锁内判存在，与写路径同锁避免竞态
     const file = messagesFile(workId);
     const all = await readAll<Message>(file);
     const idx = all.findIndex((m) => m.id === msg.id);
+    if (expected && JSON.stringify(all[idx])!==JSON.stringify(expected))
+      throw new HttpError(409,'校验期间章节已变动，本次未覆盖，请刷新后核对');
     if (idx >= 0) {
       all[idx] = msg; // 幂等 upsert：同 id 整行替换，重发不产生重复
       await rewriteAll(file, all);
@@ -169,5 +171,26 @@ export const messagesRouter = Router({ mergeParams: true }); // 合并父路由 
 
 messagesRouter.get('/', wrap(listMessages));
 messagesRouter.post('/', zodBody(MessageSchema), wrap(upsertMessage));
+messagesRouter.post('/:mid/accept', zodBody(AcceptChapterSchema), wrap(async (req,res)=>{
+  const {id,mid}=req.params;
+  assertSafeId(id);
+  const input=AcceptChapterSchema.parse(req.body);
+  const message=await withWorkLock(id,async()=>{
+    const work=await readWork(id);
+    const file=messagesFile(id);
+    const all=await readAll<Message>(file);
+    const m=all.find(row=>row.id===mid);
+    if(!m?.chapter) throw new HttpError(404,'章节不存在');
+    const v=m.swipes[m.swipeId];
+    if(v?.id!==input.versionId || v.content!==input.content || m.content!==input.content)
+      throw new HttpError(409,'稿件已改变，请刷新后重新核对');
+    v.review={target:v.review?.target??work.settings.targetChapterWords??3000,
+      status:'accepted',outline:v.review?.outline,issues:v.review?.issues??[]};
+    if(m.extra.truncatedSwipeId===m.swipeId) delete m.extra.truncatedSwipeId;
+    await rewriteAll(file,all);
+    return m;
+  });
+  res.json(message);
+}));
 messagesRouter.patch('/:mid', zodBody(MessageSchema), wrap(updateMessage));
 messagesRouter.delete('/:mid', wrap(deleteMessage));

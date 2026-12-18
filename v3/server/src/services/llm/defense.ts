@@ -82,6 +82,7 @@ export async function collectWithDefense(input: {
   params?: Record<string, unknown>;
   /** 首轮 max_tokens（调用方按语义定起始值：旧 llm 任务 thinking 时 32000 下限，novel 段级预算） */
   maxTokens: number;
+  tokenCeiling?: number;
   /** 流式回调：每轮以空串起始（重试/预算协商/灾备换通道时先清空），之后为本轮累计正文 */
   onText?: (textSoFar: string) => void;
 }): Promise<DefendedResult> {
@@ -90,7 +91,8 @@ export async function collectWithDefense(input: {
   let thinking = '';
   let finish: string | null = null;
   let lastErr = '';
-  let maxTokens = input.maxTokens;
+  const cap = input.tokenCeiling ?? 64000;
+  let maxTokens = Math.min(input.maxTokens, cap);
   const delays = retryDelaysMs();
   for (let round = 0; round <= delays.length; round += 1) {
     try {
@@ -122,7 +124,7 @@ export async function collectWithDefense(input: {
       await new Promise((r) => setTimeout(r, delay));
       continue;
     }
-    maxTokens = Math.min(maxTokens * 2, 64000);
+    maxTokens = Math.min(maxTokens * 2, cap);
   }
 
   // ③ 灾备通道：主通道耗尽（含瞬态重试）仍无产出 → 切换其他已配置通道（内置该通道默认快模型）
@@ -138,7 +140,7 @@ export async function collectWithDefense(input: {
             source: fbSource,
             model: fbModel,
             messages: input.messages,
-            params: { ...baseParams, max_tokens: Math.max(Number(baseParams.max_tokens ?? 8192), 32000) },
+            params: { ...baseParams, max_tokens: Math.min(cap, Math.max(Number(baseParams.max_tokens ?? 8192), 32000)) },
             stream: true,
           },
           input.onText,

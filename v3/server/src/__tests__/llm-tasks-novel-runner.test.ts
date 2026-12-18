@@ -96,7 +96,7 @@ async function seedWork(workId: string, existingChapters = 0): Promise<void> {
     itemIds: [],
     presetId: '',
     regexScriptIds: [],
-    settings: { ...defaultNovelSettings, targetChapterWords: 2000 },
+    settings: { ...defaultNovelSettings, targetChapterWords: workId==='w-stream'?12:8 },
     voiceMap: {},
     stats: { messageCount: existingChapters, chapterCount: existingChapters, charCount: 0 },
     createdAt: 1,

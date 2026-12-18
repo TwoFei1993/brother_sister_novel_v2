@@ -1,9 +1,9 @@
 /**
  * novel-chapter 任务类型基建（M2 Task 1.1 提交协议 / Task 3.3 runner 实装）：
- * 提交 schema（prefs/编排参数）/ 同书互斥扫描 / 后台执行器。
+ * 提交 schema（prefs/编排参数）和后台执行器。同书互斥由 taskIndex.ts 维护。
  *
  * 本文件同时是 llm-tasks 目录路径的公共底层：llmTasksDir() 是该目录布局的唯一权威，
- * tasks.ts（taskFile）、tasksExecute.ts（taskFileOf）、测试文件均基于它拼路径。
+ * taskIndex.ts（taskFile）、tasksExecute.ts（taskFileOf）、测试文件均基于它拼路径。
  *
  * 与 tasks.ts 的依赖方向：tasks.ts → 本文件（值导入单向）；
  * 本文件仅 type-only 反向引用 TaskFile（编译期擦除，无运行时循环依赖）。
@@ -16,8 +16,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { sourceSchema } from '@shared/llm/source';
 
-import { readJson, listDir, writeJsonAtomicRetry } from '../../storage/store';
+import { readJson, writeJsonAtomicRetry } from '../../storage/store';
 import { acquireNovelSlot, releaseNovelSlot } from '../../services/novelQueue';
 import {
   orchestrateNovelChapters,
@@ -33,8 +34,7 @@ export function llmTasksDir(): string {
   return join(dataDir(), 'llm-tasks');
 }
 
-/** 与 routes/llm.ts 同源（内联避免循环依赖）——本文件是唯一权威，tasks.ts 反向导入 */
-export const sourceSchema = z.enum(['openai', 'claude', 'gemini', 'zhipu']);
+export { sourceSchema };
 
 /**
  * 章节生成参数（模型通道与采样偏好；repetitionPenalty 为治重复循环三道防线之二）。
@@ -49,6 +49,7 @@ export const prefsSchema = z.object({
   maxTokens: z.number().optional(),
   thinking: z.boolean().optional(),
   polishModel: z.string().optional(),
+  semanticReview: z.boolean().optional(),
   frequencyPenalty: z.number().optional(),
   presencePenalty: z.number().optional(),
   repetitionPenalty: z.number().optional(),
@@ -71,27 +72,6 @@ export const novelChapterSchema = z.object({
 
 export type NovelChapterBody = z.infer<typeof novelChapterSchema>;
 
-/**
- * 扫描任务目录中 status∈{pending,running} 的任务（可选谓词收窄）。
- * 互斥判定 / active 列表共用；损坏文件告警后跳过（不阻塞列表）。
- */
-export async function scanActiveTasks(dir: string, pred?: (t: TaskFile) => boolean): Promise<TaskFile[]> {
-  const names = (await listDir(dir)).filter((n) => n.endsWith('.json')); // 精确后缀：排除 .json.tmp 中间态
-  const out: TaskFile[] = [];
-  for (const name of names) {
-    const task = await readJson<TaskFile>(join(dir, name)).catch((err) => {
-      // readJson 对不存在返回 null 不走这里——catch 到即文件存在但损坏，告警区分于正常跳过
-      console.warn('[llm-tasks] 任务文件损坏，扫描跳过：', join(dir, name), err);
-      return null;
-    });
-    if (!task) continue;
-    if (task.status !== 'pending' && task.status !== 'running') continue;
-    if (pred && !pred(task)) continue;
-    out.push(task);
-  }
-  return out;
-}
-
 // ---------- 后台执行器（Task 3.3 runner 实装） ----------
 
 /** 进度节流间隔（1s）：执行期增量高频上报只留最近一次落盘 */
@@ -113,7 +93,11 @@ const taskWriteQueues = new Map<string, Promise<unknown>>();
 export function enqueueTaskWrite<T>(id: string, fn: () => Promise<T>): Promise<T> {
   const prev = taskWriteQueues.get(id) ?? Promise.resolve();
   const next = prev.then(fn, fn); // 前序失败不阻塞后继（各写方自带合并与容错）
-  taskWriteQueues.set(id, next.then(() => undefined, () => undefined));
+  const tail = next.then(() => undefined, () => undefined);
+  taskWriteQueues.set(id, tail);
+  void tail.then(() => {
+    if (taskWriteQueues.get(id) === tail) taskWriteQueues.delete(id);
+  });
   return next;
 }
 

@@ -89,6 +89,16 @@ describe('GET/PUT /api/secrets', () => {
     gemini: { apiKey: 'gemini-plain-text-002' },
   };
 
+  it('按通道保存不覆盖已有文本和生图密钥', async () => {
+    const app = createApp();
+    const cookie = await loginCookie(app);
+    const seeded = { ...keys, ark: { apiKey: 'ark-test' } };
+    await request(app).put('/api/secrets').set('Cookie', cookie).send(seeded).expect(200);
+    const patch = { zhipu: { apiKey: 'glm-test' } };
+    await request(app).patch('/api/secrets').set('Cookie', cookie).send(patch).expect(200);
+    expect(JSON.parse(await readFile(join(dataDir, 'secrets.json'), 'utf8'))).toEqual({ ...seeded, ...patch });
+  });
+
   it('PUT 后 GET 只见布尔掩码，响应任何位置不含明文密钥', async () => {
     const app = createApp();
     const cookie = await loginCookie(app);

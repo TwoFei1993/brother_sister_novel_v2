@@ -360,7 +360,8 @@ describe('分段生成 + 本章加长/续写（用户需求：单段太长拆分
     const req = buildExpandRequirement(4500);
     expect(req).toContain('扩写');
     expect(req).toContain('保持情节、对话内容、人物关系与事实完全不变');
-    expect(req).toContain('4500-6500 字');
+    expect(req).toContain('全文约 4500 字');
+    expect(req).toContain('3600 至 6300 字');
     expect(req).toContain('# 第N章 标题');
   });
 

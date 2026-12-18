@@ -50,3 +50,9 @@ export function buildSummarizePrompt(
 
   return { system, user: parts.join('\n\n') };
 }
+
+/** dropped 是按时间排列的完整前缀。只有已有摘要确实存在，才跳过之前压缩过的消息。 */
+export function summaryDelta(dropped: readonly Message[], summary?: string, upTo = 0): string[] {
+  const start = summary?.trim() && Number.isSafeInteger(upTo) && upTo > 0 ? upTo : 0;
+  return dropped.slice(start).map(m => m.content);
+}

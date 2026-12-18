@@ -2,6 +2,7 @@
  * 流水线的停止、续跑、在途任务复用、停靠与步骤级失败（设计共识 2026-11-26 第 3.6 节）。
  * 假后端的装法与 runner.test.ts 相同。
  */
+import { existingCharacter, existingScene } from './helpers/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // 占位 mock 同步建好（vi.hoisted）；假后端实例在 import 之后创建并装到占位上
@@ -101,7 +102,7 @@ describe('停止', () => {
 describe('被动中断后的续跑', () => {
   it('断点里的在途任务已完成 → 直接取结果落库，不重提；随后接着跑后面的集', async () => {
     // 页面被回收时的状态：第 1 集已写完，第 2 集的任务刚提交（服务端已跑完）
-    backend.reset(novelProject({ episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
+    backend.reset(novelProject({ characters: [existingCharacter()], scenes: [existingScene()], episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
     writeCheckpoint({ workId: WORK, step: 'script', cursor: 2, taskId: 't-existing', failed: [], updatedAt: 1 });
     backend.putTask('t-existing', { status: 'done', text: scriptText(2) });
     happy();
@@ -113,7 +114,7 @@ describe('被动中断后的续跑', () => {
   });
 
   it('断点里的在途任务已失败 / 丢失 → 重新提交', async () => {
-    backend.reset(novelProject({ episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
+    backend.reset(novelProject({ characters: [existingCharacter()], scenes: [existingScene()], episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
     writeCheckpoint({ workId: WORK, step: 'script', cursor: 2, taskId: 't-dead', failed: [], updatedAt: 1 });
     backend.putTask('t-dead', { status: 'failed', error: '服务重启中断，请重新提交' });
     happy();
@@ -142,7 +143,7 @@ describe('被动中断后的续跑', () => {
       failed: [{ step: 'script', index: 2, reason: '上游超时' }],
       updatedAt: 1,
     });
-    backend.reset(novelProject({ episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
+    backend.reset(novelProject({ characters: [existingCharacter()], scenes: [existingScene()], episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
     happy();
     const out = await resumePipeline(WORK);
     expect(out?.status).toBe('done');

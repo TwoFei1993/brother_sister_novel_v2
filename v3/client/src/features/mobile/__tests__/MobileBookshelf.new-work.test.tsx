@@ -256,3 +256,13 @@ describe('手机端新建作品：故事基调与预设条目（2026-11-26 用�
     expect(createWorkMock.mock.calls[0]![0].duanju!.targetEpisodes).toBe(1);
   });
 });
+
+it('管理模式勾选小说后可打开共用批量弹窗', async () => {
+  vi.mocked(listWorks).mockResolvedValue([{ id: 'w1', title: '测试小说', genre: 'chuanyue', mode: 'novel', updatedAt: 1 }]);
+  const c = await mountShelf();
+  const find = (text: string) => Array.from(c.querySelectorAll('button')).find(b => b.textContent?.includes(text)) ?? null;
+  await click(find('管理'), '管理');
+  await click(find('测试小说'), '封面');
+  await click(find('批量生成'), '批量生成');
+  expect(c.querySelector('[data-testid="batch-probe"]')).toBeTruthy();
+});

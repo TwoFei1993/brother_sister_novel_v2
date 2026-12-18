@@ -9,10 +9,11 @@ import type { ChangeEvent } from 'react';
 import FieldHint from '../../components/FieldHint';
 import { useSettingsStore, type LlmSource } from '../../stores/settings';
 
-/** 通道选项（与 SecretsPanel 三通道一致；命名强调用途差异） */
+/** 通道选项（与 SecretsPanel 四通道一致；命名强调用途差异） */
 const SOURCES: ReadonlyArray<{ value: LlmSource; label: string; hint: string }> = [
   { value: 'openai', label: 'OpenAI 兼容', hint: 'GPT 系列及各类兼容中转' },
   { value: 'gemini', label: 'Gemini', hint: 'Google Gemini 原生' },
+  { value: 'zhipu', label: '智谱 GLM', hint: '智谱开放平台文本模型' },
   { value: 'claude', label: 'Claude', hint: 'Anthropic Claude 原生' },
 ];
 
@@ -26,6 +27,46 @@ function parseOptionalNumber(raw: string): number | undefined {
   if (!trimmed) return undefined;
   const n = Number(trimmed);
   return Number.isFinite(n) ? n : undefined;
+}
+
+export function SourcePicker() {
+  const semanticReview = useSettingsStore(s => s.llmPrefs.semanticReview);
+  const source = useSettingsStore((s) => s.llmPrefs.source);
+  const setLlmPrefs = useSettingsStore((s) => s.setLlmPrefs);
+
+  return (
+      <fieldset className="rounded-2xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-5">
+        <legend className="px-1 text-sm font-semibold">生成通道</legend>
+        <div className="flex flex-col gap-2">
+          {SOURCES.map((s) => (
+            <label
+              key={s.value}
+              className="flex min-h-[36px] cursor-pointer items-center gap-3 rounded-lg border border-[hsl(var(--border-soft))] px-3 py-2.5 has-checked:border-[hsl(var(--accent))] has-checked:bg-[hsl(var(--accent))]/10"
+            >
+              <input
+                type="radio"
+                name="llm-source"
+                value={s.value}
+                checked={source === s.value}
+                onChange={() => setLlmPrefs({ source: s.value })}
+                className="h-4 w-4 accent-[hsl(var(--accent))]"
+              />
+              <span className="flex flex-col">
+                <span className="text-sm font-medium">{s.label}</span>
+                <span className="text-xs text-[hsl(var(--fg-muted))]">{s.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <label className="mt-3 flex items-start gap-2 text-sm">
+          <input type="checkbox" data-testid="semantic-review" checked={!!semanticReview}
+            onChange={e=>setLlmPrefs({semanticReview:e.target.checked})} />
+          <span>小说剧情与人物复核
+            <small className="block">使用当前模型核对前文和设定。发现问题时尝试修订一次并复审，保留原稿。每章最多额外发起三次模型请求，可能计费。</small>
+          </span>
+        </label>
+      </fieldset>
+  );
 }
 
 export default function LlmPanel() {
@@ -46,30 +87,7 @@ export default function LlmPanel() {
         默认生成通道与采样参数，保存在本设备（localStorage），生成时自动应用。
       </p>
 
-      <fieldset className="rounded-2xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-5">
-        <legend className="px-1 text-sm font-semibold">生成通道</legend>
-        <div className="flex flex-col gap-2">
-          {SOURCES.map((s) => (
-            <label
-              key={s.value}
-              className="flex min-h-[36px] cursor-pointer items-center gap-3 rounded-lg border border-[hsl(var(--border-soft))] px-3 py-2.5 has-checked:border-[hsl(var(--accent))] has-checked:bg-[hsl(var(--accent))]/10"
-            >
-              <input
-                type="radio"
-                name="llm-source"
-                value={s.value}
-                checked={llmPrefs.source === s.value}
-                onChange={() => setLlmPrefs({ source: s.value })}
-                className="h-4 w-4 accent-[hsl(var(--accent))]"
-              />
-              <span className="flex flex-col">
-                <span className="text-sm font-medium">{s.label}</span>
-                <span className="text-xs text-[hsl(var(--fg-muted))]">{s.hint}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <SourcePicker />
 
       <fieldset className="rounded-2xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-5">
         <legend className="px-1 text-sm font-semibold">模型与采样</legend>

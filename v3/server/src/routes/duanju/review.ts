@@ -19,6 +19,7 @@ import { readJson, writeJsonAtomic } from '../../storage/store';
 import type { DuanjuProject, ReviewNote } from '@shared/duanju';
 import { assertSafeId, wrap } from '../works/works';
 import { duanjuFile } from './project';
+import { confirmDelivery } from './media/deliveryReview';
 
 const createSchema = z.strictObject({
   targetType: z.enum(['episode', 'shot']),
@@ -119,6 +120,7 @@ export const deleteReviewNote: RequestHandler = async (req, res, next) => {
 };
 
 export function mountDuanjuReview(router: Router): void {
+  router.post('/works/:id/duanju/delivery/:episodeId', wrap(confirmDelivery));
   router.post('/works/:id/duanju/review', zodBody(createSchema), wrap(createReviewNote));
   router.patch('/works/:id/duanju/review/:noteId', zodBody(updateSchema), wrap(updateReviewNote));
   router.delete('/works/:id/duanju/review/:noteId', wrap(deleteReviewNote));

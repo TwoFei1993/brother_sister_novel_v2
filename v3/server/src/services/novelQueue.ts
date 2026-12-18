@@ -25,7 +25,7 @@ function novelParallelLimit(): number {
 /**
  * 设置期望并发（POST novel-chapter 带 parallel 时调用；最近一次设置生效，clamp 到 [1,4]）。
  * 调高上限时主动放行：waiters 队首按新 limit 逐个出列占槽（running 可超过旧上限）；
- * 调低不中断已 running（超额者继续跑，新 acquire 自然排队）——release 转移逻辑不变。
+ * 调低不中断已 running（超额者继续跑，新 acquire 自然排队）——release 优先回收超额槽位。
  */
 export function setDesiredParallel(n: number): void {
   desiredParallel = Math.min(4, Math.max(1, Math.trunc(n)));
@@ -51,10 +51,10 @@ export function acquireNovelSlot(): Promise<void> {
   });
 }
 
-/** 释放槽位：waiters 非空则槽位直接转移给队首（running 保持）；running 为 0 时防御性 no-op */
+/** 释放槽位：无超额且 waiters 非空则槽位直接转移给队首（running 保持）；running 为 0 时防御性 no-op */
 export function releaseNovelSlot(): void {
   if (running <= 0) return;
-  const next = waiters.shift();
+  const next = running > novelParallelLimit() ? undefined : waiters.shift();
   if (!next) {
     running -= 1;
     return;

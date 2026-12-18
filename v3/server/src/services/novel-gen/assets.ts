@@ -4,7 +4,7 @@
  * 与 client 版差异只在 IO 缝：client 走 apiFetch（HTTP），server 直读 libraryDir 的
  * JSON 文件（<id>.json，与 routes/library/crud.ts 同一存储布局）。纯逻辑
  * （effectiveAssetIds/buildItemBook/势力伪世界书构造）逐行对照 client 实现，
- * 保证组装产物逐字节等价（D5）。任一资产读取失败静默跳过（对齐 client catch(() => null)）。
+ * 保证组装产物逐字节等价（D5）。生成时校验当前章生效的资料，预览模式仍允许查看剩余资料。
  */
 import { join } from 'node:path';
 
@@ -131,6 +131,22 @@ export async function loadAssembleAssets(work: Work, chapterIndex?: number): Pro
     loadRegexScripts(work),
   ]);
   // 壳层人物小传随卡同序保留（读取失败的卡小传一并丢弃，序号对齐由 filter 同步完成）
+  if (chapterIndex !== undefined) {
+    const missing: string[] = [];
+    function check(kind: string, ids: readonly string[], values: readonly unknown[]) {
+      const absent = ids.filter((_, i) => !values[i]);
+      if (absent.length) missing.push(`${kind}（${absent.length}）：${absent.slice(0, 3).join('、')}`);
+    }
+    check('角色卡', characterIds, cardAssets.map(asset => asset?.card));
+    check('世界书', worldbookIds, books.map(book => book?.raw));
+    check('势力', factionIds, factions);
+    check('物品', itemIds, itemAssets);
+    if (work.presetId && !preset) missing.push('主预设');
+    if (regexScripts.length !== work.regexScriptIds.length) missing.push('正则脚本');
+    if (missing.length) {
+      throw new Error(`第${chapterIndex}章资料缺失，已停止生成。请在资料中重新绑定或主动解除绑定：${missing.join('；')}`);
+    }
+  }
   const keptCards = cardAssets.filter((a): a is CharacterAsset => a !== null);
   const cards = keptCards.map((a) => a.card);
   const bios = keptCards.map((a) => a.bio ?? '');

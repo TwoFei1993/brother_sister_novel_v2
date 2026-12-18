@@ -4,6 +4,7 @@
  * 允许依赖 api 层与 store（getState）；不含 React hook。兜底预设与预算规划（EMPTY_PRESET/
  * planContext/守卫与 hint 构造/FittedPrompt 等）见 context-plan.ts（本模块 re-export 兼容）。
  */
+import { summaryDelta } from '@shared/engine/prompt/novel/memory';
 import type { Message } from '@shared/message';
 import type { TavernCardV2, TavernPreset, TavernRegexScript } from '@shared/tavern';
 import type { CharacterAsset } from '@shared/card';
@@ -248,12 +249,9 @@ export async function scanAndAssemble(
   // 防失忆（§5.3 滚动摘要）：预算切出的最旧部分压缩成摘要注入（增量游标 summaryUpTo 防重复）
   const plan = planContext(messages, budget);
   let summary = work.settings.rollingSummary;
-  if (plan.dropped.length > 0 && (work.settings.summaryUpTo ?? 0) < plan.dropped.length) {
-    const fresh = await summarizeDropped(
-      prefs,
-      summary,
-      plan.dropped.map((m) => m.content),
-    );
+  const newTexts = summaryDelta(plan.dropped, summary, work.settings.summaryUpTo);
+  if (newTexts.length > 0) {
+    const fresh = await summarizeDropped(prefs, summary, newTexts);
     if (fresh !== null) {
       summary = fresh;
       // best-effort 持久化（失败仅影响本会话，下次生成会重新摘要）

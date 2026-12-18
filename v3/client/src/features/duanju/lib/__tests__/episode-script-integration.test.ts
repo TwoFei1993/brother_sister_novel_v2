@@ -188,7 +188,11 @@ describe('useDuanjuStore.adopt', () => {
     expect(useDuanjuStore.getState().project?.revision).toBe(6);
     expect(useDuanjuStore.getState().conflict).toBe(false);
 
-    patchMock.mockRejectedValueOnce(new Error('版本冲突'));
+    patchMock.mockRejectedValueOnce(Object.assign(new Error('镜头字段不合法'), { status:400 }));
+    expect(await useDuanjuStore.getState().patch('w1', { style: '水墨' })).toBe(false);
+    expect(useDuanjuStore.getState().conflict).toBe(false);
+    expect(useDuanjuStore.getState().saveError).toContain('镜头字段不合法');
+    patchMock.mockRejectedValueOnce(Object.assign(new Error('版本冲突'), { status:409 }));
     expect(await useDuanjuStore.getState().patch('w1', { style: '水墨' })).toBe(false);
     expect(useDuanjuStore.getState().project?.revision).toBe(6);
     expect(useDuanjuStore.getState().conflict).toBe(true);

@@ -83,7 +83,7 @@ export async function readSecretsFull(): Promise<SecretsFull | null> {
 /** 密钥脱敏：任何将要回传/落日志的文本先过这里，防 gemini query 密钥泄漏 */
 function redact(text: string, secrets: SecretsFull | null): string {
   let out = text;
-  for (const key of [secrets?.openai?.apiKey, secrets?.gemini?.apiKey, secrets?.claude?.apiKey]) {
+  for (const key of [secrets?.openai?.apiKey, secrets?.gemini?.apiKey, secrets?.claude?.apiKey, secrets?.zhipu?.apiKey]) {
     if (key) out = out.split(key).join('***');
   }
   return out;

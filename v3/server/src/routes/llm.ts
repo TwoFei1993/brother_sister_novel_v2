@@ -10,6 +10,7 @@
  */
 import type { Request, Response } from 'express';
 import { Router } from 'express';
+import { sourceSchema, ZHIPU_DEFAULT_MODEL } from '@shared/llm/source';
 import { z } from 'zod';
 
 import type { GenParams, LlmSource } from '../converters';
@@ -25,8 +26,6 @@ function wrap(fn: (req: Request, res: Response) => Promise<void>) {
     fn(req, res).catch(next);
   };
 }
-
-const sourceSchema = z.enum(['openai', 'claude', 'gemini']);
 
 const messageSchema = z.object({
   role: z.enum(['system', 'user', 'assistant']),
@@ -72,7 +71,7 @@ const TEST_MODEL: Record<LlmSource, string> = {
   openai: 'gpt-4o-mini',
   claude: 'claude-3-5-haiku-latest',
   gemini: 'gemini-1.5-flash',
-  zhipu: 'glm-4-flash',
+  zhipu: ZHIPU_DEFAULT_MODEL,
 };
 
 /** SSE 头（禁用代理缓冲，X-Accel-Buffering 供 nginx 场景） */

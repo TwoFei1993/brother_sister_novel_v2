@@ -126,7 +126,7 @@ async function seedWork(workId: string): Promise<void> {
     itemIds: [],
     presetId: '',
     regexScriptIds: [],
-    settings: { ...defaultNovelSettings, targetChapterWords: 2000 },
+    settings: { ...defaultNovelSettings, targetChapterWords: '挂起上游恢复后的章节正文。'.length },
     voiceMap: {},
     stats: { messageCount: 0, chapterCount: 0, charCount: 0 },
     createdAt: 1,

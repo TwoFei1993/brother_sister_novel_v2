@@ -5,6 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+source scripts/lib/test-env.sh
 
 pkg="${1:?用法: bash scripts/test-pkg.sh client|server|shared [过滤串...]}"
 shift

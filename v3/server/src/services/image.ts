@@ -4,7 +4,8 @@
  * tts.ts 同款模式。
  */
 import { randomUUID } from 'node:crypto';
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import { writeMedia } from '../storage/media';
 import { join } from 'node:path';
 import { CLOUD_IMAGE_SIZES, CLOUD_IMAGE_SIZE_FALLBACK } from '@shared/duanju/lab';
 import { logger } from '../middleware/logger';
@@ -142,9 +143,8 @@ export async function downloadAndStore(
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length < 1024) throw new ImageError('IMG_UPSTREAM', '图片内容异常（过小）');
   const dir = workImagesDir(workId);
-  await mkdir(dir, { recursive: true });
   const name = `${randomUUID()}.png`;
-  await writeFile(join(dir, name), buf);
+  await writeMedia(join(dir, name), buf);
   return { path: `duanju/images/${name}`, originUrl: url };
 }
 

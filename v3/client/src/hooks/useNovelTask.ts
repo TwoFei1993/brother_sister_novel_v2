@@ -97,6 +97,13 @@ async function syncResultMessages(workId: string, ids: string[]): Promise<Messag
   if (ids.length === 0) return [];
   const page = await listMessages(workId, { tail: Math.min(1000, ids.length + 20) });
   const byId = new Map(page.messages.map((m) => [m.id, m] as const));
+  let cursor = page;
+  while (cursor.hasMore && cursor.messages.length && ids.some(id => !byId.has(id))) {
+    const before = cursor.messages[0].id;
+    cursor = await listMessages(workId, { before, limit: 100 });
+    if (cursor.messages[0]?.id === before) break;
+    for (const m of cursor.messages) byId.set(m.id, m);
+  }
   return ids.map((id) => byId.get(id)).filter((m): m is Message => m !== undefined);
 }
 
@@ -204,7 +211,7 @@ export function useNovelTask(workId?: string | null) {
         }
         // failed/lost/expired：槽 fail（含 server 原因）；已完成章已同步
         if (loop.ownsSlot) {
-          const kept = (getGenSlot(wid)?.buffer.length ?? 0) > 0;
+          const kept = synced.length === 0 && (getGenSlot(wid)?.buffer.length ?? 0) > 0;
           useGenerationStore.getState().fail(wid, { code: 'LLM_FAILED', message: payload.error ?? '生成失败' }, kept);
         }
         return { messages: synced, stopped: false, failed: true };

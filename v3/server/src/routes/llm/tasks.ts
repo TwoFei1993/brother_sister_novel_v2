@@ -5,12 +5,12 @@
  *                          kind 缺省/'llm' = 单次 LLM 调用；'novel-chapter' = 整书章节生成（M2）
  * GET  /llm/tasks/active   进行中任务列表（novel-chapter 恢复现场用；须注册在 /:id 之前）
  * GET  /llm/tasks/:id      查询：running（执行中，?since=N 增量切片）/ done（含结果文本）
- *                          / failed（含错误）/ lost（server 重启丢失）/ expired（30 分钟未取）
+ *                          / failed（含错误或重启中断）/ lost（文件缺失或损坏）。归档后仍可查询。
  * POST /llm/tasks/:id/cancel  取消：pending/running 置 cancelRequested 标志（段间/章间生效），
  *                          终态 ok:false，文件缺失 404 lost
  *
- * 生命周期（纯文件状态机——无内存 Map，杜绝跨实例不一致）：
- * - 提交：novel-chapter 先做同书互斥扫描（pending/running 含取消中 → 409 GEN_BUSY）；
+ * 生命周期（单进程活动索引，文件持久化）：
+ * - 提交：novel-chapter 先同步占用书 ID（pending/running 含取消中 → 409 GEN_BUSY）；
  *   同步落盘 status:'pending'（提交参数一并落盘供后台执行读取）→ 后台执行更新终态
  * - 后台执行：kind 分流——llm 走 execute（stream:true 聚合全文，三级稳定性防线）；
  *   novel-chapter 走 executeNovelChapter（Task 3.3 实装：并发编排器 + orchestrateNovelChapters
@@ -22,31 +22,26 @@
  *   否则永无执行者的任务会永久占用同书互斥
  */
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { activeIndex, activeTasks, noteFailedWrite, readTaskFile, taskFile, TASK_ID_RE } from './taskIndex';
+export { sweepInterruptedTasks } from './taskIndex';
 import { Router } from 'express';
 import { z } from 'zod';
 
 import { zodBody } from '../../middleware/validate';
-import { readJson, writeJsonAtomic, writeJsonAtomicRetry } from '../../storage/store';
+import { writeJsonAtomicRetry } from '../../storage/store';
 import { setDesiredParallel } from '../../services/novelQueue';
 import { wrap } from '../works/works';
 import { execute } from './tasksExecute';
 import {
   enqueueTaskWrite,
   executeNovelChapter,
-  llmTasksDir,
   novelChapterSchema,
-  scanActiveTasks,
   sourceSchema,
 } from './tasksNovel';
 import type { TaskProgress } from '../../services/novel-gen/orchestrate';
 
 // 执行期增量进度类型由编排层定义（server 端 novel-gen 产出的负载形状）
 export type { TaskProgress };
-
-function taskFile(id: string): string {
-  return join(llmTasksDir(), `${id}.json`);
-}
 
 /** 旧客户端单次 LLM 调用提交体（原样保留——旧请求零影响）；kind 缺省即 'llm' */
 const llmTaskSchema = z.object({
@@ -93,40 +88,7 @@ export interface TaskFile {
   resultMessageIds?: string[]; // 终态：入库消息 id 列表（客户端同步本地视图的唯一依据）
 }
 
-/** :id 路径段格式校验（defense-in-depth：randomUUID 产物必匹配，其余一律按 lost 404，不落盘读） */
-const TASK_ID_RE = /^[0-9a-f-]{36}$/i;
-
 const LOST_PAYLOAD = { status: 'lost', error: '任务不存在或服务已重启——请重新提交' } as const;
-
-/** 读任务文件：不存在 → null（lost 语义）；存在但损坏 → 告警后同样按 null（区分场景不 500） */
-async function readTaskFile(id: string): Promise<TaskFile | null> {
-  try {
-    return await readJson<TaskFile>(taskFile(id));
-  } catch (err) {
-    console.warn('[llm-tasks] 任务文件损坏，按缺失处理：', taskFile(id), err);
-    return null;
-  }
-}
-
-/**
- * 启动清扫（main.ts 调用；单进程设计下重启后 pending/running 必无执行者，零误判）：
- * 统一落盘 failed——否则滞留任务会永久占用同书互斥（409 卡死）。返回清扫数。
- */
-export async function sweepInterruptedTasks(): Promise<number> {
-  const stale = await scanActiveTasks(llmTasksDir());
-  for (const t of stale) {
-    // 启动期无并发，直接以扫描所得为准落终态（仍走 retry 落盘防 Windows EPERM）
-    await writeJsonAtomicRetry(taskFile(t.id), {
-      ...t,
-      status: 'failed',
-      error: '服务重启中断，请重新提交',
-      messages: undefined,
-      params: undefined,
-      progress: undefined,
-    }).catch(() => undefined);
-  }
-  return stale.length;
-}
 
 export const llmTasksRouter = Router();
 
@@ -137,21 +99,6 @@ llmTasksRouter.post(
   zodBody(createSchema),
   wrap(async (req, res) => {
     const body = req.body as z.infer<typeof createSchema>;
-    if (body.kind === 'novel-chapter') {
-      // 同书互斥（权威层，先查后写避免自见）：pending/running 含取消中任务一律 409
-      // ——取消最多等当前段跑完，期间重提交会双任务竞态，安全第一
-      const busy = await scanActiveTasks(
-        llmTasksDir(),
-        (t) => t.kind === 'novel-chapter' && t.workId === body.workId,
-      );
-      if (busy.length > 0) {
-        res.status(409).json({ code: 'GEN_BUSY', message: '该书已有生成任务进行中' });
-        return;
-      }
-      // 批量并发意图（Chunk 6）：带 parallel 时更新全局期望上限（最近一次设置生效，
-      // 调高主动放行排队任务）——互斥检查后才应用：被 409 拒绝的提交不改全局并发
-      if (body.parallel !== undefined) setDesiredParallel(body.parallel);
-    }
     const id = randomUUID();
     const task: TaskFile =
       body.kind === 'novel-chapter'
@@ -181,7 +128,18 @@ llmTasksRouter.post(
             thinking: body.thinking,
           };
     // 同步先落盘 pending（查询立即可见 running 语义）→ 后台执行更新终态
-    await writeJsonAtomic(taskFile(id), task);
+    const index = await activeIndex();
+    if (!index.claim(task)) {
+      res.status(409).json({ code: 'GEN_BUSY', message: '该书已有生成任务进行中' });
+      return;
+    }
+    try {
+      await writeJsonAtomicRetry(taskFile(id), task);
+    } catch (err) {
+      index.finish(task);
+      throw err;
+    }
+    if (body.kind === 'novel-chapter' && body.parallel !== undefined) setDesiredParallel(body.parallel);
     const run =
       body.kind === 'novel-chapter' ? executeNovelChapter(task) : execute(task, body.source, body.model);
     void run.catch(async (err) => {
@@ -198,15 +156,15 @@ llmTasksRouter.post(
           params: undefined,
           progress: undefined,
         } satisfies TaskFile);
-      }).catch(() => undefined);
-    });
+      }).catch(writeError => noteFailedWrite(id, writeError));
+    }).finally(() => index.finish(task));
     res.status(202).json({ taskId: id });
   }),
 );
 
 // GET /active 必须注册在 GET /:id 之前（Express 按注册顺序匹配，否则 active 被当 id 吞掉）
 llmTasksRouter.get('/active', wrap(async (_req, res) => {
-  const tasks = await scanActiveTasks(llmTasksDir());
+  const tasks = await activeTasks();
   res.json({
     tasks: tasks.map((t) => ({
       id: t.id,
@@ -228,26 +186,16 @@ llmTasksRouter.post('/:id/cancel', wrap(async (req, res) => {
     res.status(404).json(LOST_PAYLOAD);
     return;
   }
-  // 有界重读（读→判终态→写前再读一次→写）：把「读到 pending/running」与「落标志」之间的
-  // 窗口压到单次 fs 操作间隙——执行器终态写恰好落在窗口内时，重读即见终态并返回 ok:false，
-  // 绝不把已终态文件覆盖回 pending（配套：终态写侧合并磁盘最新态，见 tasksExecute.execute）
-  let task = await readTaskFile(id);
-  if (!task) {
-    res.status(404).json(LOST_PAYLOAD);
-    return;
-  }
-  if (task.status !== 'done' && task.status !== 'failed') {
-    const fresh = (await readTaskFile(id)) ?? task;
-    task = fresh;
-  }
-  if (task.status === 'done' || task.status === 'failed') {
-    res.json({ ok: false });
-    return;
-  }
-  // 只置标志不改状态：取消在段间/章间生效（当前段跑完即停），执行器读盘感知。
-  // 写经 enqueueTaskWrite 串行：不覆盖执行器并发落盘的 progress，也不被其覆盖
-  await enqueueTaskWrite(id, () => writeJsonAtomicRetry(taskFile(id), { ...task, cancelRequested: true }));
-  res.json({ ok: true });
+  // 读判写全部在同一任务队列里，避免取消请求把已完成的任务覆盖回执行中。
+  const ok = await enqueueTaskWrite(id, async () => {
+    const task = await readTaskFile(id);
+    if (!task) return null;
+    if (task.status === 'done' || task.status === 'failed') return false;
+    await writeJsonAtomicRetry(taskFile(id), { ...task, cancelRequested: true });
+    return true;
+  });
+  if (ok === null) res.status(404).json(LOST_PAYLOAD);
+  else res.json({ ok });
 }));
 
 /** ?since=N 的合法值：非负整数（query 到手是 string；非法忽略走无 since 分支） */

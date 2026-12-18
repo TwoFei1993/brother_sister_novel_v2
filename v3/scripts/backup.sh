@@ -1,16 +1,37 @@
 #!/usr/bin/env bash
-# 数据备份：将 data/ 打包为 backups/backup-<时间戳>.tar.gz
-# 恢复方式：tar -xzf backups/backup-<时间戳>.tar.gz（在 v3/ 根目录下执行）
-# 用法：bash scripts/backup.sh
+# 完整备份含密钥，只保留在私有目录；还原时先解压到独立目录核对。
 set -euo pipefail
-
 cd "$(dirname "$0")/.."
-
-# data/ 不存在则先初始化空目录，保证备份始终可产出
-mkdir -p backups data
-
-stamp="$(date +%Y%m%d-%H%M%S)"
-out="backups/backup-${stamp}.tar.gz"
-
-tar -czf "$out" data
-echo "[backup] 已生成 ${out}"
+umask 077
+dest=${BACKUP_DIR:-backups}
+mkdir -p "$dest" logs
+exec > >(tee -a logs/backup.log) 2>&1
+[[ -d data ]] || { echo '找不到 data，未创建空备份'; exit 1; }
+reserve=${BACKUP_RESERVE_KB:-524288}
+[[ $reserve =~ ^[0-9]+$ ]] || { echo 'BACKUP_RESERVE_KB 必须是非负整数'; exit 1; }
+available=$(df -Pk "$dest" | awk 'END{print $4}')
+size=$(du -sk data | awk '{print $1}')
+if (( available < size + size / 20 + reserve )); then
+  echo '备份空间不足，请先释放磁盘空间或更换备份盘'
+  exit 1
+fi
+mode=${BACKUP_MODE:-full}
+case "$mode" in
+  full) paths=(data) ;;
+  works) paths=(data/works)
+    for dir in characters factions items presets regex-scripts worldbooks duanju-assets; do
+      if [[ -d "data/$dir" ]]; then paths+=("data/$dir"); fi
+    done ;;
+  *) echo 'BACKUP_MODE 仅支持 full 或 works'; exit 1 ;;
+esac
+out="$dest/backup-$mode-$(date +%Y%m%d-%H%M%S)-$$.tar.gz"
+tmp=$(mktemp "$dest/.backup.XXXXXXXX")
+trap 'rm -f -- "$tmp" "$tmp.sha256"' EXIT
+tar -czf "$tmp" "${paths[@]}"
+tar -tzf "$tmp" >/dev/null
+digest=$(sha256sum "$tmp")
+printf '%s  %s\n' "${digest%% *}" "$out" > "$tmp.sha256"
+mv "$tmp" "$out"
+mv "$tmp.sha256" "$out.sha256"
+sha256sum -c "$out.sha256"
+echo "[backup] 已生成并校验 $out"

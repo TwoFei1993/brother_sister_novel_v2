@@ -21,7 +21,7 @@ const STORYBOARD_SYSTEM = `你是短剧分镜师。把给定某集剧本拆成�
 {"shotSize":"景别(远景/全景/中景/近景/特写)","cameraMove":"运镜(固定/推/拉/摇/移/跟)",
  "actionStart":"动作起点","actionEnd":"动作终点","staging":"人物站位",
  "dialog":"台词(无则空串)","speaker":"说话人角色名(dialog为空则空串)","onScreenText":"画内文字内容(手机屏幕/招牌/纸条等需逐字可读的文字,无则空串)",
- "durationSec": 预估时长秒(4-15整数),"sound":"声音要求(环境音/动作声/对白声)",
+ "scriptScene": 剧本场号(正整数),"durationSec": 预估时长秒(4-15整数),"sound":"声音要求(环境音/动作声/对白声)",
  "gridParts":["第1格画面","第2格画面","第3格画面","第4格画面"],
  "endState":"本镜最后一帧画面(谁+在哪+姿态+道具状态)",
  "hookType":"钩子类型(reveal揭示/reversal反转/callback回收/suspense悬念/chase追逐/visual-joke视觉笑点/tender情感/expression-beat表情节拍,纯过场留空串)",
@@ -29,7 +29,9 @@ const STORYBOARD_SYSTEM = `你是短剧分镜师。把给定某集剧本拆成�
 要求：
 0. 拆每场戏前先过「导演四问」（120 分镜手册）：① 这场戏要说什么——信息优先用全景/建立镜/过肩，情绪优先用近景/特写/眼神；② 节奏要多快——快戏用甩镜/快切/蒙太奇，慢戏用长镜头/缓推/叠化；③ 情绪靠什么传递——台词、表情、身体细节、环境光影选一个当主载体，全上等于全没有；④ 观众最后要记住什么——那就是这场戏的落幅镜头，前面所有镜头都在为它铺路。
 1. durationSec 按镜头节奏估：动作密集镜头 5-8 秒、特写/反应镜头 4-5 秒、单镜不超过 15 秒；
-   一集 6-12 镜头；重要角色同框不超过 3 人；动作起终点可视化（写具体动作而非心理描写）。
+   通常一集 6-12 镜头，逐场覆盖优先，允许增加镜头；重要角色同框不超过 3 人；动作起终点可视化（写具体动作而非心理描写）。
+   每镜只对应一场，按原文顺序填 scriptScene（无场号按场1），不得遗漏最后一场或结尾悬念。
+   台词按说话顺序逐字保留，不加人名和表演指令；逐字保留每个音效到 sound、画面文字到 onScreenText，无配音时交代环境音或静默。
 2. 每镜一个核心动作；动作描述按时序写：当前状态→动作发生→环境反应→动作结果；一句话只写一个变化。
    抽象情绪词（震惊/紧张/愤怒）必须换成可观察细节（瞳孔收缩/手指扣紧桌沿/下颌绷紧）；禁写「和之前一样」类元话语。
    打斗/武打镜专项（社区实战纪律）：格与格之间写「动作过程」而非「动作结果」——写清攻击方动作、发力与身体协调
@@ -113,6 +115,7 @@ export function buildStoryboardMessages(
 }
 
 interface RawShot {
+  scriptScene?: unknown;
   shotSize?: unknown;
   cameraMove?: unknown;
   durationSec?: unknown;
@@ -133,7 +136,7 @@ interface RawShot {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-/** 解析拆镜头输出并映射 id（角色/场景按名匹配，未匹配的忽略） */
+/** 解析拆镜头输出，未匹配的名称随草稿保留，禁止无声丢弃。 */
 export function parseStoryboard(
   raw: string,
   episodeId: string,
@@ -141,18 +144,24 @@ export function parseStoryboard(
 ): DuanjuShot[] {
   const arr = extractJsonArray(raw);
   if (!arr) return [];
+  if (arr.some(x => !x || typeof x !== 'object' || Array.isArray(x) || !Object.keys(x).length)) return [];
   const base = Date.now();
   return arr
     .filter((x): x is RawShot => typeof x === 'object' && x !== null)
     .map((x, i): DuanjuShot => {
       const names = Array.isArray(x.characters)
-        ? x.characters.filter((n): n is string => typeof n === 'string')
+        ? x.characters.filter((n): n is string => typeof n === 'string').map(n => n.trim()).filter(Boolean)
         : [];
-      const characterIds = names
-        .map((n) => project.characters.find((c) => c.name === n)?.id)
-        .filter((v): v is string => !!v);
-      const sceneName = str(x.scene);
-      const scene = sceneName ? project.scenes.find((s) => s.name === sceneName) : undefined;
+      const characterIds: string[] = [];
+      const unresolvedCharacters: string[] = [];
+      for (const name of new Set(names)) {
+        const matches = project.characters.filter(c => c.name.trim() === name);
+        if (matches.length === 1) characterIds.push(matches[0]!.id);
+        else unresolvedCharacters.push(name);
+      }
+      const sceneName = str(x.scene).trim();
+      const matches = project.scenes.filter(s => s.name.trim() === sceneName);
+      const scene = sceneName && matches.length === 1 ? matches[0] : undefined;
       const propNames = Array.isArray(x.props)
         ? x.props.filter((n): n is string => typeof n === 'string')
         : [];
@@ -173,6 +182,11 @@ export function parseStoryboard(
         actionEnd: str(x.actionEnd),
         staging: str(x.staging),
         dialog: str(x.dialog),
+        sound: str(x.sound).trim() || undefined,
+        scriptScene: typeof x.scriptScene === 'number' && Number.isSafeInteger(x.scriptScene) && x.scriptScene > 0
+          ? x.scriptScene : undefined,
+        unresolvedCharacters: unresolvedCharacters.length ? unresolvedCharacters : undefined,
+        unresolvedScene: sceneName && !scene ? sceneName : undefined,
         speaker: str(x.speaker) || undefined,
         onScreenText: str(x.onScreenText) || undefined,
         gridParts: parts,

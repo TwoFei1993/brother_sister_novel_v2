@@ -1,20 +1,12 @@
-/**
- * 密钥面板：三通道（OpenAI 兼容 / Gemini / Claude）录入卡
- *
- * - 保存：PUT /api/secrets（服务端为整文件覆盖写，GET 只回掩码不回明文）
- *   → 会话内合并策略：保存时把「本会话已提交过的其他通道明文」一并 PUT，
- *     避免逐通道保存互相覆盖；若存在「掩码已配置但本会话未持有明文」的通道，
- *     先 confirm 警示清空风险再继续（多设备先后配置的边缘场景）。
- * - 测试连接：POST /api/llm/test，成功绿 / 失败红 + 错误码人话映射。
- */
+/** 仅提交当前通道的密钥，服务端负责合并。 */
 import { useCallback, useEffect, useState } from 'react';
 
 import { ApiError } from '../../api/client';
 import FieldHint from '../../components/FieldHint';
-import type { LlmSource } from '../../stores/settings';
+import { useSettingsStore, type LlmSource } from '../../stores/settings';
 
 import { getSecretsMask, putSecrets, testLlm } from './api';
-import { describeLlmCode, type SecretsMask, type SecretsPutBody } from './types';
+import { describeLlmCode, type SecretsMask } from './types';
 
 /** 单通道元数据（卡片循环渲染） */
 const CHANNELS: ReadonlyArray<{ source: LlmSource; label: string; desc: string }> = [
@@ -24,20 +16,16 @@ const CHANNELS: ReadonlyArray<{ source: LlmSource; label: string; desc: string }
     desc: 'OpenAI 官方或任何兼容接口（中转站可自定义 Base URL）',
   },
   { source: 'gemini', label: 'Google Gemini', desc: 'Gemini 原生接口，密钥从 Google AI Studio 获取' },
+  { source: 'zhipu', label: '智谱 GLM', desc: '智谱官方文本接口，与 GLM-Image 共用密钥，更新后两处同时生效。' },
   { source: 'claude', label: 'Anthropic Claude', desc: 'Claude 原生接口，密钥从 Anthropic Console 获取' },
 ];
-
-/** 单通道已提交明文（仅会话内存，不落 localStorage，刷新即弃） */
-interface CommittedSecret {
-  apiKey: string;
-  baseUrl?: string;
-}
 
 type TestOutcome = { kind: 'ok' } | { kind: 'fail'; text: string; code?: string };
 
 const EMPTY_INPUTS: Record<LlmSource, { apiKey: string; baseUrl: string }> = {
   openai: { apiKey: '', baseUrl: '' },
   gemini: { apiKey: '', baseUrl: '' },
+  zhipu: { apiKey: '', baseUrl: '' },
   claude: { apiKey: '', baseUrl: '' },
 };
 
@@ -45,19 +33,14 @@ const EMPTY_INPUTS: Record<LlmSource, { apiKey: string; baseUrl: string }> = {
 const BASEURL_PLACEHOLDER: Record<LlmSource, string> = {
   openai: 'https://api.openai.com/v1',
   gemini: 'https://generativelanguage.googleapis.com',
+  zhipu: '',
   claude: 'https://api.anthropic.com',
 };
 
-/** 三通道均支持自定义接口地址（中转站/兼容端点，如 MiniMax 的 Claude 兼容端点） */
-function channelBody(source: LlmSource, apiKey: string, baseUrl: string): CommittedSecret {
-  if (baseUrl.trim()) return { apiKey, baseUrl: baseUrl.trim() };
-  return { apiKey };
-}
-
 export default function SecretsPanel() {
+  const prefs = useSettingsStore((state) => state.llmPrefs);
   const [mask, setMask] = useState<SecretsMask | null>(null);
   const [inputs, setInputs] = useState(EMPTY_INPUTS);
-  const [committed, setCommitted] = useState<Partial<Record<LlmSource, CommittedSecret>>>({});
   const [saving, setSaving] = useState<Partial<Record<LlmSource, boolean>>>({});
   const [testing, setTesting] = useState<Partial<Record<LlmSource, boolean>>>({});
   const [testOutcome, setTestOutcome] = useState<Partial<Record<LlmSource, TestOutcome | null>>>({});
@@ -71,6 +54,8 @@ export default function SecretsPanel() {
 
   useEffect(() => {
     refreshMask();
+    window.addEventListener('secrets-changed', refreshMask);
+    return () => window.removeEventListener('secrets-changed', refreshMask);
   }, [refreshMask]);
 
   async function handleSave(source: LlmSource): Promise<void> {
@@ -86,39 +71,15 @@ export default function SecretsPanel() {
         return;
       }
     }
-    // 组装请求体：目标通道用输入框值，其余通道带上本会话已提交的明文（合并防覆盖）
-    const body: SecretsPutBody = {
-      ...(source === 'openai' ? { openai: channelBody(source, apiKey, cur.baseUrl) } : {}),
-      ...(source === 'gemini' ? { gemini: channelBody(source, apiKey, cur.baseUrl) } : {}),
-      ...(source === 'claude' ? { claude: channelBody(source, apiKey, cur.baseUrl) } : {}),
-      ...(committed.openai && source !== 'openai' ? { openai: committed.openai } : {}),
-      ...(committed.gemini && source !== 'gemini' ? { gemini: committed.gemini } : {}),
-      ...(committed.claude && source !== 'claude' ? { claude: committed.claude } : {}),
-    };
-    // 覆盖风险：掩码已配置、但请求体不含（本会话无明文）的通道将被清空
-    const lost = CHANNELS.filter((c) => c.source !== source && mask?.[c.source] && !body[c.source]).map(
-      (c) => c.label,
-    );
-    if (lost.length > 0) {
-      const ok = window.confirm(
-        `服务端还配置着「${lost.join('」「')}」的密钥，但本浏览器未持有其明文，` +
-          '本次保存会清空这些通道，之后需要重新录入。确定继续吗？',
-      );
-      if (!ok) return;
-    }
     setSaving((p) => ({ ...p, [source]: true }));
     setSaveError((p) => ({ ...p, [source]: null }));
     try {
-      await putSecrets(body);
-      setCommitted((prev) => ({
-        ...prev,
-        ...(body.openai ? { openai: body.openai } : {}),
-        ...(body.gemini ? { gemini: body.gemini } : {}),
-        ...(body.claude ? { claude: body.claude } : {}),
-      }));
+      const baseUrl = cur.baseUrl.trim();
+      await putSecrets({ [source]: { apiKey, ...(baseUrl && { baseUrl }) } });
+      setTestOutcome((p) => ({ ...p, [source]: null }));
       // 明文不回显、不留驻输入框；掩码以服务端真相为准刷新
       setInputs((prev) => ({ ...prev, [source]: { apiKey: '', baseUrl: '' } }));
-      refreshMask();
+      window.dispatchEvent(new Event('secrets-changed'));
     } catch (err) {
       setSaveError((p) => ({
         ...p,
@@ -134,7 +95,7 @@ export default function SecretsPanel() {
     setTesting((p) => ({ ...p, [source]: true }));
     setTestOutcome((p) => ({ ...p, [source]: null }));
     try {
-      const r = await testLlm(source);
+      const r = await testLlm(source, prefs.source === source ? prefs.model.trim() || undefined : undefined);
       setTestOutcome((p) => ({
         ...p,
         [source]: r.ok ? { kind: 'ok' } : { kind: 'fail', text: describeLlmCode(r.code), code: r.code },
@@ -155,7 +116,7 @@ export default function SecretsPanel() {
   return (
     <section aria-label="LLM 接入" className="flex flex-col gap-4">
       <p className="text-sm text-[hsl(var(--fg-muted))]">
-        密钥仅保存在服务端（data/secrets.json），浏览器不存储明文。配置后可在下方测试连通性。
+        密钥仅保存在服务端（data/secrets.json），浏览器不存储明文。测试连接会请求已保存的通道，可能产生费用。
       </p>
       {mask === null && (
         <p role="status" className="text-sm text-[hsl(var(--danger))]">
@@ -196,6 +157,7 @@ export default function SecretsPanel() {
               className="mb-3 w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 py-2.5 text-base outline-none placeholder:text-[hsl(var(--fg-muted))] focus:border-[hsl(var(--accent))]"
             />
 
+            {ch.source !== 'zhipu' && <>
             <label className="mb-1 flex items-center gap-1 text-sm" htmlFor={`baseurl-${ch.source}`}>
               接口地址（选填，留空用官方默认）
               <FieldHint text="使用兼容端点/中转站时才需要填（如 MiniMax 的 Claude 兼容地址）。官方直连留空即可。" />
@@ -212,6 +174,7 @@ export default function SecretsPanel() {
               className="mb-3 w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 py-2.5 text-base outline-none placeholder:text-[hsl(var(--fg-muted))] focus:border-[hsl(var(--accent))]"
             />
 
+            </>}
             <div className="flex flex-wrap gap-3">
               <button
                 type="button"
@@ -223,7 +186,7 @@ export default function SecretsPanel() {
               </button>
               <button
                 type="button"
-                disabled={testing[ch.source] === true}
+                disabled={testing[ch.source] === true || Boolean(inputs[ch.source].apiKey.trim()) || saving[ch.source]}
                 onClick={() => void handleTest(ch.source)}
                 className="min-h-[36px] rounded-lg border border-[hsl(var(--border-soft))] px-4 text-sm transition-colors hover:border-[hsl(var(--accent))] disabled:opacity-40"
               >

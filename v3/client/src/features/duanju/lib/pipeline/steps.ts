@@ -7,6 +7,7 @@
  * 「已有内容不覆盖」（D8）靠两道：每一集开始前重读作品（运行期间用户可能在别处写了剧本、加了镜头），
  * 真正写入时在 mutate 回调里按最新的数据再判一次（读与写之间还有一段模型生成的时间）。
  */
+import { auditStoryboard } from '@shared/duanju/storyboard-audit';
 import type { DuanjuEpisode, DuanjuProject, PipelineCheckpoint, PipelineStep } from '@shared/duanju';
 
 import { apiFetch } from '../../../../api/client';
@@ -252,6 +253,11 @@ export async function storyboardStep(ctx: RunCtx): Promise<StepResult> {
           return { shots: [...cur.shots.filter((s) => s.episodeId !== ep.id), ...list] };
         });
       }
+    }
+    // 既保护已保存的人工修改，又不把旧草稿误计为通过。
+    if (ctx.project.shots.some(s => s.episodeId === ep.id)) {
+      const errors = auditStoryboard(ctx.project, ep.id).filter(i => i.severity === 'error');
+      if (errors.length) fail('分镜草稿待修订（' + errors.length + ' 项）：' + errors[0]!.message);
     }
     save(ctx, { taskId: undefined });
     if (ctx.stop) return 'stop';

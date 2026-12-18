@@ -1,3 +1,4 @@
+import { chapterRange } from '../../../hooks/chapter-length';
 /**
  * novel 模式写作要求注入（用户需求：每章字数可控 + 输出纪律 + 基调文风执行 + 视角节奏）
  *
@@ -134,7 +135,7 @@ export function buildNovelMainPrompt(targetWords: number): TavernPrompt {
       '你是一位资深中文小说作家。请根据上方的全部设定与剧情指引，续写下一章正文：\n' +
       '- 以小说笔法叙事，融合场景、动作、对话与心理描写，人物性格与关系保持前后一致\n' +
       '- 情节必须承接聊天历史中的前文，不得另起炉灶\n' +
-      `- 每章正文 ${targetWords} 字左右（上下浮动不超过 20%），写完剧情要点立即收尾\n` +
+      `- 每章正文 ${targetWords} 字左右（${chapterRange(targetWords).description}），写完剧情要点立即收尾\n` +
       '- 正文第一行必须是本章标题（Markdown 一级标题，格式：`# 第N章 标题`），标题行之后直接写正文\n' +
       '- 除首行标题外，不要输出编号、总结、写作说明或任何与正文无关的元信息\n' +
       '- 绝不以 AI、助手、模型身份说话\n' +
@@ -173,12 +174,12 @@ export function buildChapterRequirement(
       ? '- 分段首段纪律：本段先完成本章的场景、人物与当前处境的交代（谁、在哪、为何在此），再推进主线剧情——禁止一上来就直切冲突细节\n'
       : '';
   const wordLine = segment
-    ? `- 分段生成：本章由系统分 ${segment.parts} 段自动拼接，本段为第 ${segment.part}/${segment.parts} 段——本段写约 ${segment.words} 字，写满后在**最近的段落末尾**自然停笔；${
+    ? `- 分段生成：整章目标 ${targetWords} 字，${chapterRange(targetWords).description}。本章由系统分 ${segment.parts} 段自动拼接，本段为第 ${segment.part}/${segment.parts} 段——本段写约 ${segment.words} 字，写满后在**最近的段落末尾**自然停笔；${
         segment.part < segment.parts
           ? '本段不是最后一段：不要收尾、不要结局感，剧情停在推进中（后续由系统自动续写）'
           : '本段是最后一段：写完剩余剧情后自然收束本章'
       }\n`
-    : `- 【字数纪律（硬性要求）】本章正文 ${targetWords} 字左右（上下浮动不超过 20%），不含标题与元信息——写完本章剧情要点后**立即收尾成章**；接近 ${Math.round(targetWords * 1.2)} 字时必须收束当前场景进入章末，禁止超出，也禁止为凑字数拖沓注水或重复描写\n`;
+    : `- 【字数纪律（硬性要求）】本章正文 ${targetWords} 字左右（${chapterRange(targetWords).description}），不含标题与元信息——写完本章剧情要点后**立即收尾成章**；接近 ${chapterRange(targetWords).max} 字时必须收束当前场景进入章末，禁止超出，也禁止为凑字数拖沓注水或重复描写\n`;
   const chapterEndDiscipline = segment
     ? segment.part < segment.parts
       ? '  ③本段结尾停在场景推进中即可，不需要章末悬念钩子（后续段由系统自动续写拼接）\n'
@@ -226,8 +227,8 @@ export function buildContinueRequirement(
 ): string {
   const stopLine = final
     ? remaining !== undefined
-      ? `- 【字数纪律（硬性要求）】补写约 ${remaining} 字后**立即收束本章**（含前面已写部分本章总计约 ${targetWords} 字，不得超过）——写完当前场景的收尾句就停，禁止为凑长度继续铺开新剧情；章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章\n`
-      : `- 【字数纪律（硬性要求）】写约 ${targetWords} 字（上下浮动不超过 20%）后**立即收束本章**，禁止超出；章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章\n`
+      ? `- 【字数纪律（硬性要求）】补写约 ${remaining} 字后**立即收束本章**（含前面已写部分本章总计约 ${targetWords} 字，${chapterRange(targetWords).description}）——写完当前场景的收尾句就停，禁止为凑长度继续铺开新剧情；章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章\n`
+      : `- 【字数纪律（硬性要求）】写约 ${targetWords} 字（${chapterRange(targetWords).description}）后**立即收束本章**，禁止超出；章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章\n`
     : `- 直接从剧情的当前时刻继续推进，本段写约 ${targetWords} 字——写满后在**最近的段落末尾**自然停笔（本章由系统分段拼接，后续还会继续写；不要收尾、不要结局感）\n`;
   const formatHead = buildFormatBlock(format);
   return (
@@ -258,7 +259,7 @@ export function buildExpandRequirement(targetWords: number, format?: FormatType)
     '- 上下文最后一条「小说家」消息是本章当前版本——把它扩写成更长的完整章节\n' +
     '- 保持情节、对话内容、人物关系与事实完全不变，禁止新增改变走向的情节；把关键场景写细写透：' +
     '补充动作细节、环境感知、主角的观察与心理（贴主角视角），对话间的神态与反应\n' +
-    `- 扩写后全文约 ${targetWords}-${targetWords + 2000} 字；不要为凑字数注水，也不要删减原有情节要素\n` +
+    `- 扩写后全文约 ${targetWords} 字（${chapterRange(targetWords).description}）；不要为凑字数注水，也不要删减原有情节要素\n` +
     '- 第一行先输出本章标题（格式：`# 第N章 标题`，与原文一致），紧接扩写后的完整正文\n' +
     '- 直接输出扩写正文：禁止与 System/系统/用户对话或寒暄，禁止确认语、思考过程、写作提纲、选项列表；禁止复述本要求\n' +
     VIEW_RHYTHM_LINE + '\n' +
@@ -282,9 +283,9 @@ export function pickChapterRequirement(opts: {
   if (opts.continuation) {
     const seg = opts.segment;
     return buildContinueRequirement(
-      seg ? seg.words : opts.targetWords,
+      seg && (seg.part < seg.parts || opts.continueRemaining === undefined) ? seg.words : opts.targetWords,
       seg ? seg.part >= seg.parts : true,
-      seg ? undefined : opts.continueRemaining,
+      seg && seg.part < seg.parts ? undefined : opts.continueRemaining,
       opts.format,
     );
   }

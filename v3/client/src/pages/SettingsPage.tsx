@@ -1,7 +1,7 @@
 /**
  * 设置页（设计 §7.1 /settings）：分区导航 = LLM 接入 / TTS / 旧站迁移 / 界面偏好
  *
- * - LLM 接入：三通道密钥 + 默认生成参数（SecretsPanel / LlmPanel）
+ * - LLM 接入：四通道密钥及默认生成参数（SecretsPanel / LlmPanel）
  * - TTS：easyvoice 地址与连通性（TtsPanel）
  * - 旧站迁移：localStorage novel_history → 新站作品（MigratePanel，Task 31）
  * - 界面偏好：全局皮肤选择（ThemePanel，跟随作品题材或 6 个固定主题）

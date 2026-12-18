@@ -69,4 +69,4 @@ export interface GeminiBody {
 }
 
 /** LLM 通道标识（zhipu = GLM openai 兼容协议，复用 toOpenAI 转换） */
-export type LlmSource = 'openai' | 'claude' | 'gemini' | 'zhipu';
+export type { LlmSource } from '@shared/llm/source';

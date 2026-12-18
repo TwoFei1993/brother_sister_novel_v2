@@ -17,6 +17,8 @@ import { HttpError, zodBody } from '../../middleware/validate';
 import { withWorkLock } from '../../middleware/writer';
 import { readJson, writeJsonAtomic } from '../../storage/store';
 import { DuanjuPatchSchema, type DuanjuProject } from '@shared/duanju';
+import { normalizeShots } from '@shared/duanju/legacy';
+import { invalidateReviews } from '@shared/duanju/delivery';
 import { assertSafeId, worksDir, wrap } from '../works/works';
 
 /** project.json 路径（图片转存目录 duanju/images/ 由 images.ts 共用） */
@@ -27,7 +29,7 @@ export function duanjuFile(workId: string): string {
 export async function readDuanjuProject(workId: string): Promise<DuanjuProject> {
   const project = await readJson<DuanjuProject>(duanjuFile(workId));
   if (!project) throw new HttpError(404, '短剧项目不存在');
-  return project;
+  return normalizeShots(project);
 }
 
 export const getDuanjuProject: RequestHandler = async (req, res) => {
@@ -57,11 +59,12 @@ export const patchDuanjuProject: RequestHandler = async (req, res) => {
     }
     const { revision: _rev, ...fields } = input;
     const next: DuanjuProject = {
-      ...current,
+      ...normalizeShots(current),
       ...fields,
       revision: current.revision + 1,
       updatedAt: Date.now(),
     };
+    invalidateReviews(current, next);
     await writeJsonAtomic(duanjuFile(id), next);
     return { ok: true, project: next };
   });

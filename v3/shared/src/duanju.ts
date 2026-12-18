@@ -243,6 +243,12 @@ export const DuanjuShotSchema = z.strictObject({
   /** 人物站位 */
   staging: z.string(),
   dialog: z.string(),
+  /** 兼容旧镜头的创建时间、音效。场号仅指向分集剧本，不替代镜号。 */
+  createdAt: tsSchema.optional(),
+  sound: z.string().optional(),
+  scriptScene: z.number().int().positive().optional(),
+  unresolvedCharacters: z.array(z.string()).optional(),
+  unresolvedScene: z.string().optional(),
   /** 台词说话人（drama-skills P0-3：H3 说话人绑定 (S1) 的数据源；缺省回退出场首角色名） */
   speaker: z.string().optional(),
   /** 画内文字（drama-skills P1-10）：手机屏幕/招牌/纸条等须逐字可读的画内内容——帧 prompt 逐字渲染 + 视频 prompt 文字边界例外声明 */
@@ -302,6 +308,8 @@ export const VoiceFixSchema = z.strictObject({
 export type VoiceFixEntry = z.infer<typeof VoiceFixSchema>;
 
 export const DuanjuProjectSchema = z.strictObject({
+  /** 仅服务端可写，按集记录已复核的交付版本。 */
+  deliveryReviews: z.record(z.string(), z.string()).optional(),
   /** 乐观版本号：每次 PATCH +1，不匹配返回 409（与 work.json 同语义、独立计数） */
   revision: z.number().int().positive(),
   script: DuanjuScriptSchema,

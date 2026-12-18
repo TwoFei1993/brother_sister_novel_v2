@@ -13,7 +13,8 @@
  * 生成失败不落记录；写记录失败时回滚已落的图片。请求体校验 schema 在 shared（与客户端类型同源）。
  */
 import { randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
+import { checkMediaSpace, writeMedia } from '../../../storage/media';
 import { join, resolve } from 'node:path';
 import type { RequestHandler } from 'express';
 import { Router } from 'express';
@@ -89,6 +90,7 @@ export const generateLabImage: RequestHandler = async (req, res, next) => {
     const t0 = Date.now();
     await readDuanjuProject(id); // 作品 / 短剧项目不存在 → 404（先于花钱的上游调用）
     const subjectRefPath = await resolveCloudRef(id, input.provider, input.refs);
+    await checkMediaSpace(workImagesDir(id));
     const [url] = await callImageGeneration({
       prompt: input.prompt,
       aspectRatio: input.aspect,
@@ -160,11 +162,10 @@ export const uploadLabImage: RequestHandler = async (req, res, next) => {
     await readDuanjuProject(id); // 作品必须存在：否则不在其目录下落图
 
     const dir = workImagesDir(id);
-    await mkdir(dir, { recursive: true });
     const name = `${randomUUID()}${ext}`;
     const createdAt = Date.now();
     try {
-      await writeFile(join(dir, name), buffer);
+      await writeMedia(join(dir, name), buffer);
       await appendRecord(id, {
         id: newId('lab'),
         createdAt,

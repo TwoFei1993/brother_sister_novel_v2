@@ -10,7 +10,8 @@
  * 上传后一直没出图的，在下次归档时按「超过 2 小时且无人引用」清掉。
  */
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { readdir, stat, unlink } from 'node:fs/promises';
+import { writeMedia } from '../../../storage/media';
 import { join } from 'node:path';
 import type { RequestHandler } from 'express';
 
@@ -41,8 +42,7 @@ export const uploadLabRef: RequestHandler = async (req, res, next) => {
     await readDuanjuProject(id); // 作品必须存在：否则不在其目录下落图
     const name = `${LAB_REF_PREFIX}${randomUUID()}${ext}`;
     const dir = workImagesDir(id);
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, name), buffer);
+    await writeMedia(join(dir, name), buffer);
     res.status(201).json({ path: `${LAB_REF_DIR}${name}` });
   } catch (err) {
     next(err);

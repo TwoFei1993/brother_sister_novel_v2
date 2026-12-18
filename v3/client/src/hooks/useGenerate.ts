@@ -182,6 +182,7 @@ export function useGenerate(workId?: string | null): UseGenerateResult {
           chapters,
           onProgress: (p) => setBatch({ done: baseIndex + p.done, total, mode: 'chunk' }),
         });
+        if (outcome.failed) return;
         const completed = outcome.messages
           .map((m) => m.chapter?.index ?? 0)
           .filter((n) => n > 0)
@@ -223,6 +224,7 @@ export function useGenerate(workId?: string | null): UseGenerateResult {
           outline: true,
           onProgress: (p) => setBatch({ done: p.done, total: chapters, mode: 'outline' }),
         });
+        if (outcome.failed) return;
         const completed = outcome.messages
           .map((m) => m.chapter?.index ?? 0)
           .filter((n) => n > 0)

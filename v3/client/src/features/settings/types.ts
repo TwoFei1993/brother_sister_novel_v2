@@ -1,20 +1,16 @@
 /**
  * 设置域类型（对齐 server Task 5/17 契约）：
- * - secrets：PUT 整文件覆盖写（三通道可选），GET 只回布尔掩码
+ * - secrets：PATCH 单独更新通道，GET 只回布尔掩码
  * - llm/test：{ok:true} 或 {ok:false, code}（HTTP 200，错误经 code 表达）
  * - health：tts 三态 ok/down/unset
  */
 import type { LlmSource } from '../../stores/settings';
 
-/** PUT /api/secrets 请求体（server secretsSchema；gemini/claude 的 baseUrl 会被服务端 strip，暂不暴露 UI） */
-export interface SecretsPutBody {
-  openai?: { apiKey: string; baseUrl?: string };
-  gemini?: { apiKey: string };
-  claude?: { apiKey: string };
-}
+/** 仅提交有修改的通道，服务端合并。 */
+export type SecretsPutBody = Partial<Record<LlmSource, { apiKey: string; baseUrl?: string }>>;
 
 /** GET /api/secrets 响应：通道是否已配置（掩码，不回明文） */
-export type SecretsMask = Record<LlmSource, boolean>;
+export type SecretsMask = Record<LlmSource, boolean> & { ark?: boolean };
 
 /** POST /api/llm/test 响应 */
 export type LlmTestResult = { ok: true } | { ok: false; code: string };

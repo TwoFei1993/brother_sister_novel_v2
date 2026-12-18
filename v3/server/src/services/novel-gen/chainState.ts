@@ -46,6 +46,8 @@ export interface ChainState {
   chapterText: string;
   /** 末次上游错误（章失败 reason 素材） */
   lastError: string;
+  reviewContext?: string;
+  interrupted?: string;
 }
 
 /** 进度事件构造（phase + 当前链状态快照；换章 text 重置由调用方管理 chapterText） */

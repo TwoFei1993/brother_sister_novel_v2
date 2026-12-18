@@ -554,3 +554,9 @@ describe('T8 机制锚注入（#6）', () => {
     expect(sys).toContain('落幅镜头');
   });
 });
+
+it('本地与即梦均保留分镜音效', () => {
+  const shot = makeShot({sound:'门轴摩擦声'});
+  expect(buildVideoPrompt(shot, makeProject())).toContain('门轴摩擦声');
+  expect(buildLocalVideoPrompt(shot)).toContain('门轴摩擦声');
+});

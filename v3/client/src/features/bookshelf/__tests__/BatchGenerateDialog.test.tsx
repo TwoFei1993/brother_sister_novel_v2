@@ -11,6 +11,8 @@ import { ApiError } from '../../../api/client';
 import type { WorkSummary } from '../../../api/works';
 import { submitNovelChapter, type NovelChapterSubmitBody } from '../../../lib/llmTask';
 import { useSettingsStore } from '../../../stores/settings';
+import { getSecretsMask, testLlm } from '../../settings/api';
+vi.mock('../../settings/api', () => ({ getSecretsMask: vi.fn(), testLlm: vi.fn() }));
 import BatchGenerateDialog from '../BatchGenerateDialog';
 
 vi.mock('../../../lib/llmTask', async (importOriginal) => ({
@@ -65,6 +67,8 @@ function q(container: HTMLElement, testid: string): HTMLElement {
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
+  vi.mocked(getSecretsMask).mockReset().mockResolvedValue({ openai: true, claude: false, gemini: false, zhipu: false });
+  vi.mocked(testLlm).mockReset();
   submitMock.mockReset();
   submitMock.mockResolvedValue('task-1');
   onClose = vi.fn();
@@ -202,4 +206,34 @@ describe('BatchGenerateDialog 提交', () => {
     // 完成后汇总视图替换表单（无重复发起入口）
     expect(q(c, 'batch-summary')).not.toBeNull();
   });
+});
+
+it('未配置通道时不提交，也不自动调用付费模型', async () => {
+  vi.mocked(getSecretsMask).mockResolvedValueOnce({ openai: false, claude: false, gemini: false, zhipu: false });
+  const c = await renderDialog([work('w1', '书一')]);
+  await click(q(c, 'batch-submit'));
+  expect(submitMock).not.toHaveBeenCalled();
+  expect(testLlm).not.toHaveBeenCalled();
+  expect(c.textContent).toContain('密钥');
+});
+
+it('主动勾选实测后，鉴权失败时阻止整批提交', async () => {
+  vi.mocked(testLlm).mockResolvedValue({ ok: false, code: 'AUTH' });
+  const c = await renderDialog([work('w1', '书一')]);
+  await click(q(c, 'batch-probe'));
+  await click(q(c, 'batch-submit'));
+  expect(testLlm).toHaveBeenCalledWith('openai', 'gpt-4o');
+  expect(submitMock).not.toHaveBeenCalled();
+});
+
+it('部分失败保留汇总，重试仅提交失败的作品', async () => {
+  submitMock.mockRejectedValueOnce(new ApiError(503, '暂不可用'));
+  const c = await renderDialog([work('w1', '书一'), work('w2', '书二')]);
+  await click(q(c, 'batch-submit'));
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  expect(onClose).not.toHaveBeenCalled();
+  expect(c.textContent).toContain('暂不可用');
+  await click(q(c, 'batch-retry'));
+  expect(submitMock.mock.calls.map(([b]) => b.workId)).toEqual(['w1','w2','w1']);
+  expect(q(c, 'batch-summary').textContent).toContain('已发起 2 本');
 });

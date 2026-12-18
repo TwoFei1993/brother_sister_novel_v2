@@ -1,3 +1,4 @@
+import { deliveryStamp } from '@shared/duanju/delivery';
 /**
  * 出图/导出分区（共识 D8 / 实施计划 T3.4 + T4.2）
  *
@@ -6,6 +7,8 @@
  */
 import { useMemo, useState } from 'react';
 
+import { DeliveryReview } from './review/DeliveryReview';
+import type { DuanjuProject } from '@shared/duanju';
 import { useDuanjuStore } from '../store';
 import { duanjuFileUrl } from '../../../api/duanju';
 import { buildVideoPrompt } from '../lib/prompts/prompts-video';
@@ -16,27 +19,31 @@ import EpisodePlayer from './EpisodePlayer';
 import SpendCard from './SpendCard';
 
 export default function ExportPane({ workId }: { workId: string }) {
-  const { project } = useDuanjuStore();
+  const { project, adopt } = useDuanjuStore();
   const [epIndex, setEpIndex] = useState(1);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [merging, setMerging] = useState(false);
-  const [mergedPath, setMergedPath] = useState<string | null>(null);
-  const [mergedInfo, setMergedInfo] = useState('');
+  const [result, setResult] = useState<{ workId: string; episodeId: string; path?: string; info: string; warnings?: string[] } | null>(null);
 
   /** 整集成片合成（server ffmpeg：拼接 + 1080×1890 统一 + 台词字幕烧录 + 响度统一） */
   async function mergeEpisode(): Promise<void> {
     if (!episode || merging) return;
     setMerging(true);
-    setMergedPath(null);
+    setResult(null);
+    const target = { workId, episodeId: episode.id };
     try {
       const r = await fetch(`/api/works/${workId}/duanju/merge/${episode.id}`, { method: 'POST' });
-      const j = (await r.json()) as { ok?: boolean; path?: string; error?: string; shots?: number; durationSec?: number; subtitles?: number };
+      const j = (await r.json()) as { ok?: boolean; path?: string; error?: string; shots?: number; durationSec?: number; subtitles?: number; ttsVoiced?: number; warnings?: string[]; project?: DuanjuProject };
       if (!r.ok || !j.ok || !j.path) throw new Error(j.error ?? `合成失败（HTTP ${r.status}）`);
-      setMergedPath(j.path);
-      setMergedInfo(`${j.shots} 镜 · ${Math.floor((j.durationSec ?? 0) / 60)}分${(j.durationSec ?? 0) % 60}秒 · ${j.subtitles} 条字幕`);
+      if (j.project) adopt(workId, j.project);
+      setResult({
+        ...target,
+        warnings: j.warnings,
+        path: j.path,
+        info: `${j.shots} 镜 · ${Math.floor((j.durationSec ?? 0) / 60)}分${(j.durationSec ?? 0) % 60}秒 · ${j.subtitles} 条字幕 · ${j.ttsVoiced ?? 0} 句合成配音`,
+      });
     } catch (err) {
-      setMergedInfo(err instanceof Error ? err.message : '合成失败');
-      setMergedPath('');
+      setResult({ ...target, info: err instanceof Error ? err.message : '合成失败' });
     } finally {
       setMerging(false);
     }
@@ -55,6 +62,10 @@ export default function ExportPane({ workId }: { workId: string }) {
   );
 
   if (!project) return null;
+  const merged = result?.workId === workId && result.episodeId === episode?.id ? result : null;
+  const reviewed = !!episode && project.deliveryReviews?.[episode.id] === deliveryStamp(project, episode.id);
+  const lastPath = episode?.mergedVideo?.path ?? merged?.path;
+  const missing = shots.filter(s => !s.finalVideo?.path).map(s => 'S' + s.index);
   const withImage = shots.filter((s) => (s.frames?.length ?? 0) > 0 || s.gridImage).length;
   const withVideo = shots.filter((s) => s.finalVideo).length;
   /** 本集的分集剧本（没有则为空） */
@@ -152,21 +163,29 @@ export default function ExportPane({ workId }: { workId: string }) {
           >
             ▶️ 整集连播检查衔接（{withVideo} 个成品）
           </button>
+          <DeliveryReview project={project} workId={workId} episodeId={episode.id} />
+          {missing.length > 0 && (
+            <p className="text-sm">待补成品镜头：{missing.join('、')}。可先连播预览，补齐后再合成整集。</p>
+          )}
+          <p className="text-xs">已设音色会按句调用配音服务，可能计费。未设音色的台词使用视频原声。</p>
           <button
             type="button"
             onClick={() => void mergeEpisode()}
-            disabled={merging || withVideo === 0}
+            disabled={merging || !reviewed || withVideo === 0 || missing.length > 0}
             className="flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[hsl(var(--accent))] text-sm font-medium text-[hsl(var(--accent-fg))] disabled:opacity-40"
             data-testid="export-merge"
           >
             {merging ? '🎞 合成中（拼接+字幕+响度统一，约 1-2 分钟）…' : `🎞 合成整集成片（${withVideo} 个成品 · 自动字幕）`}
           </button>
-          {mergedPath && (
+          {merged && !merged.path && <p role="alert" className="text-sm">{merged.info}</p>}
+          {lastPath && (
             <div className="rounded-lg border border-[hsl(var(--border-soft))] p-3">
               <p className="mb-2 text-xs text-[hsl(var(--fg-muted))]">
-                ✅ 成片就绪（{mergedInfo}）——下载后可直接发布
+                {reviewed && merged?.path === lastPath ? `成片就绪（${merged.info}）` : '上次合成结果，请核对是否符合当前分镜'}
+                {merged?.warnings?.map(w => <span key={w} className="block">{w}</span>)}
               </p>
-              <video src={duanjuFileUrl(workId, mergedPath)} controls playsInline className="aspect-[9/16] max-h-[70vh] w-full rounded-lg bg-black" data-testid="merged-video" />
+              <video src={duanjuFileUrl(workId, lastPath)} controls playsInline className="aspect-[9/16] max-h-[70vh] w-full rounded-lg bg-black" data-testid="merged-video" />
+              <a className="mt-2 inline-block text-sm underline" href={duanjuFileUrl(workId, lastPath)} download>下载成片</a>
             </div>
           )}
         </div>

@@ -46,7 +46,7 @@ interface Props {
 }
 
 export default function DuanjuWorkbench({ workId, title, onBack }: Props) {
-  const { project, loading, loadError, load, conflict, clearConflict } = useDuanjuStore();
+  const { project, loading, loadError, load, conflict, saveError, clearConflict } = useDuanjuStore();
   const [tab, setTab] = useState<TabId>('script');
   const navRef = useRef<HTMLElement | null>(null);
 
@@ -75,13 +75,19 @@ export default function DuanjuWorkbench({ workId, title, onBack }: Props) {
       data-testid="duanju-workbench"
     >
       {/* 全局保存冲突条（深度测试 R3-5：角色/场景/分镜 tab 的保存失败原先无任何提示） */}
+      {saveError && (
+        <div role="alert" className="flex gap-3 p-3 text-sm text-[hsl(var(--danger))]">
+          <span className="flex-1 break-words">{saveError}</span>
+          <button type="button" onClick={clearConflict}>关闭</button>
+        </div>
+      )}
       {conflict && (
         <div
           className="flex items-center gap-2 bg-[hsl(var(--danger))]/10 px-3 py-2 text-xs text-[hsl(var(--danger))]"
           role="alert"
           data-testid="duanju-conflict-bar"
         >
-          <span className="flex-1">保存失败：内容已在别处被修改（或网络异常），请刷新后重试</span>
+            <span className="flex-1">保存失败：内容已在别处被修改，请刷新后重试</span>
           <button
             type="button"
             className="underline"

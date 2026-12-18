@@ -1,0 +1,134 @@
+import { reviseChapter, needsReview } from '@shared/hooks/chapter-check';
+import request from 'supertest';
+import {createApp} from '../app';
+import {signToken} from '../middleware/auth';
+import { expect,it,vi,afterEach } from 'vitest';
+import { PREFS,seedWork,mkWork,readMessages,mockUpstream,runOrchestrate,calls } from './novel-fixture';
+
+const ans=(text:string)=>({sse:{text,finish:'stop'}});
+const text=(n:number)=>Array.from({length:n-1},(_,i)=>i%17===0?'，':String.fromCharCode(0x4e00+i)).join('')+'。';
+const chapterOutlines=[{index:1,title:'渡口送别',plot:'兄妹在渡口烧掉旧信，哥哥乘船离开。'}];
+
+it('首段已够80%但末段请求失败仍保留待补状态，不开启下一章',async()=>{
+  await seedWork(mkWork({targetChapterWords:3000}));
+  mockUpstream([ans(text(2500)),{status:401}]);
+  const r=await runOrchestrate({});
+  expect(r.done).toBe(0);
+  expect(r.failed).toContain('401');
+  expect((await readMessages())[0].extra.truncatedSwipeId).toBe(0);
+  mockUpstream([ans('下一章。')]);
+  expect((await runOrchestrate({})).failed).toContain('第1章');
+  expect(calls).toHaveLength(0);
+});
+it('短章不算完成，修订原章通过后再开放新章',async()=>{
+  mockUpstream([ans('雨停了。')]);
+  const r=await runOrchestrate({});
+  expect(r.done).toBe(0);
+  expect(r.failed).toMatch(/4.*2000/);
+  mockUpstream([ans(text(1980))]);
+  expect((await runOrchestrate({mode:'append',targetId:r.messageIds[0]})).done).toBe(1);
+  mockUpstream([ans(text(2000))]);
+  expect((await runOrchestrate({})).done).toBe(1);
+  expect((await readMessages()).map(m=>m.chapter?.index)).toEqual([1,2]);
+});
+it('按纲生成同时检查禁令、无对白和标题偏离',async()=>{
+  await seedWork(mkWork({chapterOutlines}));
+  mockUpstream([ans('# 第1章 机场重逢\n飞机落地，他喊道：“我不走了！”'+text(1900))]);
+  const r=await runOrchestrate({outline:true,directive:'全章不许出现台词，绝不能出现飞机。'});
+  expect(r.done).toBe(0);
+  expect(r.failed).toContain('飞机');
+  expect(r.failed).toContain('对白');
+  expect(r.failed).toContain('渡口送别');
+});
+it('字数自指错误和重复段落应指出具体问题',async()=>{
+  const para='黑色轿车停在城门口，夜风拂过车窗，守卫从车夫的手里接过那封火漆还没有完全凝固的密信。';
+  mockUpstream([ans('标签只有四个字：春季图书目录。\n'+para+'\n'+text(1850)+'\n'+para)]);
+  const r=await runOrchestrate({});
+  expect(r.failed).toContain('春季图书目录');
+  expect(r.failed).toContain('重复');
+});
+it('严格复核遇到审核失败必须保稿暂停',async()=>{
+  mockUpstream([ans(text(1900)),{status:401}]);
+  const r=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(r.done).toBe(0);
+  expect(r.failed).toContain('复核');
+  expect(await readMessages()).toHaveLength(1);
+});
+const pass={plot:true,characters:true,continuity:true,instructions:true,issues:[]};
+const fail={...pass,continuity:false,issues:['前章已交出信，本章仍持有']};
+it('剧情复核发现矛盾，修订后经第二次审核通过才计数，原稿保留',async()=>{
+  const original=text(1900);
+  const revised='旧信已经交出。'+text(1900);
+  mockUpstream([ans(original),{json:JSON.stringify(fail)},{json:revised},{json:JSON.stringify(pass)}]);
+  const r=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(r.done).toBe(1);
+  const [m]=await readMessages();
+  expect(m.content).toBe(revised);
+  expect(m.swipes.map(v=>v.content)).toEqual([original,revised]);
+  expect(m.swipes.map(v=>v.review?.status)).toEqual(['pending','model']);
+  expect(calls).toHaveLength(4);
+});
+it('复审不通过时停在原稿，不连写也不反复调用',async()=>{
+  mockUpstream([ans(text(1900)),{json:JSON.stringify(fail)},{json:text(1901)},{json:JSON.stringify(fail)}]);
+  const r=await runOrchestrate({chapters:2,prefs:{...PREFS,semanticReview:true}});
+  expect(r.failed).toContain('未通过复审');
+  expect((await readMessages())[0].content).toBe(text(1900));
+  expect(calls).toHaveLength(4);
+});
+it('作者只可确认当前版本，确认后才能新开一章',async()=>{
+  vi.stubEnv('ACCESS_PASSWORD','review-test');
+  const app=createApp();
+  mockUpstream([ans('雨停了。')]);
+  await runOrchestrate({});
+  const [m]=await readMessages();
+  const accept=(versionId:string)=>request(app).post('/api/works/w-orch-1/messages/'+m.id+'/accept')
+    .set('Cookie','token='+signToken()).send({versionId,content:m.content});
+  await accept('stale').expect(409);
+  await accept(m.swipes[0].id).expect(200);
+  expect((await readMessages())[0].swipes[0].review?.status).toBe('accepted');
+  mockUpstream([ans(text(2000))]);
+  expect((await runOrchestrate({})).done).toBe(1);
+});
+afterEach(()=>{vi.unstubAllEnvs();});
+it('修改已复核的正文必须保留旧稿，不能沿用原确认',async()=>{
+  mockUpstream([ans(text(1900))]);
+  await runOrchestrate({});
+  const [before]=await readMessages();
+  const next=reviseChapter(before,'另一种结局。');
+  expect(needsReview(next)).toBe(true);
+  expect(next.swipes[0].content).toBe(before.content);
+  expect(next.swipes[next.swipeId].content).toBe(next.content);
+  expect(next.swipeId).not.toBe(before.swipeId);
+});
+it('非末段即使达到九成也不能跳过末段收束',async()=>{
+  await seedWork(mkWork({targetChapterWords:3000}));
+  mockUpstream([ans(text(2750)),{status:401}]);
+  const r=await runOrchestrate({});
+  expect(r.done).toBe(0);
+  expect(calls).toHaveLength(2);
+});
+it('上次未达标的章节按纲补写后仍应核对原章章名',async()=>{
+  await seedWork(mkWork({chapterOutlines}));
+  mockUpstream([ans('# 第1章 错误地点\n渡口。')]);
+  const first=await runOrchestrate({outline:true,directive:'写第一章'});
+  mockUpstream([ans(text(1850))]);
+  const r=await runOrchestrate({mode:'append',targetId:first.messageIds[0]});
+  expect(r.failed).toContain('渡口送别');
+});
+it.each([[2400,1],[2399,0],[4200,1],[4201,0]] as const)('目标3000字，实际%d字时按80%%到140%%验收',async(count,done)=>{
+  await seedWork(mkWork({targetChapterWords:3000}));
+  mockUpstream(count<3000 ? [ans(text(2000)),ans(text(count-2000).replaceAll('，','、'))] : [ans(text(count))]);
+  const r=await runOrchestrate({});
+  expect(r.done).toBe(done);
+  expect(calls.length).toBe(count<3000?2:1);
+  expect((await readMessages())[0].content.length).toBe(count);
+  if(!done) expect(r.failed).toContain('4200');
+  const messages=calls[0].messages as {content:string}[];
+  expect(messages.map(m=>m.content).join('')).toContain('4200');
+});
+it('单段比目标多35%仍可正常完章，无额外续写',async()=>{
+  mockUpstream([ans(text(2700))]);
+  const r=await runOrchestrate({});
+  expect(r.done).toBe(1);
+  expect(calls).toHaveLength(1);
+});

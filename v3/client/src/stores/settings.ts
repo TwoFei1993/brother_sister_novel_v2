@@ -7,8 +7,8 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-/** LLM 三通道（设计 D4）：OpenAI 兼容 / Gemini 原生 / Claude 原生 */
-export type LlmSource = 'openai' | 'gemini' | 'claude';
+import { ZHIPU_DEFAULT_MODEL, type LlmSource } from '@shared/llm/source';
+export type { LlmSource } from '@shared/llm/source';
 
 /** 用户 LLM 偏好：仅非敏感项，持久化 localStorage */
 export interface LlmPrefs {
@@ -29,6 +29,7 @@ export interface LlmPrefs {
   repetitionPenalty?: number;
   /** 润色模型（可选）：正文生成后用该模型二次润色（同通道）；留空关闭 */
   polishModel?: string;
+  semanticReview?: boolean;
   /** 生图通道（用户决策 2026-11-11：默认强制本地 ComfyUI，不再用 minimax 生图）：zhipu / seedream 为手动切换的云端备选，comfy=本地免费（H3-Image，每张 1.5–8 分钟） */
   imageProvider?: 'minimax' | 'zhipu' | 'seedream' | 'comfy';
 }
@@ -63,6 +64,7 @@ const DEFAULT_PREFS: LlmPrefs = {
 /** localStorage 持久化切片（partialize 输出；migrate 返回值同构） */
 interface PersistedSettings {
   llmPrefs: LlmPrefs;
+  modelsBySource?: Partial<Record<LlmSource, string>>;
   /** 用户固定主题（null = 跟随作品题材；值 = ThemeName，见 lib/theme.ts） */
   uiTheme: string | null;
 }
@@ -70,6 +72,7 @@ interface PersistedSettings {
 interface SettingsState {
   config: ConfigDto | null;
   llmPrefs: LlmPrefs;
+  modelsBySource?: Partial<Record<LlmSource, string>>;
   uiTheme: string | null;
   /** null = 清空会话内存态（登出 D5；llmPrefs 设备偏好保留不随登出清除） */
   setConfig: (config: ConfigDto | null) => void;
@@ -84,7 +87,16 @@ export const useSettingsStore = create<SettingsState>()(
       llmPrefs: DEFAULT_PREFS,
       uiTheme: null,
       setConfig: (config) => set({ config }),
-      setLlmPrefs: (patch) => set((s) => ({ llmPrefs: { ...s.llmPrefs, ...patch } })),
+      setLlmPrefs: (patch) => set((state) => {
+        const previous = state.llmPrefs;
+        const next = { ...previous, ...patch };
+        if (next.source === previous.source) return { llmPrefs: next };
+        // 独立持久化各通道上次使用的模型，不传入生成请求。
+        const modelsBySource = { ...state.modelsBySource, [previous.source]: previous.model };
+        next.model = patch.model ?? modelsBySource[next.source] ??
+          (next.source === 'zhipu' ? ZHIPU_DEFAULT_MODEL : '');
+        return { llmPrefs: next, modelsBySource };
+      }),
       setUiTheme: (uiTheme) => set({ uiTheme }),
     }),
     {
@@ -113,7 +125,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
       storage: createJSONStorage(() => localStorage),
       // 只持久化偏好；config 属会话态，每次登录重新拉取
-      partialize: (s): PersistedSettings => ({ llmPrefs: s.llmPrefs, uiTheme: s.uiTheme }),
+      partialize: (s): PersistedSettings => ({ llmPrefs: s.llmPrefs, modelsBySource: s.modelsBySource, uiTheme: s.uiTheme }),
     },
   ),
 );
