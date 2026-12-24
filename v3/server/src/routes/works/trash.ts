@@ -7,7 +7,7 @@
  *   短剧作品含视频可达 GB 级，没有出口会让磁盘只增不减。
  */
 import { isAbsolute, join, relative } from 'node:path';
-import { lstat, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, rename, rm } from 'node:fs/promises';
 import type { RequestHandler } from 'express';
 import type { Work } from '@shared/work';
 import { HttpError } from '../../middleware/validate';
@@ -19,14 +19,21 @@ const snapshotPattern=/^\d{13}-[\da-f-]{36}$/;
 const ID_RE=/^[\w-]+$/;
 const DAY=86_400_000;
 export function trashRoot():string{ return join(worksDir(),'..','trash'); }
+type TrashRow = { id: string; snapshot: string; title: string; corrupt?: boolean };
+
 export const listTrash:RequestHandler=async(_req,res)=>{
-  const rows:Array<{id:string;snapshot:string;title:string}>=[];
+  const rows:TrashRow[]=[];
   for(const id of await listDir(trashRoot())){
     if(!ID_RE.test(id)) continue;
     for(const snapshot of await listDir(join(trashRoot(),id))){
       if(!snapshotPattern.test(snapshot)) continue;
-      const work=await readJson<Work>(join(trashRoot(),id,snapshot,'work.json'));
-      if(work?.id===id) rows.push({id,snapshot,title:work.title});
+      const file=join(trashRoot(),id,snapshot,'work.json');
+      // 单个快照的 work.json 损坏不能让整个列表报错：否则其余快照既恢复不了，
+      // 也拿不到快照名去彻底删除，作者只能到服务器上手动删文件
+      const work=await readJson<Work>(file).catch(()=>null);
+      const corrupt=!work && await lstat(file).then(()=>true,()=>false);
+      if(corrupt) rows.push({id,snapshot,title:'（快照已损坏，无法读取）',corrupt:true});
+      else if(work?.id===id) rows.push({id,snapshot,title:work.title});
     }
   }
   res.json(rows.sort((a,b)=>b.snapshot.localeCompare(a.snapshot)));
@@ -43,8 +50,12 @@ export const restoreWork:RequestHandler=async(req,res)=>{
       return null;
     });
     if(existing) throw new HttpError(409,'当前作品已存在，不覆盖');
-    const work=await readJson<Work>(join(from,'work.json'));
+    const file=join(from,'work.json');
+    const work=await readJson<Work>(file).catch(()=>null);
+    if(!work && await lstat(file).then(()=>true,()=>false)) throw new HttpError(422,'该快照已损坏，无法恢复；可以彻底删除它');
     if(!work || work.id!==id || !(await lstat(from)).isDirectory()) throw new HttpError(404,'未找到该作品');
+    // 数据目录里还没建过作品时 works/ 可能不存在（全新数据卷 + 迁移来的回收站），先补上再移回
+    await mkdir(worksDir(),{recursive:true});
     await rename(from,to);
   });
   res.json({ok:true});

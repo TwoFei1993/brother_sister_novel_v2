@@ -166,11 +166,13 @@ export async function deleteWork(id: string): Promise<void> {
   await apiFetch<{ ok: boolean }>(`/api/works/${id}`, { method: 'DELETE' });
 }
 
-/** 回收站条目（GET /api/trash 列表项）：snapshot = 删除时生成的「时间戳-uuid」备份目录名 */
+/** 回收站条目（GET /api/trash 列表项）：snapshot = 删除时生成的「时间戳-uuid」备份目录名；
+ *  corrupt = 该快照的作品文件已损坏，不能恢复，只能彻底删除 */
 export interface TrashEntry {
   id: string;
   snapshot: string;
   title: string;
+  corrupt?: boolean;
 }
 
 /** 彻底删除回收站里的一个快照（DELETE /api/trash/:id/:snapshot）：不可恢复；快照不存在 404 */

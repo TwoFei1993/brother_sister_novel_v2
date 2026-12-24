@@ -118,6 +118,27 @@ it('DELETE /api/trash/:id/:snapshot 彻底删除快照目录，返回 {ok:true}'
   expect(existsSync(join(trashRoot(), workId, snapshot))).toBe(false);
 });
 
+it('回收站里有一个快照损坏：列表照常返回、其余快照可恢复；损坏的标出来且可以彻底删除', async () => {
+  const app = testApp();
+  const good = await seedSnapshot('book-good', '好快照');
+  const bad = await seedSnapshot('book-bad', '坏快照');
+  await writeFile(join(trashRoot(), 'book-bad', bad, 'work.json'), '{ 不是 JSON');
+
+  const list = await request(app).get('/api/trash').set(authed());
+  expect(list.status).toBe(200); // 修复前：一个坏快照让整个列表 500
+  const rows = list.body as Array<{ id: string; snapshot: string; title: string; corrupt?: boolean }>;
+  expect(rows.find((r) => r.id === 'book-good')).toMatchObject({ snapshot: good, title: '好快照' });
+  expect(rows.find((r) => r.id === 'book-good')?.corrupt).toBeFalsy();
+  expect(rows.find((r) => r.id === 'book-bad')).toMatchObject({ snapshot: bad, corrupt: true });
+
+  expect((await request(app).post(`/api/trash/book-good/${good}`).set(authed())).status).toBe(200);
+  // 坏快照恢复：给出明确原因；可以彻底删除（修复前：拿不到快照名，也就删不掉）
+  const restore = await request(app).post(`/api/trash/book-bad/${bad}`).set(authed());
+  expect(restore.status).toBe(422);
+  expect(String(restore.body.error)).toContain('损坏');
+  expect((await request(app).delete(`/api/trash/book-bad/${bad}`).set(authed())).status).toBe(200);
+});
+
 it('彻底删除：快照不存在 404，格式非法 400，读者 403，未登录 401', async () => {
   const app = testApp();
   const workId = 'purge-404';

@@ -37,8 +37,10 @@ export default function Trash(){
     {items?.length===0 && <p>暂无已删除作品</p>}
     {items?.map(item=><div key={item.snapshot} className="flex items-center gap-2 border-b py-2">
       <span className="min-w-0 flex-1 break-all">{item.title}
-        <small className="block">{new Date(Number(item.snapshot.split('-')[0])).toLocaleString()}</small></span>
-      <button type="button" className="rounded border p-2" disabled={busy} onClick={()=>void refresh(item)}>恢复作品</button>
+        <small className="block">{new Date(Number(item.snapshot.split('-')[0])).toLocaleString()}</small>
+        {item.corrupt && <small className="block text-[hsl(var(--danger))]">快照已损坏，无法恢复，只能彻底删除</small>}</span>
+      {/* 损坏的快照不提供恢复（服务端也会拒绝），免得点了只看到一句报错 */}
+      {!item.corrupt && <button type="button" className="rounded border p-2" disabled={busy} onClick={()=>void refresh(item)}>恢复作品</button>}
       <button type="button" data-testid="trash-purge" className="rounded border p-2 text-[hsl(var(--danger))]" disabled={busy} onClick={()=>void purge(item)}>彻底删除</button>
     </div>)}
     {error && <p role="alert">{error}</p>}

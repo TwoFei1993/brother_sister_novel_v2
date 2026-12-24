@@ -205,6 +205,11 @@ try {
     await page.getByTestId('duanju-tab-storyboard').click();
     await page.getByText(/全剧资料检查/).click();
     await page.getByText(/选择后只保存该镜/).waitFor();
+    // 空镜选「保持为空镜」后清单收起（不再提醒；此前没有出口，只能随便绑一个场景才能消掉）
+    await page.locator('details label select').selectOption('__empty__');
+    await page.getByText(/全剧资料检查/).waitFor({state:'detached'});
+    // 两个尺寸循环共用同一本书和同一个浏览器：清掉「不再提醒」，下一个循环还能检查到这个面板
+    await page.evaluate((workId) => localStorage.removeItem('duanju-empty-ok:' + workId), id);
     await page.getByTestId('duanju-tab-export').click();
     const review = page.getByTestId('delivery-review');
     await review.locator(':scope > summary').click();

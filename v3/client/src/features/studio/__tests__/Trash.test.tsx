@@ -102,4 +102,23 @@ describe('回收站「彻底删除」', () => {
     expect(c.textContent).toContain('旧书');
     expect(c.querySelector('[role="alert"]')?.textContent).toContain('服务器开小差了');
   });
+
+  it('损坏的快照：标出原因、不提供恢复，仍可彻底删除', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const bad = { id: 'w2', snapshot: '1700000000001-def', title: '（快照已损坏，无法读取）', corrupt: true };
+    vi.mocked(apiFetch).mockResolvedValue([ROW, bad] as never);
+    const c = await openTrash();
+
+    expect(c.textContent).toContain('快照已损坏，无法恢复');
+    const restoreButtons = [...c.querySelectorAll('button')].filter((b) => b.textContent === '恢复作品');
+    expect(restoreButtons).toHaveLength(1); // 只有好的那条能恢复
+    expect(c.querySelectorAll('[data-testid="trash-purge"]')).toHaveLength(2);
+
+    await act(async () => {
+      c.querySelectorAll<HTMLButtonElement>('[data-testid="trash-purge"]')[1]!.click();
+    });
+    expect(deleteCalls()).toEqual([['/api/trash/w2/1700000000001-def', { method: 'DELETE' }]]);
+    expect(c.textContent).toContain('旧书'); // 好快照还在
+    expect(c.textContent).not.toContain('快照已损坏');
+  });
 });

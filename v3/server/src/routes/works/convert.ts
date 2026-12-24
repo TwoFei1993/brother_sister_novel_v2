@@ -4,7 +4,7 @@ import { FactionAssetSchema } from '@shared/assets/faction';
 /** 原文按章切片，角色只复制文字档案，不共享可变短剧数据。 */
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import type { RequestHandler } from 'express';
 
 import { HttpError } from '../../middleware/validate';
@@ -133,6 +133,13 @@ export const convertToDuanju: RequestHandler = async (req, res) => {
   project.script = { source: 'pasted', text: fullText, confirmed: true, scope: 'full', updatedAt: now };
   await writeJsonAtomic(join(worksDir(), work.id, 'duanju', 'project.json'), project);
 
-  await writeJsonAtomic(workFile(work.id), work);
+  try {
+    await writeJsonAtomic(workFile(work.id), work);
+  } catch (err) {
+    // work.json 写不下去（磁盘满等）：把刚建的目录收掉。否则留下一个书架不显示、没有出口的
+    // 孤儿目录（里面是含全文剧本的 project.json），没人清理、随备份膨胀
+    await rm(join(worksDir(), work.id), { recursive: true, force: true }).catch(() => undefined);
+    throw err;
+  }
   res.status(201).json({ work, missing });
 };

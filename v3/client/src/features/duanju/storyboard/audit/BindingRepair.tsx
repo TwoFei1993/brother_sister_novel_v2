@@ -5,15 +5,25 @@ import { useDuanjuStore } from '../../store';
 interface Props {project:DuanjuProject;workId:string;disabled:boolean}
 /** 场景下拉里「保持为空镜」的取值（真实场景 id 不会是它） */
 const EMPTY_SCENE='__empty__';
+const dismissedKey=(workId:string)=>'duanju-empty-ok:'+workId;
+/** 作者确认过「就是空镜」的镜头 id，按作品记在本机：不再出现在待绑定清单里 */
+function loadDismissed(workId:string):Set<string>{
+  try{
+    const list:unknown=JSON.parse(localStorage.getItem(dismissedKey(workId))??'[]');
+    return new Set(Array.isArray(list)?list.filter((x):x is string=>typeof x==='string'):[]);
+  }catch{ return new Set(); }
+}
 export default function BindingRepair({project,workId,disabled}:Props){
   const saving=useDuanjuStore(s=>s.saving);
   const [error,setError]=useState('');
+  const [dismissed,setDismissed]=useState(()=>loadDismissed(workId));
   const cast=new Set(project.characters.map(c=>c.id));
   const places=new Set(project.scenes.map(s=>s.id));
   const issues=project.shots.flatMap(shot=>{
     const missing=[...new Set(shot.characterIds.filter(id=>!cast.has(id)))];
-    // 没填场景的空镜不算待绑定（与审核规则一致：只有填了却失效的才报）；填了却找不到、或模型标了「场景未定」的才要人处理
-    const scene=(!!shot.sceneId && !places.has(shot.sceneId)) || !!shot.unresolvedScene;
+    // 没填场景的镜头列出来等作者绑定（补镜默认就是空场景）；作者确认过「就是空镜」的不再提醒。
+    // 此前没有出口：每补一镜提示框就常驻，只能随便绑一个场景才能消掉，反而制造错误绑定
+    const scene=!shot.sceneId ? !dismissed.has(shot.id) : !places.has(shot.sceneId) || !!shot.unresolvedScene;
     return missing.length||scene?[{shot,missing,scene}]:[];
   });
   if(!issues.length) return null;
@@ -44,6 +54,15 @@ export default function BindingRepair({project,workId,disabled}:Props){
     }
     const fields=old?{characterIds:[...new Set(shot.characterIds.map(c=>c===old?id:c))]}:
       id===EMPTY_SCENE?{sceneId:undefined,unresolvedScene:undefined}:{sceneId:id,unresolvedScene:undefined};
+    // 没填场景、也没有待定标记的镜头选「保持为空镜」：只是记下「不再提醒」，不改分镜
+    if(id===EMPTY_SCENE && !shot.sceneId && !shot.unresolvedScene){
+      const live=new Set(project.shots.map(s=>s.id));
+      const next=new Set([...dismissed].filter(x=>live.has(x)));
+      next.add(shot.id);
+      setDismissed(next);
+      try{ localStorage.setItem(dismissedKey(workId),JSON.stringify([...next])); }catch{ /* 隐私模式：仅本次有效 */ }
+      return;
+    }
     const shots=project.shots.map(s=>s===shot?{...s,...fields,updatedAt:Date.now()}:s);
     setError('');
     if(!await state.patch(workId,{shots})) setError('保存失败，请刷新后核对。');
@@ -73,8 +92,9 @@ export default function BindingRepair({project,workId,disabled}:Props){
           <select value="" className="w-full rounded border bg-[hsl(var(--bg))] p-2" disabled={disabled||saving}
             onChange={e=>void change(shot,e.target.value)}>
             <option value="">选择场景…</option>
-            {/* 模型标了「场景未定」但这就是空镜：明确选「空镜」清掉标记，不必随便绑一个场景才能消掉提示 */}
-            <option value="__empty__">保持为空镜（清除待绑定标记）</option>
+            {/* 空镜的出口：选了就不再提醒（补镜默认就是空场景，否则每补一镜提示框就常驻）；
+                模型标了「场景未定」的选它则清掉标记 */}
+            <option value="__empty__">保持为空镜（不再提醒）</option>
             {project.scenes.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select></label>}
       </article>)}
