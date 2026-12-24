@@ -33,7 +33,7 @@
 - **仓库是公开的。** 服务器地址、密码、密钥、Token 一律不得写进任何入库文件——包括脚本的默认值、文档示例、测试夹具。需要凭据的脚本必须从参数或环境变量读，不设默认值。写进讨论稿的漏洞利用细节，在修复上线之前不要提交。
 - **读者可达的接口要在 `server/src/middleware/reader-access.ts` 登记。** `/api` 是默认拒绝、显式放行读者；不登记就只有作者能访问。登记新接口时确认响应已裁剪（作品数据走 `routes/works/reader-view.ts` 的白名单视图），对读者开放的写接口还要按用户限流（`rateLimit('write')`，在 `app.ts` 装配）。
 - **仓库根的 `酒馆代码/` 不入库**（第三方内容），依赖它的测试必须写成夹具缺失就跳过（`describe.skipIf(!fixturesAvailable)`），不能在收集阶段直接读文件——否则 CI 的干净检出上永远是红的。写新测试时只用入库的夹具。
-- **`useWorkStore.upsertLocal` 是「找得到就替换、找不到就追加」。** 任何异步操作（润色、改名、生成、回滚）完成后要往 store 写消息之前，必须确认 store 里还是原来那本书（`useWorkStore.getState().work?.id === work.id`），否则旧书的消息会被追加进新书。`stores/work.ts` 的 `loadWork` 有请求序号守卫，新增的加载类方法照此办理。
+- **`useWorkStore.upsertLocal` 是「找得到就替换、找不到就追加」。** 任何异步操作（润色、改名、生成、回滚、采纳候选）完成后再往 store 写消息，一律用 `useWorkStore.getState().upsertLocalFor(workId, message)`——它先确认 store 里还是这本书，不是就不写并返回 false。直接调 `upsertLocal` 的话，期间切了书，旧书的消息会被追加进新书的列表与上下文。`loadWork` 有请求序号守卫，新增的加载类方法照此办理。
 - **部署在反向代理之后要设 `TRUST_PROXY=1`**（`docker-compose.prod.yml` 已设）；端口直连不要设。采信 `X-Forwarded-For` 的前提是请求确实经过可信代理，否则客户端可以伪造地址绕过限流。
 - **结构探索用 `codegraph_explore`。** `code-review-graph` 的图谱是空的，它的查询一律返回「0 问题」，不可信。
 - **数据模型优先强类型**；单文件不超过 300 行，每层目录不超过 8 个条目。
@@ -47,3 +47,4 @@
 - `v3/README.md`
 - `v3/docs/短剧功能说明.md`、`v3/docs/短剧试验台与分集剧本说明.md`
 - `discuss/` 下按日期命名的设计共识与实施计划
+- 带日期的功能笔记（生成稳定性维护、长篇连载验收、全书剧情知识图谱、备份与恢复）在 `AGENTS.md` 的后半部分；那份文件的通用部分与本文件是同一份内容的两份副本，改一处要同步另一处。
