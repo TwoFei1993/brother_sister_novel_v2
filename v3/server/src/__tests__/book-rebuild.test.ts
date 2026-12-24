@@ -44,3 +44,17 @@ it('重建逐章覆盖中段，保留人工设定，拒绝过期请求和跳章'
   expect(recovered.invalidated).toBe(0);
   expect(JSON.stringify(calls[0]?.messages)).toContain('第五章已改写');
 },60000);
+
+it('上游在开流前报错（密钥无效 / 额度不足）→ 502 并带原因，且不留「正在重建」的占用',async()=>{
+  await seedWork(mkWork());
+  await seedMessages(Array.from({length:3},(_,i)=>chapterMsg('m'+i,i+1,'正文'.repeat(1500))));
+  const plan=await rebuild(WID,{});
+  const request=()=>rebuild(WID,{stamp:plan.stamp,chapter:1,revision:plan.revision,...PREFS});
+  for(const [status,hint] of [[401,/密钥|权限/],[429,/额度|限流/]] as const){
+    mockUpstream([{status}]);
+    // 修复前：抛的是 LlmError，被统一错误处理转成「服务器内部错误」
+    await expect(request()).rejects.toMatchObject({status:502,message:expect.stringMatching(hint)});
+    // 失败后没有留下「本书正在生成或重建」的占用：下一次请求照常到达上游
+    expect(calls).toHaveLength(1);
+  }
+},30000);

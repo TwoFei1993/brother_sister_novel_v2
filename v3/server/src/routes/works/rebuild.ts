@@ -8,7 +8,7 @@ import {HttpError} from '../../middleware/validate';
 import {withWorkLock} from '../../middleware/writer';
 import {readAll} from '../../storage/jsonl';
 import {writeJsonAtomic} from '../../storage/store';
-import {runGenerate} from '../../services/llm';
+import {LlmError,runGenerate} from '../../services/llm';
 import {fingerprints,validSnapshots,nextHistory} from '../../services/novel-gen/steps/history';
 import {activeIndex} from '../llm/taskIndex';
 import {messagesFile} from './messages';
@@ -53,11 +53,19 @@ export async function rebuild(id:string,input:z.infer<typeof rebuildSchema>):Pro
     const pinnedState=w.settings.pinnedState??(w.settings.characterState!==last?.characterState?w.settings.characterState:undefined);
     const request=memoryRequest(w,rows,n,prev?.chapter??0,text);
     let raw='';
-    for await(const ev of runGenerate({source:input.source,model:input.model,stream:false,
-      params:{temperature:0.2,max_tokens:request.limit},messages:[{role:'system',content:request.system},
-        {role:'user',content:'前章状态：'+(prev?.characterState??'')+'\n'+request.body}]})){
-      if(ev.kind==='error')throw new HttpError(502,'抽取失败，可从本章重试');
-      if(ev.kind==='text')raw+=ev.text;
+    try {
+      for await(const ev of runGenerate({source:input.source,model:input.model,stream:false,
+        params:{temperature:0.2,max_tokens:request.limit},messages:[{role:'system',content:request.system},
+          {role:'user',content:'前章状态：'+(prev?.characterState??'')+'\n'+request.body}]})){
+        if(ev.kind==='error')throw new HttpError(502,'抽取失败，可从本章重试');
+        if(ev.kind==='text')raw+=ev.text;
+      }
+    } catch (err) {
+      // 上游在开流前就报错（密钥无效 / 额度不足 / 未配密钥）时抛的是 LlmError：不转的话
+      // 用户看到的是「服务器内部错误」，以为服务坏了，实际是该检查密钥或额度
+      if (err instanceof HttpError) throw err;
+      if (err instanceof LlmError) throw new HttpError(502, err.message);
+      throw err;
     }
     const result=request.parse(raw);
     if(!result?.characterState)throw new HttpError(502,'未取得有效状态，原记录保留');

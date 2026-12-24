@@ -215,7 +215,11 @@ export async function extractAndStoreMemoryServer(
 ): Promise<void> {
   const history = await readAll<Message>(messagesFile(workId));
   const fingerprint = fingerprints(history).get(chapterNumber);
-  if (!fingerprint || history.find(m=>m.chapter?.index===chapterNumber)?.content !== chapterText) return;
+  // 同一章号有多条消息（导入 / 异常）时，指纹取的是最后一条，正文也按最后一条比对——
+  // 按第一条比对永远对不上，抽取会被静默跳过（严格模式下连续两次就停链）
+  let latest: Message | undefined;
+  for (const m of history) if (m.chapter?.index === chapterNumber) latest = m;
+  if (!fingerprint || latest?.content !== chapterText) return;
   const source = await readJson<Work>(workFile(workId));
   if (!source) return;
   const view=memoryView(source,history);

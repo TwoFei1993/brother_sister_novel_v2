@@ -14,7 +14,7 @@ import { chapterRange } from '@shared/hooks/chapter-length';
  */
 import { randomUUID } from 'node:crypto';
 
-import type { Message } from '@shared/message';
+import { aiVersion, nextAiVersionName, type Message } from '@shared/message';
 import { bodyLength } from '@shared/hooks/novel-review';
 import { runOnce } from './steps/runOnce';
 export { runOnce };
@@ -60,21 +60,25 @@ async function settleContinuation(
     st.chapterText = rolled.content;
     return { msg: rolled, stop: true };
   }
-  // 重开保护：新增段以章标题开头 = 模型无视续写纪律重新开章 → 丢弃旧半章、只保留新章
-  //（parseChapterTitle 把新章标题剥进 chapter 元数据；旧 chapter.title 保留为兜底）
+  // 重开保护：新增段以章标题开头 = 模型无视续写纪律重新开章 → 以新章为准、只保留新章的正文
+  //（parseChapterTitle 把新章标题剥进 chapter 元数据；旧 chapter.title 保留为兜底）。
+  // 重开前的半章不能丢：留作另一支候选，由作者二选一，并在章节上给出提示——
+  // 此前直接丢弃，已落库的几千字原稿从所有候选里消失，用户得不到任何提示
   const added = next && next.content.length > partial.length ? next.content.slice(partial.length) : '';
   if (next && added.trim().length >= 8 && isChapterRestart(added)) {
     const parsed = parseChapterTitle(added.trim(), undefined, prev.chapter?.index ?? 0);
     const cleanTitle = parsed.title && !/^第\d+章$/.test(parsed.title) ? parsed.title : (prev.chapter?.title ?? '');
+    const kept = aiVersion(partial, nextAiVersionName(next.swipes.map((v) => v.name)));
     const rolled: Message = {
       ...next,
       content: parsed.content,
       directive: prev.directive,
-      swipes: next.swipes.map((v, i) => (i === next.swipeId ? { ...v, content: parsed.content } : v)),
+      swipes: [...next.swipes.map((v, i) => (i === next.swipeId ? { ...v, content: parsed.content } : v)), kept],
       ...(prev.chapter ? { chapter: { ...prev.chapter, title: cleanTitle } } : {}),
     };
     await upsertMessageInternal(st.workId, rolled);
     st.chapterText = rolled.content;
+    st.interrupted = '续写时模型重开了新章，已保留新章；重开前的半章留作另一支候选版本';
     return { msg: rolled, stop: true };
   }
   // 正常续写：chapter/directive 还原为 prev（章节身份不变；title 不被续写指令污染——
@@ -170,7 +174,9 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
     // 第 2..parts 段：续写语义（无缝续写要求块 + 半章进历史 grounding），
     // 分段 stop 不等于整章完成；重放/重开检测与元数据还原同 continueTruncated
     for (let part = 2; part <= parts && msg; part += 1) {
-      if (st.isCancelled()) return { msg: null, cancelled: true };
+      // 段间取消：带上已入库的半章（它是待完成稿），调用方把 id 回给客户端——否则客户端同步视图时
+      // 看不到它，只看到「完成 0/1 章」，下次提交又被「第 N 章尚未完成」挡住，不知道草稿从哪来
+      if (st.isCancelled()) return { msg, cancelled: true };
       // 首段明确要求不收尾。提前达到字数时转入最后一段，给末段保留收束机会。
       const written=bodyLength(msg.content);
       if (written >= tw * WORD_GOAL_RATIO) part=parts;

@@ -2,6 +2,7 @@ import { open, stat, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { dataDir } from '../routes/core/paths';
 import { logger } from '../middleware/logger';
+import { withWorkLock } from '../middleware/writer';
 import { unitLabels, type Usage } from '@shared/hooks/usage';
 
 const file = () => join(dataDir(), 'studio-usage.jsonl');
@@ -50,9 +51,15 @@ function addLine(sums: Map<string, Usage>, line: string): void {
   } catch { logger.warn('跳过损坏的用量记录'); }
 }
 
-/** 用量汇总：只读上次之后新增的字节；末尾没写完的半行留到下次补齐再算 */
-export async function usageSummary(): Promise<Usage[]> {
+/** 用量汇总：只读上次之后新增的字节；末尾没写完的半行留到下次补齐再算。
+ *  同一文件串行：多个请求同时到达（多标签页、刷新时在途请求未取消）时，原先都从上次的偏移读、
+ *  往同一份累计里加，后到的请求把用量算了两遍。 */
+export function usageSummary(): Promise<Usage[]> {
   const path = file();
+  return withWorkLock(`usage:${path}`, () => summarize(path));
+}
+
+async function summarize(path: string): Promise<Usage[]> {
   const info = await stat(path).catch((err: NodeJS.ErrnoException) => {
     if (err.code === 'ENOENT') return null;
     throw err;

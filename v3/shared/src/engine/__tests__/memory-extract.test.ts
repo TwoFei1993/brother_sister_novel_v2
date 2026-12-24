@@ -32,6 +32,36 @@ describe('parseMemoryExtract（LLM 输出解析）', () => {
     const r = parseMemoryExtract('{"characterState":"s","foreshadows":[{},{"desc":"钩子"}]}');
     expect(r?.foreshadows).toHaveLength(1);
   });
+
+  it('思考段里带花括号（推理模型的 <think> 含示例 JSON）：不吞掉真正的结果', () => {
+    const raw = '<think>格式 {"characterState":"草稿"} 大概这样</think>\n{"characterState":"最终状态","foreshadows":[]}';
+    expect(parseMemoryExtract(raw)?.characterState).toBe('最终状态');
+  });
+
+  it('代码块后面跟着含花括号的解释文字：从后往前找到能用的那个对象', () => {
+    const raw = '```json\n{"characterState":"状态","foreshadows":[]}\n```\n以上结果 {} 为空';
+    expect(parseMemoryExtract(raw)?.characterState).toBe('状态');
+  });
+
+  it('字符串里的花括号不影响配对；嵌套对象整体算一个', () => {
+    const quoted = parseMemoryExtract('{"characterState":"他写下了 { 与 } 两个符号","foreshadows":[]}');
+    expect(quoted?.characterState).toBe('他写下了 { 与 } 两个符号');
+    const nested = parseMemoryExtract('前言 {"characterState":"状态","graph":[{"cause":"a","hint":"b"}]} 后记');
+    expect(nested?.characterState).toBe('状态');
+    expect(nested?.graph).toEqual([{ cause: 'a', hint: 'b' }]);
+  });
+
+  it('思考段没闭合的花括号、正文前多出来的左括号：都不影响后面的结果', () => {
+    const unclosedThink = '<think>这里有一个没闭合的 { 符号</think>{"characterState":"状态"}';
+    expect(parseMemoryExtract(unclosedThink)?.characterState).toBe('状态');
+    const strayBrace = '格式 { 如下 {"characterState":"状态"} 以上';
+    expect(parseMemoryExtract(strayBrace)?.characterState).toBe('状态');
+  });
+
+  it('结果在中间、后面还有不含 characterState 的对象：仍然取结果', () => {
+    const raw = '{"characterState":"状态","foreshadows":[]} 补充 {"note":"x"}';
+    expect(parseMemoryExtract(raw)?.characterState).toBe('状态');
+  });
 });
 
 describe('mergeForeshadows（去重合并）', () => {

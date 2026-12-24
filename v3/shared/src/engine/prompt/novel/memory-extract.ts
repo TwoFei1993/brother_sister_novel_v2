@@ -41,12 +41,38 @@ export const MEMORY_EXTRACT_SYSTEM = `你是小说连载的连续性编辑。按
 {"characterState":"保留未变化的旧事实并更新每人位置、生死伤势、能力限制、物品得失、关系、已知秘密与未知信息，不超过600字","event":"用章号、故事时间、事件和后果概括本阶段关键转折，150字内","foreshadows":[{"desc":"新埋的未回收伏笔"}]}
 只采信正文明确事实。死亡、转交、消耗、受伤等状态必须延续至有明确改变。不要把猜测和未来计划写成既成事实。无新增伏笔给空数组。`;
 
-/** 从 LLM 原始输出解析抽取结果（容忍代码块包裹/尾随文字） */
-export function parseMemoryExtract(raw: string): MemoryExtract | null {
-  const m = /\{[\s\S]*\}/.exec(raw);
-  if (!m) return null;
+/** 剥掉推理模型的思考段：里面的示例 JSON、没闭合的花括号都会干扰定位真正的结果 */
+function stripThinking(raw: string): string {
+  return raw.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '');
+}
+
+/**
+ * 文本里每一对配对的花括号围出的片段（字符串内的花括号不计），按右括号出现的先后排列。
+ * 嵌套时外层与内层各算一段；前面多出来、没配对的左括号不影响后面的片段。
+ */
+function braceSpans(text: string): string[] {
+  const spans: string[] = [];
+  const stack: number[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') stack.push(i);
+    else if (ch === '}' && stack.length > 0) spans.push(text.slice(stack.pop()!, i + 1));
+  }
+  return spans;
+}
+
+function toExtract(candidate: string): MemoryExtract | null {
   try {
-    const j = JSON.parse(m[0]) as { graph?:unknown; event?: unknown; characterState?: unknown; foreshadows?: unknown };
+    const j = JSON.parse(candidate) as { graph?:unknown; event?: unknown; characterState?: unknown; foreshadows?: unknown };
     if (typeof j.characterState !== 'string') return null;
     const foreshadows = Array.isArray(j.foreshadows)
       ? j.foreshadows
@@ -62,6 +88,19 @@ export function parseMemoryExtract(raw: string): MemoryExtract | null {
   } catch {
     return null;
   }
+}
+
+/** 从 LLM 原始输出解析抽取结果。
+ *  先剥思考段，再在剩下的内容里找每一对配对花括号围出的片段，从最后闭合的那个往前试，
+ *  取第一个通过的。不能用「第一个 { 到最后一个 }」的贪心匹配：思考段或尾随解释里只要有一个
+ *  花括号，整段就解析失败，抽取被静默跳过（严格模式下连续两次就停链）。 */
+export function parseMemoryExtract(raw: string): MemoryExtract | null {
+  const spans = braceSpans(stripThinking(raw));
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    const parsed = toExtract(spans[i]!);
+    if (parsed) return parsed;
+  }
+  return null;
 }
 
 /**

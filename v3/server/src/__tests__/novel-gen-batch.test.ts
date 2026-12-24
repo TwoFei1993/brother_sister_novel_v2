@@ -19,10 +19,13 @@ describe('取消与失败语义（D6）', () => {
     const result = await runOrchestrate({ isCancelled: () => cancelled });
     expect(result.done).toBe(0);
     expect(result.failed).toBeUndefined(); // 取消非失败
-    expect(result.messageIds).toEqual([]);
+    expect(result.stopped).toBe('cancelled-or-timeout');
     const rows = await readMessages();
     expect(rows).toHaveLength(1); // 已入库段保留（D6）
     expect(rows[0]?.content).toContain('第一段。');
+    // 已入库的半章 id 要带回：否则客户端同步视图时看不到它，下次提交又被
+    // 「第 N 章尚未完成」挡住，不知道草稿从哪来（修复前 messageIds 为空）
+    expect(result.messageIds).toEqual([rows[0]?.id]);
   });
 
   it('cancel 章间生效：第 1 章完成后停链，done=1', async () => {

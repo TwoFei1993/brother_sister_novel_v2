@@ -84,3 +84,12 @@ it('末尾半行（写到一半）暂不消费，补齐后计入', async () => {
   await appendFile(file(), line.slice(20) + '\n', 'utf8');
   expect(await usageSummary()).toEqual([row('half', 7)]);
 });
+
+it('并发汇总不重复累加：多个请求同时到达（多标签页 / 刷新时在途请求未取消）只读一次，结果一致', async () => {
+  await recordUsage(row('a', 100));
+  const results = await Promise.all([usageSummary(), usageSummary(), usageSummary()]);
+
+  expect(results).toEqual([[row('a', 100)], [row('a', 100)], [row('a', 100)]]);
+  expect(await sum('a')).toBe(100); // 修复前：后到的请求把同一段读了两遍，算成 200
+  expect(io.positions).toEqual([0]); // 只读了一次
+});

@@ -148,7 +148,10 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
     st.chapterIndex = i;
     const directive = i === 1 ? input.directive : input.outline ? OUTLINE_DIRECTIVE : '';
     const outcome = await generateOneChapter(st, directive);
-    if (outcome.cancelled) return { done: st.done, stopped: 'cancelled-or-timeout', messageIds }; // 段间取消/超时
+    if (outcome.cancelled) { // 段间取消/超时：已入库的半章 id 一并带回（D6：已入库保留）
+      if (outcome.msg) messageIds.push(outcome.msg.id);
+      return { done: st.done, stopped: 'cancelled-or-timeout', messageIds };
+    }
     if (!outcome.msg) return { done: st.done, failed: outcome.reason ?? '生成失败', messageIds };
     messageIds.push(outcome.msg.id);
     const target = st.work.settings.targetChapterWords ?? 3000;
