@@ -154,7 +154,8 @@ export default function WorkPage() {
           <>
             <AdaptNovel id={work.id} chapters={chapters} />
             <button className={iconBtn} onClick={async () => { if (id && await loadFullBook(id)) setPublishOpen(true); }}>上架</button>
-            {publishOpen && <PublishPanel chapters={chapters} onClose={() => setPublishOpen(false)} />}
+            {/* key：换书时重挂——草稿是按打开时那本书的章节做的快照，留着会把新书的已上架章节当成「改成不上架」 */}
+            {publishOpen && <PublishPanel key={work.id} chapters={chapters} onClose={() => setPublishOpen(false)} />}
           </>
         )}
         {work && work.mode === 'novel' && (

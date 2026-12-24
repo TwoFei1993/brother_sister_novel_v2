@@ -25,17 +25,25 @@ export default function PublishPanel({
   chapters: readonly ChapterMsg[];
   onClose: () => void;
 }) {
-  const work = useWorkStore((s) => s.work);
+  /** 面板属于打开时的那本书：草稿是按它的章节做的快照，换了书这份草稿就不能再用
+   *  （宿主以 key={work.id} 在换书时重挂；保存途中换书则中断，不拿这本书的草稿去改另一本书的章节） */
+  const [ownerId] = useState(() => useWorkStore.getState().work?.id);
   const [drafts, setDrafts] = useState<Drafts>(() =>
     Object.fromEntries(chapters.map((c) => [c.id, c.chapter.publishedVersionId ?? null])),
   );
   const [expanded, setExpanded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  /** 快照之后才出现的章（草稿里没有）视为未改动——否则会被当成「改成不上架」 */
+  function draftOf(c: ChapterMsg): string | null {
+    return c.id in drafts ? (drafts[c.id] ?? null) : (c.chapter.publishedVersionId ?? null);
+  }
+
   /** 有版本可选的章（无版本的章开关禁用，提示先去写） */
   const changeCount = useMemo(
-    () =>
-      chapters.filter((c) => (drafts[c.id] ?? null) !== (c.chapter.publishedVersionId ?? null)).length,
+    () => chapters.filter((c) => draftOf(c) !== (c.chapter.publishedVersionId ?? null)).length,
+    // draftOf 只读 drafts；chapters / drafts 任一变化都要重算
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [chapters, drafts],
   );
 
@@ -52,16 +60,21 @@ export default function PublishPanel({
   }
 
   async function save(): Promise<void> {
-    if (!work || saving) return;
+    if (!ownerId || saving) return;
     setSaving(true);
     try {
       for (const c of chapters) {
-        const next = drafts[c.id] ?? null;
+        // 逐章 PATCH 可能耗时：期间切了书就停，不拿这本书的草稿去改另一本书的章节
+        if (useWorkStore.getState().work?.id !== ownerId) {
+          alert('作品已切换，剩余章节的上架更改没有保存');
+          break;
+        }
+        const next = draftOf(c);
         if (next === (c.chapter.publishedVersionId ?? null)) continue;
         const updated: Message = { ...c, chapter: { ...c.chapter, publishedVersionId: next } };
-        await patchMessage(work.id, updated);
-        // 逐章 PATCH 可能耗时，期间可能已切书：A 的上架状态不写进 B 的消息流
-        useWorkStore.getState().upsertLocalFor(work.id, updated);
+        await patchMessage(ownerId, updated);
+        // 期间切了书：这本书的上架状态不写进另一本书的消息流
+        useWorkStore.getState().upsertLocalFor(ownerId, updated);
       }
       onClose();
     } catch {
@@ -121,7 +134,7 @@ export default function PublishPanel({
         {chapters.length === 0 && <p className="py-16 text-center text-sm text-[hsl(var(--fg-muted))]">还没有章节可上架</p>}
         <ul className="flex flex-col gap-2">
           {chapters.map((c) => {
-            const selected = drafts[c.id] ?? null;
+            const selected = draftOf(c);
             const original = c.chapter.publishedVersionId ?? null;
             const changed = selected !== original;
             const activeVersion = c.swipes[c.swipeId];

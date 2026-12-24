@@ -43,8 +43,8 @@ interface WorkState {
   /** 删除单条消息（D3）：乐观移除 + DELETE 持久化 + 回拉全量 Work 同步 stats；
    *  失败按 createdAt 序回插原位并返回 false（调用方提示） */
   removeMessage: (messageId: string) => Promise<boolean>;
-  /** 设置抽屉保存成功后的全量替换 */
-  setWork: (work: Work) => void;
+  /** 写回作品对象（保存设置、记忆、绑定等异步流程完成时调用）。结果属于别的书就不写，返回是否真的写了 */
+  setWork: (work: Work) => boolean;
   reset: () => void;
 }
 
@@ -144,7 +144,16 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
     }
   },
 
-  setWork: (work) => set({ work }),
+  // 切书守卫：请求在途时用户切到了别的书，这次结果属于旧书，不进 store——否则 store 会变成
+  // 「作品是 A、消息是 B」，此时在 B 页面点生成，新章节会写进 A 的消息流。
+  // 旧书的改动已经落在服务端，回到那本书时重新加载即可看到。所有「保存后写回作品」的调用方
+  // （设置、记忆、绑定、风格各面板）都经过这里，不必各自判断
+  setWork: (work) => {
+    const current = get().work;
+    if (current && current.id !== work.id) return false;
+    set({ work });
+    return true;
+  },
   // 离开书页 reset 时也作废在途的 loadWork（否则响应回来会把刚离开的书重新装进 store）
   reset: () => {
     loadSeq++;

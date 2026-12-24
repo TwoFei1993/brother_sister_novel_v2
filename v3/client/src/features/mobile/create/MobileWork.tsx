@@ -223,7 +223,8 @@ export default function MobileWork() {
           {/* 选段 AI 工具（润色/扩写/重写）：与桌面同源组件，应用后 PATCH 幂等覆盖（失败回滚） */}
           <ChapterSelection workId={work.id} />
 
-          {publishOpen && <PublishPanel chapters={chapters} onClose={() => setPublishOpen(false)} />}
+          {/* key：换书时重挂——草稿是按打开时那本书的章节做的快照，留着会把新书的已上架章节当成「改成不上架」 */}
+          {publishOpen && <PublishPanel key={work.id} chapters={chapters} onClose={() => setPublishOpen(false)} />}
 
           {/* 分区切换（固定底部，位于移动壳 tab 之上；衬线 + 印点） */}
           <nav
