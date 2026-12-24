@@ -3,7 +3,7 @@
  * → 断言本轮新 UI：镜头卡 endState/hookType（A5/B1）、视觉签名（B3）、角色卡大头照按钮与服装库（B4/B5）、
  * 设置页优化器开关（C1）。生图/生视频真实生成不在 e2e 范围（单测 + 手动实测覆盖）。
  *
- * mock 分发：scripts/mock-llm.mjs 对 system 含「短剧分镜师」的请求返回镜头 JSON（含 endState/hookType）。
+ * mock 分发：scripts/tools/mock-llm.mjs 对 system 含「短剧分镜师」的请求返回镜头 JSON（含 endState/hookType）。
  */
 import { join } from 'node:path';
 

@@ -35,7 +35,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: 'node scripts/mock-llm.mjs',
+      command: 'node scripts/tools/mock-llm.mjs',
       cwd: v3Root,
       port: 3100,
       reuseExistingServer: false,

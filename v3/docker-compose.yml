@@ -5,7 +5,7 @@
 #
 # 组成：
 #   app      —— 生产镜像（多阶段 Dockerfile：client 构建产物 + API 同源 :3001）
-#   mock-llm —— OpenAI 兼容假上游（scripts/mock-llm.mjs，:3100）：演练无需真实密钥，
+#   mock-llm —— OpenAI 兼容假上游（scripts/tools/mock-llm.mjs，:3100）：演练无需真实密钥，
 #               在 设置→LLM 接入 选 openai 通道（或冒烟脚本自动写入 secrets）即走通全链路
 #
 # 入口：http://localhost:3011 ｜ 密码：ACCESS_PASSWORD（默认 rehearsal123）
@@ -33,11 +33,11 @@ services:
     restart: unless-stopped
 
   mock-llm:
-    image: node:20-alpine
+    image: node:24-alpine
     container_name: novel-rehearsal-mock
     working_dir: /mock
     volumes:
-      - ./scripts/mock-llm.mjs:/mock/mock-llm.mjs:ro
+      - ./scripts/tools/mock-llm.mjs:/mock/mock-llm.mjs:ro
       - mock-llm-logs:/mock/logs
     command: ['node', '/mock/mock-llm.mjs', '3100']
     ports:

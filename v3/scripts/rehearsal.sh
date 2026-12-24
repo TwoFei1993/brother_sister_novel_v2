@@ -42,14 +42,14 @@ case "${1:-full}" in
     wait_health
 
     echo "[rehearsal] 3/5 phase1 冒烟（登录/密钥/建作品/生成/入库）..."
-    node scripts/rehearsal-smoke.mjs phase1
+    node scripts/tools/rehearsal-smoke.mjs phase1
 
     echo "[rehearsal] 4/5 重启容器验证持久化 ..."
     compose restart app
     wait_health
 
     echo "[rehearsal] 5/5 phase2 冒烟（重启后数据仍在）..."
-    node scripts/rehearsal-smoke.mjs phase2
+    node scripts/tools/rehearsal-smoke.mjs phase2
 
     echo ""
     echo "[rehearsal] ✅ 演练完成。入口 http://localhost:3011（密码 ${ACCESS_PASSWORD}）"

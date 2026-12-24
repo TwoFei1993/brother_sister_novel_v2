@@ -33,8 +33,18 @@ dist-ssr
 .claude/settings.local.json
 .playwright-mcp/
 theme-scifi-bookshelf.png
+app-final-verify.png
+app-sheet-done.png
 用户小说信息/
 酒馆代码/
+
+# 模型权重与工具残留（曾误落在仓库根）
+*.safetensors
+.pw-test.bin
+
+# 知识图谱索引（本地生成）
+.codegraph/
+.code-review-graph/
 
 # 设计走查截图（过程证据，不入库）
 v3/design-audit/

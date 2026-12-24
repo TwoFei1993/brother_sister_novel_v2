@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+    # 只在 easyvoice 自身变化时才构建，主站（v3/）的提交不再白跑
+    paths:
+      - 'easyvoice/**'
+      - '.github/workflows/build-scf.yml'
   workflow_dispatch:
 
 jobs:
