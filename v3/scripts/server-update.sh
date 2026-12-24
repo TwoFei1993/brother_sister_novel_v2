@@ -8,6 +8,14 @@ flock -n 9 || { echo "已有更新任务，跳过"; exit 0; }
 source ./.env
 : "${ACCESS_PASSWORD:?请在 /opt/novel/.env 设置非空密码}"
 export ACCESS_PASSWORD
+# .env 里其余需要在容器里生效的开关（都是可选）：按名单透传，只传名字不传值。
+# AUTH_SECRET 尤其重要：不传的话每次换容器签名密钥都会变，所有人被登出。
+# 新增需要的环境变量时登记到这里，并在部署指南里说明
+optional_env=(AUTH_SECRET TRUST_PROXY TRASH_RETENTION_DAYS LOG_RETENTION_DAYS LOG_LEVEL RATE_LIMIT_DISABLED)
+env_args=()
+for name in "${optional_env[@]}"; do
+  if [[ -n "${!name:-}" ]]; then export "$name"; env_args+=(-e "$name"); fi
+done
 official=ghcr.io/twofei1993
 primary=${REGISTRY:-$official}
 backup=$official
@@ -77,7 +85,7 @@ rollback() {
   docker rename "$previous" "$app" && docker start "$app" || log "恢复失败，请立即检查 docker ps -a"
 }
 trap rollback EXIT
-if docker run -d --name "$app" -p 3001:3001 -e ACCESS_PASSWORD \
+if docker run -d --name "$app" -p 3001:3001 -e ACCESS_PASSWORD "${env_args[@]}" \
     -v novel-data:/app/data -v novel-logs:/app/logs \
     --restart unless-stopped "$target"; then
   for ((i=0; i<30; i++)); do

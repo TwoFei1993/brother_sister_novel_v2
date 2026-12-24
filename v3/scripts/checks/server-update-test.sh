@@ -75,7 +75,13 @@ for CASE in fallback offline same broken unhealthy stale locked direct leftover 
   esac
 done
 : > trace
+printf '%s\n' 'AUTH_SECRET=signing-secret-xyz' 'TRASH_RETENTION_DAYS=30' >> .env
 CASE=same bash update.sh --recreate > result 2>&1
 grep -q '^run .* new$' trace
 if grep -q test-only trace; then exit 1; fi
+# .env 里的可选开关按名字透传给容器；值不出现在命令行里；不在名单里的（REGISTRY 等）不传
+grep -q -- ' AUTH_SECRET ' trace
+grep -q -- ' TRASH_RETENTION_DAYS ' trace
+if grep -q 'signing-secret-xyz' trace; then exit 1; fi
+if grep -q -- ' REGISTRY ' trace; then exit 1; fi
 echo '自动更新离线测试通过'
