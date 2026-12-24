@@ -71,13 +71,23 @@ export async function readSecretsMask(): Promise<SecretsMask> {
 
 export const secretsRouter = Router();
 
-secretsRouter.get('/', async (_req, res) => {
-  res.json(await readSecretsMask());
+// GET/PUT 与下面的 PATCH/单通道 PUT 同风格：async handler 自己 try/catch → next(err)（Express 4 不捕获）
+
+secretsRouter.get('/', async (_req, res, next) => {
+  try {
+    res.json(await readSecretsMask());
+  } catch (error) {
+    next(error);
+  }
 });
 
-secretsRouter.put('/', zodBody(secretsSchema), async (req, res) => {
-  await saveSecrets(req.body as Secrets, true);
-  res.json({ ok: true });
+secretsRouter.put('/', zodBody(secretsSchema), async (req, res, next) => {
+  try {
+    await saveSecrets(req.body as Secrets, true);
+    res.json({ ok: true });
+  } catch (error) {
+    next(error);
+  }
 });
 
 /** 所有通道共享一份文件，串行合并，避免两个面板同时保存时丢失更新。 */

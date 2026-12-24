@@ -39,6 +39,10 @@ services:
     container_name: novel-app
     environment:
       ACCESS_PASSWORD: ${ACCESS_PASSWORD:?必须设置 ACCESS_PASSWORD}
+      # 本应用在 caddy 后面一跳：采信它带来的 X-Forwarded-For / X-Forwarded-Proto，
+      # 登录 cookie 才会带 Secure、限流才按真实客户端地址计数（不设的话所有访问都算 caddy 一个地址）。
+      # 容器端口直连（如 server-update.sh 的单容器部署）不要设：请求头可被客户端伪造
+      TRUST_PROXY: '1'
     volumes:
       - app-data:/app/data
       - app-logs:/app/logs

@@ -14,10 +14,14 @@ import { z } from 'zod';
 
 import { authRequired } from '../middleware/auth';
 import { HttpError, zodBody } from '../middleware/validate';
+import { withWorkLock } from '../middleware/writer';
 import { appendLine, readAll, rewriteAll } from '../storage/jsonl';
 import type { BoardEntry } from '@shared/community';
 import { dataDir } from './core/paths';
 import { findUserById } from '../services/users';
+
+/** 留言板文件的写锁：发留言（追加）与回复 / 删除（整文件重写）共用，否则重写会吞掉并发的追加 */
+const BOARD_LOCK = 'community';
 
 function boardFile(): string {
   return join(dataDir(), 'community.jsonl');
@@ -56,7 +60,8 @@ export const postEntry: RequestHandler = async (req, res, next) => {
       text,
       createdAt: Date.now(),
     };
-    await appendLine(boardFile(), entry);
+    // 与回复 / 删除的整文件重写互斥：重写是「读全量 → 写临时文件 → 替换」，期间追加的留言会被替换掉
+    await withWorkLock(BOARD_LOCK, () => appendLine(boardFile(), entry));
     res.status(201).json(entry);
   } catch (err) {
     next(err);
@@ -71,12 +76,15 @@ export const replyEntry: RequestHandler = async (req, res, next) => {
     if (auth.role !== 'author') throw new HttpError(403, '只有作者可以回复');
     const { id } = req.params;
     const { text } = req.body as z.infer<typeof replySchema>;
-    const all = await readAll<BoardEntry>(boardFile());
-    const idx = all.findIndex((e) => e.id === id);
-    if (idx < 0) throw new HttpError(404, '留言不存在');
-    all[idx] = { ...all[idx]!, reply: { name: '作者', text, at: Date.now() } };
-    await rewriteAll(boardFile(), all);
-    res.json(all[idx]);
+    const saved = await withWorkLock(BOARD_LOCK, async () => {
+      const all = await readAll<BoardEntry>(boardFile());
+      const idx = all.findIndex((e) => e.id === id);
+      if (idx < 0) throw new HttpError(404, '留言不存在');
+      all[idx] = { ...all[idx]!, reply: { name: '作者', text, at: Date.now() } };
+      await rewriteAll(boardFile(), all);
+      return all[idx];
+    });
+    res.json(saved);
   } catch (err) {
     next(err);
   }
@@ -86,11 +94,13 @@ export const deleteEntry: RequestHandler = async (req, res, next) => {
   try {
     const auth = requireAuth(req);
     const { id } = req.params;
-    const all = await readAll<BoardEntry>(boardFile());
-    const target = all.find((e) => e.id === id);
-    if (!target) throw new HttpError(404, '留言不存在');
-    if (auth.role !== 'author' && target.author.uid !== auth.uid) throw new HttpError(403, '只能删除自己的留言');
-    await rewriteAll(boardFile(), all.filter((e) => e.id !== id));
+    await withWorkLock(BOARD_LOCK, async () => {
+      const all = await readAll<BoardEntry>(boardFile());
+      const target = all.find((e) => e.id === id);
+      if (!target) throw new HttpError(404, '留言不存在');
+      if (auth.role !== 'author' && target.author.uid !== auth.uid) throw new HttpError(403, '只能删除自己的留言');
+      await rewriteAll(boardFile(), all.filter((e) => e.id !== id));
+    });
     res.json({ ok: true });
   } catch (err) {
     next(err);

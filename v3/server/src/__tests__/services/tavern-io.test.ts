@@ -8,11 +8,12 @@
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 
-import { authed, eldoriaRaw, defaultPresetRaw, exportParsed, exportRaw, importJson, importOk, makeApp, UUID_RE } from './tavern-io-setup';
+import { authed, defaultPresetRaw, eldoriaRaw, exportParsed, exportRaw, fixturesAvailable, importJson, importOk, makeApp, UUID_RE } from './tavern-io-setup';
 
 // ---------- 世界书：fixture roundtrip ----------
+// 夹具只在开发机上有（「酒馆代码/」不入库）：没有就跳过，不让 CI 的干净检出染红
 
-describe('世界书导入导出（Eldoria fixture）', () => {
+describe.skipIf(!fixturesAvailable)('世界书导入导出（Eldoria fixture）', () => {
   it('导入 Eldoria.json → GET 资产 → raw 全字段深比较无丢失，name 取文件名', async () => {
     const asset = await importOk('worldbooks', JSON.stringify(eldoriaRaw), 'Eldoria.json');
     expect(asset.id).toMatch(UUID_RE);
@@ -81,7 +82,7 @@ describe('世界书位置归一化', () => {
 
 // ---------- 预设：prompt_order 规范化（设计 §4.7） ----------
 
-describe('预设导入导出（Default.json fixture）', () => {
+describe.skipIf(!fixturesAvailable)('预设导入导出（Default.json fixture）', () => {
   it('导入 Default.json → prompt_order 只剩 character_id=100001 一条，其余字段保真', async () => {
     const asset = await importOk('presets', JSON.stringify(defaultPresetRaw), 'Default.json');
     expect(asset.name).toBe('Default'); // Default.json 无顶层 name → 取文件名

@@ -22,7 +22,10 @@ export function getConfig(): Promise<AppConfigDto> {
   return apiFetch<AppConfigDto>('/api/config');
 }
 
-/** 写入运行配置（整文件覆盖：调用方须先 GET 合并再 PUT，避免丢 globalVariables） */
+/**
+ * 写入运行配置（服务端按顶层键合并：没提交的键保留原值；清空 ttsBaseUrl 要显式传空串）。
+ * 调用方仍应先 GET 一并带回，保证 globalVariables 等字段是最新的。
+ */
 export function putConfig(config: AppConfigDto): Promise<{ ok: true }> {
   return apiFetch<{ ok: true }>('/api/config', { method: 'PUT', body: JSON.stringify(config) });
 }
@@ -35,7 +38,7 @@ export function testLlm(source: LlmSource, model?: string): Promise<LlmTestResul
   });
 }
 
-/** 健康自检（免鉴权；TtsPanel 用 tts 三态） */
+/** 健康自检（免鉴权；TtsPanel 用 tts 四态，fail 表示服务器配置文件损坏） */
 export function getHealth(): Promise<HealthDto> {
   return apiFetch<HealthDto>('/api/health');
 }

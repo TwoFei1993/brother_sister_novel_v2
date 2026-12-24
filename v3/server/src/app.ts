@@ -1,8 +1,9 @@
 /**
  * Express 应用装配（工厂函数，supertest 与 main.ts 共用）
  *
- * 中间件顺序：请求日志 → JSON 解析(50mb) → 静态托管(存在时)
- * → 探活 → API 路由组 → 404 → 统一错误处理（zod/HttpError→400，其余→500 人话）
+ * 中间件顺序：安全头 → 请求日志 → JSON 解析(50mb) → 登录/注册限流 → 静态托管(存在时)
+ * → 探活 → /api 读者白名单守卫（默认拒绝，见 middleware/reader-access.ts）→ API 路由组
+ * → 404 → 统一错误处理（zod/HttpError→400，其余→500 人话）
  */
 import { existsSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
@@ -18,7 +19,10 @@ import { ZodError } from 'zod';
 
 import { httpLogger, logger } from './middleware/logger';
 import { isDiskFull, SPACE_ERROR } from './storage/media';
-import { requireAuthor } from './middleware/auth';
+import { authRequired } from './middleware/auth';
+import { isReaderWrite, readerAccessGuard } from './middleware/reader-access';
+import { rateLimit } from './middleware/rate-limit';
+import { trustProxySetting } from './middleware/trust-proxy';
 import { HttpError, formatZodError } from './middleware/validate';
 import { communityRouter } from './routes/community';
 import { ttsRouter } from './routes/tts';
@@ -65,13 +69,31 @@ function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFun
   res.status(500).json({ error: '服务器内部错误，请查看服务端日志' });
 }
 
+/** /data-assets 只放行位图：角色卡 <id>.json 与头像同目录，里面有完整私有提示词；svg 可带脚本也不放行 */
+const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|gif|avif)$/i;
+
 export function createApp(): Express {
   const app = express();
 
   app.disable('x-powered-by');
-  // 反代（caddy/nginx）后识别 X-Forwarded-Proto，使 req.secure/cookie Secure 判定正确
-  app.set('trust proxy', 1);
+  // 是否信任反代带来的 X-Forwarded-*：由 TRUST_PROXY 决定，默认不信任（容器端口直连是当前的生产形态）。
+  // 无条件信任时，客户端伪造 X-Forwarded-For 就能绕过限流或把别人锁在门外；理由与取值见 trust-proxy.ts
+  app.set('trust proxy', trustProxySetting());
+  // 低风险安全头（不加 CSP：站内有内联样式、blob 与 data 资源，CSP 会搞坏功能）
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
   app.use(httpLogger);
+  // 登录/注册限流（按 IP；阈值与开关见 middleware/rate-limit.ts），须在所有 /api 路由之前
+  app.use('/api/auth/login', rateLimit('login'));
+  app.use('/api/auth/register', rateLimit('register'));
+  // 探活免登录：每次都会做一次写盘探针，限流免得被刷
+  app.use('/api/health', rateLimit('health'));
+  // 读者可达的写请求（发评论、留言板）按登录用户限流，挂在读者白名单守卫之后
+  const readerWriteLimiter = rateLimit('write');
   app.use(express.json({ limit: '50mb' }));
 
   // API 响应禁缓存（反馈：改了配音/上架后阅读页拿到旧数据——APK WebView 会缓存无缓存头的 GET）。
@@ -87,6 +109,13 @@ export function createApp(): Express {
   let avatarStatic: ReturnType<typeof express.static> | null = null;
   let avatarDir = '';
   app.use('/data-assets', (req, res, next) => {
+    if (!IMAGE_EXT_RE.test(req.path)) {
+      next(); // 非位图：不进 static（最终 404）
+      return;
+    }
+    // 历史兼容：PNG 角色卡导入曾把 avatar 登记成 /data-assets/characters/<id>.png（多一层目录），
+    // 而底图实际就在 characters/ 根下——去掉这层前缀，存量数据不用迁移也能显示出头像
+    if (req.path.startsWith('/characters/')) req.url = req.url.replace(/^\/characters\//, '/');
     const dir = resolve(dataDir(), 'characters');
     if (dir !== avatarDir || avatarStatic === null) {
       avatarDir = dir;
@@ -113,36 +142,26 @@ export function createApp(): Express {
     res.json({ ok: true });
   });
 
-  // API 路由组（设计 §6）
-  app.use('/api', coreRouter);
-  // P3.1 权限分级 guard：
-  //  - 读者可写：评论 POST（/works/:id/comments）、留言板（自带 authRequired 分级）
-  //  - 读者禁入：创作域平铺路由（characters/worldbooks/presets/regex-scripts/factions/copy/io/llm/extract，
-  //    library 组挂载无 /library 前缀——曾误写 startsWith('/library') 致素材对读者裸奔，50 例实测抓出）
-  //  - 其余非 GET（works/messages 写操作）：作者专属
-  //  - GET 其余（works/messages 读）：放行至路由层（读者过滤见 works.ts/messages.ts）
-  const AUTHOR_ONLY_PREFIXES = [
-    '/library', '/characters', '/worldbooks', '/presets', '/regex-scripts',
-    '/factions', '/copy', '/io', '/llm', '/extract',
-  ];
+  // /api 读者白名单守卫（默认拒绝，显式放行读者；表与依据见 middleware/reader-access.ts）。
+  // coreRouter 必须挂在其后：曾挂在守卫之前，读者可改 /config、/secrets、/migrate。
+  app.use('/api', readerAccessGuard);
   app.use('/api', (req, res, next) => {
-    const p = req.path;
-    if (p.startsWith('/auth/')) return next(); // 登录/注册/登出
-    if (p.startsWith('/community')) return next(); // 留言板：路由内 authRequired 分级
-    if (p.startsWith('/tts/')) return next(); // 听书合成：登录即可用（读者听书；ttsRouter 内自带 authRequired）——压力测试实测读者被 403
-    if (p.startsWith('/works/') && p.endsWith('/comments')) return next(); // 评论：读者可写
-    if (AUTHOR_ONLY_PREFIXES.some((pre) => p === pre || p.startsWith(`${pre}/`))) {
-      return requireAuthor(req, res, next); // 创作域整组作者专属（读写在内）
+    if (isReaderWrite(req.method, req.path)) {
+      readerWriteLimiter(req, res, next);
+      return;
     }
-    if (req.method === 'GET') return next();
-    return requireAuthor(req, res, next);
+    next();
   });
-  app.use('/api', libraryRouter); // library/ 角色卡·世界书·预设·正则（+factions/copy，作者专属）
+  app.use('/api', coreRouter); // 鉴权 / 探活 / 运行配置 / 密钥 / 旧站迁移（组内再按粒度收一次）
+  app.use('/api', libraryRouter); // library/ 角色卡·世界书·预设·正则（+factions/copy/items/duanju-assets，作者专属）
   app.use('/api', worksRouter);   // works/ 作品 CRUD + 消息流（messages 子路由 Task 8）
   app.use('/api', llmRouter);     // llm/ 生成代理（SSE）+ 探活 + tokenize（Task 17，作者专属）
   app.use('/api/extract', extractRouter); // extract/ Word 文档文本提取（向导导入，作者专属）
   app.use('/api/community', communityRouter); // P3.2 留言板（登录即可读写，回复作者专属）
-  app.use('/api/tts', ttsRouter); // 听书合成（登录即可用；读者听书不拦）
+  // 听书合成：登录即可用，按登录用户限流（须先过登录态才能按 uid 计数；未登录仍是 401）。
+  // 挂在这里而不是 tts 路由内，是为了让限流与登录/注册的限流集中在一处装配。
+  app.use('/api/tts', authRequired, rateLimit('tts'));
+  app.use('/api/tts', ttsRouter);
   // ---- 后续任务预留挂载位 ----
 
   // SPA 历史回退：非 API/静态资源且无扩展名的 GET → index.html（react-router 深链接/刷新；

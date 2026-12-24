@@ -7,7 +7,7 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
-import type { RequestHandler, Response } from 'express';
+import type { CookieOptions, Request, RequestHandler, Response } from 'express';
 import { Router } from 'express';
 import { z } from 'zod';
 
@@ -98,9 +98,14 @@ function readCookie(req: IncomingMessage, name: string): string | undefined {
   return undefined;
 }
 
+/** 只读解析当前请求的登录态（不写入 req.auth）：限流按用户计数、健康检查分级用 */
+export function authOf(req: IncomingMessage): AuthInfo | null {
+  return verifyToken(readCookie(req, COOKIE_NAME));
+}
+
 /** 登录态守卫：无有效 token 一律 401（错误消息供前端 toast 直接展示）；有效则注入 req.auth */
 export const authRequired: RequestHandler = (req, res, next) => {
-  const auth = verifyToken(readCookie(req, COOKIE_NAME));
+  const auth = authOf(req);
   if (auth) {
     req.auth = auth;
     next();
@@ -133,28 +138,35 @@ const loginSchema = z.object({
 
 export const authRouter = Router();
 
-function setAuthCookie(req: { secure: boolean }, token: string, res: Response): void {
-  res.cookie(COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    // Secure 跟随实际请求协议（req.secure + trust proxy）：HTTPS 部署带 Secure，
-    // HTTP 直连部署（如 IP:3001）不带——否则浏览器在 http 下不回传 cookie，登录后全 401
-    secure: req.secure,
-    path: '/',
-    maxAge: TOKEN_TTL_MS,
-  });
+/**
+ * 登录 cookie 的公共属性：签发与登出清除必须用同一份（path/secure 不一致浏览器不认这次覆盖）。
+ * Secure 跟随实际请求协议（req.secure + trust proxy）：HTTPS 部署带 Secure，
+ * HTTP 直连部署（如 IP:3001）不带——否则浏览器在 http 下不回传 cookie，登录后全 401。
+ */
+function authCookieOptions(req: { secure: boolean }): CookieOptions {
+  return { httpOnly: true, sameSite: 'lax', secure: req.secure, path: '/' };
 }
 
-authRouter.post('/login', zodBody(loginSchema), async (req, res) => {
-  const dir = dataDir();
-  await seedAuthor(dir); // 幂等对齐作者凭证（随 ACCESS_PASSWORD 轮换）
-  const user = await verifyLogin(dir, req.body.password, req.body.username);
-  if (!user) {
-    res.status(401).json({ error: '用户名或密码错误' });
-    return;
+function setAuthCookie(req: Request, token: string, res: Response): void {
+  res.cookie(COOKIE_NAME, token, { ...authCookieOptions(req), maxAge: TOKEN_TTL_MS });
+}
+
+// Express 4 不捕获 async handler 的 rejection（会变成未处理 rejection、请求挂死），统一 try/catch → next(err)
+
+authRouter.post('/login', zodBody(loginSchema), async (req, res, next) => {
+  try {
+    const dir = dataDir();
+    await seedAuthor(dir); // 幂等对齐作者凭证（随 ACCESS_PASSWORD 轮换；同密码命中缓存不再读盘）
+    const user = await verifyLogin(dir, req.body.password, req.body.username);
+    if (!user) {
+      res.status(401).json({ error: '用户名或密码错误' });
+      return;
+    }
+    setAuthCookie(req, signToken({ uid: user.id, role: user.role }), res);
+    res.json({ ok: true, user: publicOf(user) });
+  } catch (err) {
+    next(err);
   }
-  setAuthCookie(req, signToken({ uid: user.id, role: user.role }), res);
-  res.json({ ok: true, user: publicOf(user) });
 });
 
 const registerSchema = z.object({
@@ -164,14 +176,18 @@ const registerSchema = z.object({
 });
 
 /** 读者注册（作者账号仅种子通道，不接受注册） */
-authRouter.post('/register', zodBody(registerSchema), async (req, res) => {
-  const result = await registerReader(dataDir(), req.body.username, req.body.password, req.body.displayName);
-  if (!result.ok) {
-    res.status(400).json({ error: result.error });
-    return;
+authRouter.post('/register', zodBody(registerSchema), async (req, res, next) => {
+  try {
+    const result = await registerReader(dataDir(), req.body.username, req.body.password, req.body.displayName);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    setAuthCookie(req, signToken({ uid: result.user.id, role: result.user.role }), res);
+    res.status(201).json({ ok: true, user: publicOf(result.user) });
+  } catch (err) {
+    next(err);
   }
-  setAuthCookie(req, signToken({ uid: result.user.id, role: result.user.role }), res);
-  res.status(201).json({ ok: true, user: publicOf(result.user) });
 });
 
 authRouter.get('/check', authRequired, (_req, res) => {
@@ -179,20 +195,19 @@ authRouter.get('/check', authRequired, (_req, res) => {
 });
 
 /** 当前登录用户公开信息（P3：前端身份展示/评论署名用） */
-authRouter.get('/me', authRequired, async (req, res) => {
-  const user = await findUserById(dataDir(), req.auth?.uid ?? '');
-  res.json({ user });
+authRouter.get('/me', authRequired, async (req, res, next) => {
+  try {
+    const user = await findUserById(dataDir(), req.auth?.uid ?? '');
+    res.json({ user });
+  } catch (err) {
+    next(err);
+  }
 });
 
-authRouter.post('/logout', (_req, res) => {
+authRouter.post('/logout', (req, res) => {
   // 无状态 HMAC 设计（§6）：服务端不存会话，登出 = 下发过期 Set-Cookie 覆盖浏览器侧
   // token（path/secure 与签发时一致才能正确覆盖）；已签发 token 在 TTL 内仍自洽有效，
   // 单实例单密码场景可接受。200 恒定返回（重复登出幂等）。
-  res.clearCookie(COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-  });
+  res.clearCookie(COOKIE_NAME, authCookieOptions(req));
   res.json({ ok: true });
 });

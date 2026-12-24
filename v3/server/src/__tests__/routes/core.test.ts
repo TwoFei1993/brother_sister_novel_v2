@@ -144,9 +144,10 @@ describe('GET/PUT /api/secrets', () => {
   });
 });
 
-describe('GET /api/health（免鉴权）', () => {
-  it('无 cookie 可访问 200：storage ok / tts unset / llm 全 false', async () => {
-    const res = await request(createApp()).get('/api/health');
+describe('GET /api/health（免登录可达；TTS 探针与密钥掩码只给作者）', () => {
+  it('作者登录态：storage ok / tts unset / llm 全 false', async () => {
+    const app = createApp();
+    const res = await request(app).get('/api/health').set('Cookie', await loginCookie(app));
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       storage: 'ok',
@@ -155,13 +156,20 @@ describe('GET /api/health（免鉴权）', () => {
     });
   });
 
+  it('未登录：仍是 200（容器探活只看状态码），但只回 storage', async () => {
+    const res = await request(createApp()).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ storage: 'ok' });
+  });
+
   it('config 配置不可达 TTS 地址 → tts down（连接被拒，秒级返回）', async () => {
     const app = createApp();
+    const cookie = await loginCookie(app);
     await request(app)
       .put('/api/config')
-      .set('Cookie', await loginCookie(app))
+      .set('Cookie', cookie)
       .send({ ttsBaseUrl: 'http://127.0.0.1:1', globalVariables: {} });
-    const res = await request(app).get('/api/health');
+    const res = await request(app).get('/api/health').set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.tts).toBe('down');
   });
@@ -173,7 +181,7 @@ describe('GET /api/health（免鉴权）', () => {
       .put('/api/secrets')
       .set('Cookie', cookie)
       .send({ claude: { apiKey: 'claude-key-003' } });
-    const res = await request(app).get('/api/health');
+    const res = await request(app).get('/api/health').set('Cookie', cookie);
     expect(res.body.llm).toEqual({ openai: false, gemini: false, claude: true, zhipu: false, ark: false });
   });
 });

@@ -140,13 +140,31 @@ describe('cookie Secure 标记随请求协议（HTTP 直连部署登录可用）
     expect(setCookie).not.toContain('Secure');
   });
 
-  it('HTTPS 请求（X-Forwarded-Proto=https + trust proxy）→ Set-Cookie 含 Secure', async () => {
+  it('部署在反代之后（TRUST_PROXY=1）：X-Forwarded-Proto=https → Set-Cookie 含 Secure', async () => {
+    process.env.TRUST_PROXY = '1';
+    try {
+      const res = await request(createApp())
+        .post('/api/auth/login')
+        .set('X-Forwarded-Proto', 'https')
+        .send({ password: 'test123' });
+      const setCookie = Array.isArray(res.headers['set-cookie']) ? res.headers['set-cookie'].join('; ') : String(res.headers['set-cookie'] ?? '');
+      expect(setCookie).toContain('token=');
+      expect(setCookie).toContain('Secure');
+    } finally {
+      delete process.env.TRUST_PROXY;
+    }
+  });
+
+  it('默认不信任代理（容器端口直连）：客户端伪造 X-Forwarded-Proto=https 不会让 cookie 带上 Secure', async () => {
+    // 连接本身是 HTTP：带了 Secure 浏览器在 http 下就不回传，登录后全是 401。
+    // 以前无条件「信任一跳」，直连部署下请求头说了算
     const res = await request(createApp())
       .post('/api/auth/login')
       .set('X-Forwarded-Proto', 'https')
       .send({ password: 'test123' });
     const setCookie = Array.isArray(res.headers['set-cookie']) ? res.headers['set-cookie'].join('; ') : String(res.headers['set-cookie'] ?? '');
+    expect(res.status).toBe(200);
     expect(setCookie).toContain('token=');
-    expect(setCookie).toContain('Secure');
+    expect(setCookie).not.toContain('Secure');
   });
 });

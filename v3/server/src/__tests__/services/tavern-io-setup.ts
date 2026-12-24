@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, expect } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,12 +31,19 @@ import { libraryRouter } from '../../routes/library';
 const REPO_ROOT = fileURLToPath(new URL('../../../../..', import.meta.url));
 const FIXTURE_DIR = join(REPO_ROOT, '酒馆代码', 'SillyTavern', 'default', 'content');
 
-export const eldoriaRaw: unknown = JSON.parse(
-  readFileSync(join(FIXTURE_DIR, 'Eldoria.json'), 'utf8'),
-);
-export const defaultPresetRaw: unknown = JSON.parse(
-  readFileSync(join(FIXTURE_DIR, 'presets', 'openai', 'Default.json'), 'utf8'),
-);
+/**
+ * 夹具目录（仓库根的「酒馆代码/」）被 .gitignore 忽略，只存在于开发机；CI 的干净检出里没有。
+ * 读不到时值为 null，由使用方按 fixturesAvailable 把依赖夹具的用例整体跳过——
+ * 不能在模块加载时直接抛错，否则整套测试在收集阶段就红，发版门禁永远过不了。
+ */
+function readFixture(rel: string): unknown {
+  const file = join(FIXTURE_DIR, rel);
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+}
+
+export const eldoriaRaw: unknown = readFixture('Eldoria.json');
+export const defaultPresetRaw: unknown = readFixture(join('presets', 'openai', 'Default.json'));
+export const fixturesAvailable = eldoriaRaw !== null && defaultPresetRaw !== null;
 
 // ---------- 测试装置 ----------
 

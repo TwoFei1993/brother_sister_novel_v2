@@ -9,7 +9,7 @@
  *   （解析逻辑对照酒馆 src/character-card-parser.js：keyword + NUL + base64，ccv3 优先）
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,14 +60,22 @@ function readCardFromPng(buf: Buffer): unknown {
   return JSON.parse(Buffer.from(pick.text, 'base64').toString('utf8'));
 }
 
-const eldoria = JSON.parse(readFileSync(resolve(tavernContent, 'Eldoria.json'), 'utf8'));
-const eldoriaEntry0 = Object.values(eldoria.entries)[0] as Record<string, unknown>;
-const defaultPreset = JSON.parse(
-  readFileSync(resolve(tavernContent, 'presets/openai/Default.json'), 'utf8'),
-);
-const seraphinaCard = readCardFromPng(
-  readFileSync(resolve(tavernContent, 'default_Seraphina.png')),
-);
+// 酒馆样本所在的目录（仓库根的「酒馆代码/」）被 .gitignore 忽略，只存在于开发机；CI 的干净检出里没有。
+// 读不到时下面几个值是空对象，依赖它们的用例按 hasTavernFixtures 整体跳过，而不是在收集阶段抛错。
+const hasTavernFixtures =
+  existsSync(resolve(tavernContent, 'Eldoria.json')) &&
+  existsSync(resolve(tavernContent, 'presets/openai/Default.json')) &&
+  existsSync(resolve(tavernContent, 'default_Seraphina.png'));
+// 返回类型沿用 JSON.parse 的推断（与改造前一致），不在测试里逐处加类型断言
+const readJsonOpt = (rel: string) =>
+  hasTavernFixtures ? JSON.parse(readFileSync(resolve(tavernContent, rel), 'utf8')) : {};
+
+const eldoria = readJsonOpt('Eldoria.json');
+const eldoriaEntry0 = Object.values((eldoria.entries ?? {}) as Record<string, unknown>)[0] as Record<string, unknown>;
+const defaultPreset = readJsonOpt('presets/openai/Default.json');
+const seraphinaCard = hasTavernFixtures
+  ? readCardFromPng(readFileSync(resolve(tavernContent, 'default_Seraphina.png')))
+  : {};
 
 // ---------- 内部格式：严格校验 ----------
 describe('MessageSchema（内部，strict）', () => {
@@ -207,7 +215,7 @@ describe('WorkSchema / NovelSettingsSchema（内部，strict）', () => {
 });
 
 // ---------- 酒馆原生格式：宽松校验 + passthrough 保留未知字段 ----------
-describe('TavernWorldInfoEntrySchema（酒馆原生，passthrough）', () => {
+describe.skipIf(!hasTavernFixtures)('TavernWorldInfoEntrySchema（酒馆原生，passthrough）', () => {
   it('Eldoria.json 第一条真实数据通过（含 role:null、delayUntilRecursion:false 脏数据）', () => {
     const r = TavernWorldInfoEntrySchema.safeParse(eldoriaEntry0);
     expect(r.success).toBe(true);
@@ -231,7 +239,7 @@ describe('TavernWorldInfoEntrySchema（酒馆原生，passthrough）', () => {
   });
 });
 
-describe('TavernPresetSchema / TavernPromptSchema（酒馆原生）', () => {
+describe.skipIf(!hasTavernFixtures)('TavernPresetSchema / TavernPromptSchema（酒馆原生）', () => {
   it('Default.json prompts[0] 通过 TavernPromptSchema', () => {
     const r = TavernPromptSchema.safeParse(defaultPreset.prompts[0]);
     expect(r.success).toBe(true);
@@ -254,7 +262,7 @@ describe('TavernPresetSchema / TavernPromptSchema（酒馆原生）', () => {
   });
 });
 
-describe('TavernCardV2Schema（酒馆原生，PNG 提取）', () => {
+describe.skipIf(!hasTavernFixtures)('TavernCardV2Schema（酒馆原生，PNG 提取）', () => {
   it('Seraphina PNG 提取的 V2 卡通过 schema', () => {
     const r = TavernCardV2Schema.safeParse(seraphinaCard);
     expect(r.success).toBe(true);
@@ -299,7 +307,7 @@ describe('TavernRegexScriptSchema（酒馆原生）', () => {
 });
 
 // ---------- 资产壳：内部 strict 壳 + 酒馆宽松 raw 组合 ----------
-describe('资产壳 Schema（Character/Worldbook/Preset Asset）', () => {
+describe.skipIf(!hasTavernFixtures)('资产壳 Schema（Character/Worldbook/Preset Asset）', () => {
   it('CharacterAsset：壳 strict + card 宽松组合可用', () => {
     const r = CharacterAssetSchema.safeParse({
       id: 'c1',

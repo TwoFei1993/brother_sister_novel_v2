@@ -1,7 +1,8 @@
 /**
  * TTS 面板：easyvoice 服务地址查看/修改（GET/PUT /api/config）+ 连通测试（GET /api/health）
  *
- * PUT /api/config 为整文件覆盖写 → 保存前先 GET 最新配置合并（保留 globalVariables）；
+ * PUT /api/config 按顶层键合并（没提交的键保留服务端原值）；保存前仍先 GET 最新配置一并提交，
+ * globalVariables 原样带回。清空地址要提交空串——缺省的键表示「未提交、保留原值」。
  * 保存成功后同步 settingsStore.config（TTS 消费方从 store 取地址）。
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -13,11 +14,12 @@ import { useSettingsStore } from '../../stores/settings';
 import { getConfig, getHealth, putConfig } from './api';
 import type { AppConfigDto, HealthTts } from './types';
 
-/** tts 三态 → 人话 + 颜色 */
+/** tts 四态 → 人话 + 颜色 */
 const TTS_STATE_TEXT: Record<HealthTts, { text: string; cls: string }> = {
   ok: { text: 'TTS 服务连通正常', cls: 'text-emerald-400' },
   down: { text: 'TTS 服务无法连通，请检查地址或服务是否在线', cls: 'text-[hsl(var(--danger))]' },
   unset: { text: '未设置 TTS 地址', cls: 'text-[hsl(var(--fg-muted))]' },
+  fail: { text: '服务器上的配置文件已损坏，无法读取 TTS 地址，请检查服务器日志', cls: 'text-[hsl(var(--danger))]' },
 };
 
 const inputCls =
@@ -59,9 +61,9 @@ export default function TtsPanel() {
     setSaving(true);
     setSaveMsg(null);
     try {
-      // 整文件覆盖写：先取最新配置合并，避免丢 globalVariables 等字段
+      // 服务端按顶层键合并：globalVariables 等原样带回；清空地址提交空串（缺省的键会被当成「保留原值」）
       const current = await getConfig();
-      const next: AppConfigDto = { ...current, ttsBaseUrl: url || undefined };
+      const next: AppConfigDto = { ...current, ttsBaseUrl: url };
       await putConfig(next);
       setConfig(next); // 同步会话 store，TTS 消费方立即取到新地址
       setSaveMsg({ kind: 'ok', text: '已保存' });

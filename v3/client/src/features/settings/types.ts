@@ -2,7 +2,8 @@
  * 设置域类型（对齐 server Task 5/17 契约）：
  * - secrets：PATCH 单独更新通道，GET 只回布尔掩码
  * - llm/test：{ok:true} 或 {ok:false, code}（HTTP 200，错误经 code 表达）
- * - health：tts 三态 ok/down/unset
+ * - health：tts 四态 ok/down/unset/fail（fail = 服务器上的 config.json 损坏）；
+ *   llm 为通道掩码，secrets.json 损坏时整体为 'fail'
  */
 import type { LlmSource } from '../../stores/settings';
 
@@ -15,14 +16,14 @@ export type SecretsMask = Record<LlmSource, boolean> & { ark?: boolean };
 /** POST /api/llm/test 响应 */
 export type LlmTestResult = { ok: true } | { ok: false; code: string };
 
-/** GET /api/health 的 tts 字段三态 */
-export type HealthTts = 'ok' | 'down' | 'unset';
+/** GET /api/health 的 tts 字段：ok / down / unset / fail（配置文件损坏） */
+export type HealthTts = 'ok' | 'down' | 'unset' | 'fail';
 
 /** GET /api/health 响应（storage/llm 顺带定义，供扩展） */
 export interface HealthDto {
   storage: 'ok' | 'fail';
   tts: HealthTts;
-  llm: SecretsMask;
+  llm: SecretsMask | 'fail';
 }
 
 /** GET/PUT /api/config 响应体：唯一定义在 stores/settings.ts（ConfigDto），此处别名 re-export（review #9 去重） */

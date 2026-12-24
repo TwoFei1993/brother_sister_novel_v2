@@ -1,10 +1,15 @@
 /**
  * 云平台生产环境全功能验证（确保所有更新没问题；绝不删除/更改现有作品）
  * 全程只操作自建的「云平台验证-可删」测试作品与测试物品，最后删除清理。
- * 用法：node scripts/verify-prod-cloud.mjs [BASE] [PASSWORD]
+ * 用法：node scripts/experiments/verify/verify-prod-cloud.mjs <站点地址> <作者密码>
+ *   地址与密码都必须显式传入，不设默认值：本仓库是公开的，写死的默认值等于泄露。
  */
-const BASE = process.argv[2] ?? 'http://124.222.187.155:3001';
-const PASSWORD = process.argv[3] ?? 'Shao2011';
+const BASE = process.argv[2];
+const PASSWORD = process.argv[3];
+if (!BASE || !PASSWORD) {
+  console.error('用法：node scripts/experiments/verify/verify-prod-cloud.mjs <站点地址> <作者密码>');
+  process.exit(2);
+}
 const results = [];
 const ok = (name, cond, detail = '') => {
   results.push({ name, ok: Boolean(cond) });

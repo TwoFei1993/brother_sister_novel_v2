@@ -13,7 +13,7 @@ import { ZodError } from 'zod';
 import { z } from 'zod';
 
 import { HttpError, zodBody } from '../../middleware/validate';
-import { authRequired } from '../../middleware/auth';
+import { requireAuthor } from '../../middleware/auth';
 import { withWorkLock } from '../../middleware/writer';
 import { migrateNovelHistory, type LegacyNovelProject } from '../../services/migrate';
 import { writeJsonAtomic } from '../../storage/store';
@@ -34,7 +34,7 @@ export const migrateRouter = Router();
 
 migrateRouter.post(
   '/migrate/novel-history',
-  authRequired,
+  requireAuthor, // 迁移直接落盘作品：作者专属（读者登录态不够）
   zodBody(migrateBodySchema),
   async (req, res, next) => {
     try {
