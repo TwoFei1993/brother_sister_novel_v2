@@ -95,7 +95,8 @@ export default function MemorySection({ work, onSaved }: MemorySectionProps) {
       <label className="block text-xs">固定设定（续写时保留）
         <textarea className="block w-full rounded border bg-transparent p-2" value={pinned} onChange={e=>setPinned(e.target.value)}/>
       </label>
-      <Rebuild work={work} dirty={unsaved||saving} saved={sync}/>
+      {/* 重建进行中把上面的记忆设置整块锁住：重建要几分钟到几十分钟，期间改的设置会在收尾同步时被冲掉 */}
+      <Rebuild work={work} dirty={unsaved||saving} saved={sync} lock={setSaving}/>
       <p className="mb-2 text-xs" data-testid="memory-checkpoint">
         {work.memoryHistory?.length?'最近一次抽取记录到第 '+work.memoryHistory.at(-1)!.chapter+' 章，改稿后仅使用版本匹配的记录。':'暂无自动抽取记录。'}
       </p>

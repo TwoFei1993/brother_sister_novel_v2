@@ -6,7 +6,8 @@ import {apiFetch} from '../../../api/client';
 import {getWork} from '../../../api/works';
 import {useSettingsStore} from '../../../stores/settings';
 
-export function Rebuild({work,dirty,saved}:{work:Work;dirty:boolean;saved:(w:Work)=>void}){
+/** lock：重建进行中让宿主把记忆设置整块锁住（重建要几分钟到几十分钟，期间改的设置会在收尾同步时被冲掉） */
+export function Rebuild({work,dirty,saved,lock}:{work:Work;dirty:boolean;saved:(w:Work)=>void;lock?:(on:boolean)=>void}){
   const [plan,setPlan]=useState<RebuildPlan>();
   const [start,setStart]=useState(0);
   const [busy,setBusy]=useState(false);
@@ -28,6 +29,7 @@ export function Rebuild({work,dirty,saved}:{work:Work;dirty:boolean;saved:(w:Wor
     if(busy||(!check&&!todo.length))return;
     if(!check && !confirm('第 '+actual+' 至 '+todo.at(-1)+' 章，共 '+todo.length+' 次调用，发送给 '+model+'，产生费用，并从起始章起替换自动记忆、清除旧摘要。已保存正文不变。继续？'))return;
     stop.current=false;setBusy(true);setNote('');
+    if(!check)lock?.(true);
     let changed=false;
     try{
       if(check){
@@ -54,6 +56,7 @@ export function Rebuild({work,dirty,saved}:{work:Work;dirty:boolean;saved:(w:Wor
         catch{setNote('已写入，请刷新后核对')}
       }
       setBusy(false);
+      lock?.(false);
     }
   }
   const estimate=plan && price('input') && price('output')?

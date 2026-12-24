@@ -3,6 +3,8 @@ import type { DuanjuProject,DuanjuShot } from '@shared/duanju';
 import { useDuanjuStore } from '../../store';
 
 interface Props {project:DuanjuProject;workId:string;disabled:boolean}
+/** 场景下拉里「保持为空镜」的取值（真实场景 id 不会是它） */
+const EMPTY_SCENE='__empty__';
 export default function BindingRepair({project,workId,disabled}:Props){
   const saving=useDuanjuStore(s=>s.saving);
   const [error,setError]=useState('');
@@ -10,7 +12,8 @@ export default function BindingRepair({project,workId,disabled}:Props){
   const places=new Set(project.scenes.map(s=>s.id));
   const issues=project.shots.flatMap(shot=>{
     const missing=[...new Set(shot.characterIds.filter(id=>!cast.has(id)))];
-    const scene=!shot.sceneId || !places.has(shot.sceneId) || !!shot.unresolvedScene;
+    // 没填场景的空镜不算待绑定（与审核规则一致：只有填了却失效的才报）；填了却找不到、或模型标了「场景未定」的才要人处理
+    const scene=(!!shot.sceneId && !places.has(shot.sceneId)) || !!shot.unresolvedScene;
     return missing.length||scene?[{shot,missing,scene}]:[];
   });
   if(!issues.length) return null;
@@ -40,7 +43,7 @@ export default function BindingRepair({project,workId,disabled}:Props){
       return;
     }
     const fields=old?{characterIds:[...new Set(shot.characterIds.map(c=>c===old?id:c))]}:
-      {sceneId:id,unresolvedScene:undefined};
+      id===EMPTY_SCENE?{sceneId:undefined,unresolvedScene:undefined}:{sceneId:id,unresolvedScene:undefined};
     const shots=project.shots.map(s=>s===shot?{...s,...fields,updatedAt:Date.now()}:s);
     setError('');
     if(!await state.patch(workId,{shots})) setError('保存失败，请刷新后核对。');
@@ -69,7 +72,10 @@ export default function BindingRepair({project,workId,disabled}:Props){
         {scene && <label>场景 {shot.unresolvedScene}
           <select value="" className="w-full rounded border bg-[hsl(var(--bg))] p-2" disabled={disabled||saving}
             onChange={e=>void change(shot,e.target.value)}>
-            <option value="">选择场景…</option>{project.scenes.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value="">选择场景…</option>
+            {/* 模型标了「场景未定」但这就是空镜：明确选「空镜」清掉标记，不必随便绑一个场景才能消掉提示 */}
+            <option value="__empty__">保持为空镜（清除待绑定标记）</option>
+            {project.scenes.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select></label>}
       </article>)}
     </div>
