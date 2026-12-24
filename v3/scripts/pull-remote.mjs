@@ -53,24 +53,26 @@ for (const w of works) {
     mkdirSync(dir, { recursive: true });
 
     // 达到接口请求上限时无法证明已取全，拒绝把截断的数据标成完整作品。
+    // work.json 是完成标志（上面已按它跳过完整作品）：走到这里还没有它，说明上次拉到一半——
+    // 消息写成功、work.json 写失败（比如磁盘满）。重跑必须能覆盖那半成品，否则撞上 EEXIST 永久失败
+    const flag = 'w';
     if (full.mode !== 'duanju') {
       const msgs = await api(`/api/works/${w.id}/messages?tail=1000`, {}, cookie);
       if (!Array.isArray(msgs.messages) || msgs.messages.length >= 1000) throw new Error('消息不完整或达到上限，请使用完整备份');
       const lines = msgs.messages.map((m) => JSON.stringify(m)).join('\n');
-      writeFileSync(join(dir, 'messages.jsonl'), lines ? lines + '\n' : '', { encoding: 'utf8', flag: 'wx' });
+      writeFileSync(join(dir, 'messages.jsonl'), lines ? lines + '\n' : '', { encoding: 'utf8', flag });
     } else {
       // duanju：project.json 一并拉（剧本/角色/场景/分镜全在里面）
       try {
         const project = await api(`/api/works/${w.id}/duanju`, {}, cookie);
         mkdirSync(join(dir, 'duanju'), { recursive: true });
-        writeFileSync(join(dir, 'duanju', 'project.json'), JSON.stringify(project, null, 2), { encoding: 'utf8', flag: 'wx' });
+        writeFileSync(join(dir, 'duanju', 'project.json'), JSON.stringify(project, null, 2), { encoding: 'utf8', flag });
       } catch (e) {
         failed.push({ title: w.title, err: e.message });
         continue;
       }
     }
-    // work.json 是下一次拉取的跳过标志，消息或项目失败时保留重试机会。
-    writeFileSync(join(dir, 'work.json'), JSON.stringify(full, null, 2), { encoding: 'utf8', flag: 'wx' });
+    writeFileSync(join(dir, 'work.json'), JSON.stringify(full, null, 2), { encoding: 'utf8', flag });
     pulled += 1;
     console.log(`  ✅ [${full.mode}] ${full.title}`);
   } catch (e) {

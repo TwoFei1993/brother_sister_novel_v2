@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../../.."
 mkdir -p logs backups
 exec > >(tee -a logs/recovery-source.log) 2>&1
 tmp=$(mktemp backups/.asset-recovery-XXXXXXXX)
-trap 'rm -f -- "$tmp" "$tmp.ids" "$tmp.received"' EXIT
+trap 'rm -f -- "$tmp" "$tmp.ids" "$tmp.received" "$tmp.missing"' EXIT
 pnpm --filter @v3/server exec tsx checks/recover.mts --list-missing | tr -d '\r' | LC_ALL=C sort -u > "$tmp.ids"
 if [[ ! -s "$tmp.ids" ]]; then echo '没有缺失的引用'; exit 0; fi
 host=${NOVEL_SSH_HOST:?请指定已登记的生产服务器}
@@ -30,6 +30,12 @@ REMOTE
 ssh -T -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 -o UpdateHostKeys=no "$host" "$remote" < "$tmp.ids" > "$tmp"
 tar -tzf "$tmp" | LC_ALL=C sort -u > "$tmp.received"
 if [[ -n "$(LC_ALL=C comm -13 "$tmp.ids" "$tmp.received")" ]]; then echo '收到清单外文件，拒绝归档'; exit 1; fi
+# 清单内却没收到的（远端已不存在）：明确报出来，不当作「全部取回」；随后的只读校验会因此不通过
+LC_ALL=C comm -23 "$tmp.ids" "$tmp.received" > "$tmp.missing" || true
+if [[ -s "$tmp.missing" ]]; then
+  echo "注意：清单里有 $(wc -l < "$tmp.missing") 项远端不存在、未能取回："
+  sed 's/^/  /' "$tmp.missing"
+fi
 out="backups/assets-$(date +%Y%m%d-%H%M%S)-$$.tar.gz"
 mv "$tmp" "$out"
 sha256sum "$out" > "$out.sha256"

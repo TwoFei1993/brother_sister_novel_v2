@@ -36,8 +36,15 @@ if ! pull_image "$primary"; then
 fi
 
 if docker container inspect "$previous" >/dev/null 2>&1; then
-  log "检测到上次保留的 $previous，请先人工检查容器状态"
-  exit 1
+  # 上次更新成功、但旧容器没删掉（docker rm 失败）：新版在跑时它只是残留，清掉后继续更新；
+  # 新版不在跑说明状态不明，仍然停下来让人看
+  if [[ "$(docker container inspect --format '{{.State.Running}}' "$app" 2>/dev/null)" == true ]]; then
+    log "清理上次没删掉的旧容器 $previous"
+    docker rm "$previous" >/dev/null
+  else
+    log "检测到上次保留的 $previous，请先人工检查容器状态"
+    exit 1
+  fi
 fi
 state=$(docker container inspect --format '{{.Image}} {{.State.Running}}' "$app")
 read -r current running <<< "$state"
@@ -76,7 +83,10 @@ if docker run -d --name "$app" -p 3001:3001 -e ACCESS_PASSWORD \
   for ((i=0; i<30; i++)); do
     if docker exec "$app" wget -q -T 3 -t 1 -O /dev/null http://127.0.0.1:3001/api/health; then
       trap - EXIT
-      docker rm "$previous"
+      # 新版已经健康：旧容器删不掉不算更新失败（下次运行发现新版在跑会自动清理），只告警
+      if ! docker rm "$previous"; then
+        log "警告：旧容器 $previous 没删掉，可手动执行 docker rm $previous；不影响新版运行"
+      fi
       log "更新成功 $target"
       exit 0
     fi
