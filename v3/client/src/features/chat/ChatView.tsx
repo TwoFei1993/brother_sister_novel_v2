@@ -16,6 +16,15 @@ import { Avatar, MessageBubble, UserBubble } from './ChatBubbles';
 import MemberBar from './MemberBar';
 import { isImplicitDirective } from './chat-directives';
 
+/** 成员加载失败/为空时的引导态（ChatWorkspace 在解析不出对话成员时渲染） */
+export function EmptyMembers(): React.ReactElement {
+  return (
+    <div className="flex flex-1 items-center justify-center px-6 text-center" data-testid="chat-no-members">
+      <p className="text-sm text-[hsl(var(--fg-muted))]">还没有可对话的角色——请从「作品设置」或「角色绑定」添加至少一张角色卡</p>
+    </div>
+  );
+}
+
 export interface ChatViewProps {
   messages: Message[];
   members: ChatMember[];

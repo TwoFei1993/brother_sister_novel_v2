@@ -16,6 +16,9 @@ import { create } from 'zustand';
 import { getDuanjuProject, patchDuanju } from '../../api/duanju';
 import type { DuanjuPatch, DuanjuProject } from '@shared/duanju';
 
+/** patch 的提交字段：对象=调用方构造的快照；函数=排队轮到时基于最新 project 计算（见 patch 的排队说明） */
+export type DuanjuPatchFields = Partial<Omit<DuanjuPatch, 'revision'>> | ((cur: DuanjuProject) => Partial<Omit<DuanjuPatch, 'revision'>>);
+
 interface DuanjuState {
   project: DuanjuProject | null;
   loading: boolean;
@@ -26,8 +29,10 @@ interface DuanjuState {
   conflict: boolean;
   saveError: string | null;
   load: (workId: string) => Promise<void>;
-  /** 局部字段提交；成功本地刷新并返回 true */
-  patch: (workId: string, fields: Partial<Omit<DuanjuPatch, 'revision'>>) => Promise<boolean>;
+  /** 局部字段提交；成功本地刷新并返回 true。
+   *  连续提交按顺序排队、每次用上一次返回的 revision（此前直接拿 cur.revision 并发提交——
+   *  弱网下连续击键的多个 PATCH 同一 revision，后发的 409、受控值被重置丢字）。 */
+  patch: (workId: string, fields: DuanjuPatchFields) => Promise<boolean>;
   /**
    * 接受服务端传来的最新作品数据——加载、保存、流水线写入三个入口统一走这里：
    * 只在当前加载的就是这本书、且版本号不小于本地时才替换（晚到的旧响应不会把版本号退回去，
@@ -50,6 +55,8 @@ const INITIAL = {
 /** load 请求序号 + 已加载 workId（模块级，防并发乱序与跨 work 串台） */
 let loadSeq = 0;
 let loadedWorkId = '';
+/** patch 串行队列尾（模块级）：每次提交接在前一次完成之后，执行时再读 revision */
+let patchChain: Promise<unknown> = Promise.resolve();
 
 export const useDuanjuStore = create<DuanjuState>()((set, get) => ({
   ...INITIAL,
@@ -75,26 +82,33 @@ export const useDuanjuStore = create<DuanjuState>()((set, get) => ({
     if (cur && project.revision < cur.revision) return;
     set({ project: normalizeShots(project) });
   },
-  patch: async (workId, fields) => {
-    const cur = get().project;
-    if (!cur) return false;
-    set({ saving: true, conflict: false, saveError: null });
-    try {
-      const next = await patchDuanju(workId, cur.revision, fields);
-      get().adopt(workId, next);
-      set({ saving: false });
-      return true;
-    } catch (err) {
-      if (loadedWorkId !== workId) return false;
-      const status = err instanceof Error && 'status' in err ? err.status : undefined;
-      const detail = err instanceof Error ? err.message : '请检查网络后重试';
-      set({
-        saving: false,
-        conflict: status === 409,
-        saveError: status === 409 ? null : (status === 400 ? '校验失败：' : '保存失败：') + detail,
-      });
-      return false;
-    }
+  patch: (workId, fields) => {
+    // 接在前一次提交之后：轮到时再读 project.revision（前一次成功已 adopt 新版本号）。
+    // fields 为函数时同样在轮到时求值——前一次的改动已在 project 里，不会被本次的旧快照覆盖回去
+    const run = patchChain.then(async () => {
+      if (loadedWorkId !== workId) return false; // 排队期间切书：不再提交旧书的改动
+      const cur = get().project;
+      if (!cur) return false;
+      set({ saving: true, conflict: false, saveError: null });
+      try {
+        const next = await patchDuanju(workId, cur.revision, typeof fields === 'function' ? fields(cur) : fields);
+        get().adopt(workId, next);
+        set({ saving: false });
+        return true;
+      } catch (err) {
+        if (loadedWorkId !== workId) return false;
+        const status = err instanceof Error && 'status' in err ? err.status : undefined;
+        const detail = err instanceof Error ? err.message : '请检查网络后重试';
+        set({
+          saving: false,
+          conflict: status === 409,
+          saveError: status === 409 ? null : (status === 400 ? '校验失败：' : '保存失败：') + detail,
+        });
+        return false;
+      }
+    });
+    patchChain = run.catch(() => undefined); // 队列不因单次失败而中断
+    return run;
   },
   clearConflict: () => set({ conflict: false, saveError: null }),
   reset: () => {

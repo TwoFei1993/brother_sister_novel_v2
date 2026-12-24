@@ -2,6 +2,7 @@
  * ✨ AI 润色单章（从 TextPane 抽出：提示词与生成调用与 UI 无关，便于复用与行数控制）。
  * 保持情节/人物/事实不变提升文笔，生成待审核版本（旧版本保留）。
  */
+import { dialogue } from '@shared/manuscript/policy';
 import { generateTextOnce } from '../../../../../api/llm';
 import { patchMessage } from '../../../../../api/works';
 import { useWorkStore } from '../../../../../stores/work';
@@ -25,6 +26,7 @@ export async function polishChapterText(work: Work, current: Message): Promise<M
           content:
             `你是资深小说编辑。请在完全不改变以下章节的情节走向、人物性格、对话内容与事实设定的前提下润色正文：` +
             `修正病句与错别字、提升文字质感与画面感、优化叙事节奏。字数变化限于原稿的 ±10%。直接输出润色后的全文，不要任何解释、标题或前后缀。` +
+            '\n'+dialogue(work.settings.writingPolicy,current.chapter?.index??1)+
             `\n\n【章节】第${current.chapter?.index ?? 1}章 ${current.chapter?.title || ''}\n\n【正文】\n${current.content}`,
         },
       ],
@@ -35,6 +37,8 @@ export async function polishChapterText(work: Work, current: Message): Promise<M
   if (!cleaned) throw new Error('模型无输出');
   const updated = polishCandidate(current, cleaned);
   await patchMessage(work.id, updated);
-  useWorkStore.getState().upsertLocal(updated);
+  // 润色耗时数十秒，期间用户可能已返回书架打开另一本书：入库到原书不丢，但不进当前书的列表
+  // （同族守卫：ChapterSelection / ChapterReview）
+  useWorkStore.getState().upsertLocalFor(work.id, updated);
   return updated;
 }

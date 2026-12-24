@@ -17,12 +17,15 @@ export interface Foreshadow {
   desc: string;
   /** 埋设章号 */
   plantedAt: number;
+  dueAt?: number;
   /** 已回收标记（人工在作品设置里勾选） */
   resolved?: boolean;
 }
 
 /** 抽取结果（LLM JSON → 强类型） */
 export interface MemoryExtract {
+  graph?:unknown;
+  event?: string;
   characterState: string;
   foreshadows: Array<{ desc: string }>;
 }
@@ -34,16 +37,16 @@ export function hashId(text: string): string {
   return Math.abs(h).toString(36);
 }
 
-export const MEMORY_EXTRACT_SYSTEM = `你是小说连载的连续性编辑。阅读最新一章正文，输出两类结构化记忆（严格 JSON，无其他文字）：
-{"characterState":"人物当前状态卡：每位主要角色一小段——所在位置/身体状态/持有物/与其他角色的关系变化。只记录「会随剧情改变」的动态事实，静态设定（外貌/性格）不要写。300 字内。","foreshadows":[{"desc":"本章新埋下的伏笔/悬念钩子，一句话"}]}
-规则：只提取「新出现或本章发生变化」的动态事实与「本章新埋」的伏笔；没有就输出空数组/空串。`;
+export const MEMORY_EXTRACT_SYSTEM = `你是小说连载的连续性编辑。按时间顺序阅读所给章节，严格输出 JSON。
+{"characterState":"保留未变化的旧事实并更新每人位置、生死伤势、能力限制、物品得失、关系、已知秘密与未知信息，不超过600字","event":"用章号、故事时间、事件和后果概括本阶段关键转折，150字内","foreshadows":[{"desc":"新埋的未回收伏笔"}]}
+只采信正文明确事实。死亡、转交、消耗、受伤等状态必须延续至有明确改变。不要把猜测和未来计划写成既成事实。无新增伏笔给空数组。`;
 
 /** 从 LLM 原始输出解析抽取结果（容忍代码块包裹/尾随文字） */
 export function parseMemoryExtract(raw: string): MemoryExtract | null {
   const m = /\{[\s\S]*\}/.exec(raw);
   if (!m) return null;
   try {
-    const j = JSON.parse(m[0]) as { characterState?: unknown; foreshadows?: unknown };
+    const j = JSON.parse(m[0]) as { graph?:unknown; event?: unknown; characterState?: unknown; foreshadows?: unknown };
     if (typeof j.characterState !== 'string') return null;
     const foreshadows = Array.isArray(j.foreshadows)
       ? j.foreshadows
@@ -53,14 +56,16 @@ export function parseMemoryExtract(raw: string): MemoryExtract | null {
           })
           .filter((f): f is { desc: string } => f !== null)
       : [];
-    return { characterState: j.characterState.trim(), foreshadows };
+    return { characterState: j.characterState.trim(), foreshadows,
+      ...(Array.isArray(j.graph)?{graph:j.graph}:{}),
+      ...(typeof j.event === 'string' ? { event:j.event.trim().slice(0,300) } : {}) };
   } catch {
     return null;
   }
 }
 
 /**
- * 合并伏笔登记：新伏笔按 desc 去重（hashId 相同跳过），保留已有登记的原 id 与 plantedAt；
+ * 合并伏笔登记：新伏笔未回收时按描述去重，回收后允许在其他章节再次埋设，保留已有登记的原 id 与 plantedAt；
  * resolved 的不复活。返回新列表（不含 id 的旧数据兼容：缺 id 自动补）。
  */
 export function mergeForeshadows(
@@ -68,11 +73,12 @@ export function mergeForeshadows(
   plantedAt: number,
   fresh: Array<{ desc: string }>,
 ): Foreshadow[] {
-  const base = (existing ?? []).map((f) => ({ id: f.id ?? hashId(f.desc + f.plantedAt), desc: f.desc, plantedAt: f.plantedAt, ...(f.resolved ? { resolved: true } : {}) }));
-  const out = [...base];
+  const out:Foreshadow[] = (existing ?? []).map(f=>({...f,id:f.id??hashId(f.desc+f.plantedAt)}));
   for (const f of fresh) {
-    const id = hashId(f.desc);
-    if (out.some((e) => e.id === id || (e.desc === f.desc && e.plantedAt === plantedAt))) continue;
+    if(out.some(e=>e.desc.trim()===f.desc.trim() && (!e.resolved || e.plantedAt===plantedAt))) continue;
+    const prefix=hashId(f.desc);
+    let id=prefix;
+    for(let n=1;out.some(e=>e.id===id);n++) id=prefix+'-'+plantedAt+'-'+n;
     out.push({ id, desc: f.desc, plantedAt });
   }
   return out;
@@ -93,5 +99,6 @@ export interface ForeshadowInput {
   id: string;
   desc: string;
   plantedAt: number;
+  dueAt?: number;
   resolved?: boolean;
 }

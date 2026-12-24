@@ -6,15 +6,25 @@ import type { Comment, CommentType } from '@shared/comment';
 
 import { CommentNoteInput } from './ReaderParts';
 
+/** 当前用户能否删这条评论：与服务端同一规则——作者可删任何评论，读者只能删自己发的 */
+export function canRemoveComment(comment: Comment, viewer: { id: string; role: 'author' | 'reader' } | null): boolean {
+  if (!viewer) return false;
+  if (viewer.role === 'author') return true;
+  return comment.author?.uid === viewer.id;
+}
+
 /** 本章批注（含历史版本折叠） */
 export function CommentsSection({
   comments,
   versionId,
   onRemove,
+  canRemove,
 }: {
   comments: readonly Comment[];
   versionId: string;
   onRemove: (cid: string) => void;
+  /** 缺省不显示删除按钮（由 Reader 按当前用户传入 canRemoveComment） */
+  canRemove?: (comment: Comment) => boolean;
 }) {
   if (comments.length === 0) return null;
   return (
@@ -31,9 +41,11 @@ export function CommentsSection({
                   {c.author?.name ?? '作者'} · v{c.versionName}
                   {stale && ' · 原文已变'}
                 </span>
-                <button type="button" onClick={() => onRemove(c.id)} className="ml-auto text-[10px] text-[hsl(var(--fg-muted))] underline">
-                  删除
-                </button>
+                {canRemove?.(c) && (
+                  <button type="button" onClick={() => onRemove(c.id)} className="ml-auto text-[10px] text-[hsl(var(--fg-muted))] underline">
+                    删除
+                  </button>
+                )}
               </div>
               <p className="text-[hsl(var(--fg-muted))]">「{c.quote.length > 40 ? `${c.quote.slice(0, 40)}…` : c.quote}」</p>
               {c.text && <p className="mt-0.5">{c.text}</p>}

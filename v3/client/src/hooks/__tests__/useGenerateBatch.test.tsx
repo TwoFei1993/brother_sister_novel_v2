@@ -125,11 +125,14 @@ beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   calls = [];
-  pollScript = [];
+  // 默认脚本：1 拍即 done（只关心提交契约的测试用；此前为空数组时 stub 返回空 body——
+  // 原 fetchJson 容错成 failed 终态，改走 apiFetch 后是抖动重试，故给明确终态）
+  pollScript = [{ status: 'done', resultMessages: 0, resultMessageIds: [] }];
   pollIdx = 0;
   storedMessages = [];
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  // 当前打开的书 = w1（useNovelTask 写 store 前校验「当前 store 就是目标书」）
+  useWorkStore.setState({ work: workFixture(3), messages: [] });
   useSettingsStore.getState().setLlmPrefs({ source: 'openai', model: 'gpt-4o' });
   stubTaskRoute();
 });
@@ -144,7 +147,7 @@ afterEach(async () => {
   roots.length = 0;
   document.body.innerHTML = '';
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  useWorkStore.setState({ work: null, messages: [] });
 });
 
 describe('useGenerate.runBatch（一键连写——server 任务路径，M2 Chunk 4）', () => {

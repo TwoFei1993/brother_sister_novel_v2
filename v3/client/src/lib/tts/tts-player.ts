@@ -5,155 +5,27 @@
  * - useSyncExternalStore 订阅快照；Reader/听书条/悬浮窗共用同一状态源
  * - 逐段合成（useMobileTts 同款双引擎路由：MiniMax 走服务端转发、Edge 走 easyvoice）
  * - 失败自动重试/跳段（连续 3 段失败停止并回调错误）；倍速 1/1.25/1.5/2（反馈⑤，持久化）
+ *
+ * 实现已拆到 ./tts-player/ 子目录；本文件保留播放循环（token/currentBook/routed）、公开控制、定时停止、
+ * 调试出口与 React 绑定，并转发原导出（调用方与测试的 import 路径不变）：
+ * - store：快照状态源（state / set / 订阅 / 错误回调 / 倍速持久化键）
+ * - synth：逐段合成与退避重试
+ * - prefetch：预取缓存
+ * - media-session：原生保活桥与 MediaSession 元数据
+ * - audio-output：当前音频元素引用与单段播放
  */
-import { useSyncExternalStore } from 'react';
-
-import { useSettingsStore } from '../../stores/settings';
-import { engineOf, routeMobileParas, synthVoiceOf, type MobileRoutedPara } from './mobile-cast';
 import { NARRATOR_VOICE_KEY } from './voice-route';
+import { routeMobileParas, type MobileRoutedPara } from './mobile-cast';
+import { audioRef, playUrl } from './tts-player/audio-output';
+import { nativeKeepAlive, updateMediaSession } from './tts-player/media-session';
+import { clearPrefetch, prefetch, revokeIfBlob } from './tts-player/prefetch';
+import { synthWithRetry } from './tts-player/synth';
+import { notifyError, set, SPEED_KEY, state, usePlayerSnapshot, type PlayerBook } from './tts-player/store';
 
-// ---------- 状态 ----------
+export { synthParaUrl } from './tts-player/synth';
+export { setPlayerErrorSink, usePlayerSnapshot } from './tts-player/store';
+export type { PlayerBook, PlayerSnapshot } from './tts-player/store';
 
-export interface PlayerBook {
-  /** 作品 id（悬浮窗「回到书」导航用） */
-  workId: string;
-  /** 引擎唯一键：`workId:章节msgId`——换章=新书，playFrom 走 start 替换 paras
-   * （旧实现 bookId=作品 id：换章后 seek 沿用旧章 paras，点新章播旧章内容） */
-  bookId: string;
-  title: string;
-  paras: readonly string[];
-  voiceMap: Record<string, string>;
-}
-
-export interface PlayerSnapshot {
-  bookId: string | null;
-  /** 作品 id（与 bookId 同步写；MiniPlayer「回到书」导航用） */
-  workId: string | null;
-  title: string;
-  paraCount: number;
-  /** 当前段下标；-1=未在播 */
-  idx: number;
-  playing: boolean;
-  speed: number;
-  /** 定时停止的到期时间戳；null=未设置（用户需求：听书定时停止） */
-  sleepAt: number | null;
-}
-
-const SPEED_KEY = 'reading-tts-speed';
-
-function loadSpeed(): number {
-  try {
-    const v = Number(localStorage.getItem(SPEED_KEY));
-    return [1, 1.25, 1.5, 2].includes(v) ? v : 1;
-  } catch {
-    return 1;
-  }
-}
-
-let state: PlayerSnapshot = { bookId: null, workId: null, title: '', paraCount: 0, idx: -1, playing: false, speed: loadSpeed(), sleepAt: null };
-const listeners = new Set<() => void>();
-
-function set(patch: Partial<PlayerSnapshot>): void {
-  state = { ...state, ...patch };
-  listeners.forEach((l) => l());
-}
-
-function subscribe(l: () => void): () => void {
-  listeners.add(l);
-  return () => listeners.delete(l);
-}
-
-function getSnapshot(): PlayerSnapshot {
-  return state;
-}
-
-// ---------- 错误回调（Reader toast 注册） ----------
-
-type ErrorSink = (message: string) => void;
-let errorSink: ErrorSink | null = null;
-
-export function setPlayerErrorSink(fn: ErrorSink | null): void {
-  errorSink = fn;
-}
-
-function notifyError(message: string): void {
-  errorSink?.(message);
-}
-
-// ---------- 合成与播放 ----------
-
-function easyvoiceBase(): string {
-  const url = useSettingsStore.getState().config?.ttsBaseUrl;
-  return (typeof url === 'string' ? url : '').replace(/\/+$/, '');
-}
-
-/** 单段合成 → 可播放音频 URL（speed：MiniMax 走 speed 参数、Edge 走 rate 百分比）。
- *  导出供音色试听复用（voice-preview）——双引擎路由只此一份 */
-export async function synthParaUrl(text: string, castId: string, speed: number): Promise<string> {
-  if (engineOf(castId) === 'minimax') {
-    const res = await fetch('/api/tts/minimax', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, voiceId: synthVoiceOf(castId), speed }),
-    });
-    if (!res.ok) throw new Error(`TTS ${res.status}`);
-    return URL.createObjectURL(await res.blob());
-  }
-  const base = easyvoiceBase();
-  if (!base) throw new Error('未配置 TTS 服务地址，请到设置页填写');
-  const percent = Math.round((speed - 1) * 100);
-  const res = await fetch(`${base}/api/v1/tts/generate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, voice: synthVoiceOf(castId), rate: `${percent >= 0 ? '+' : ''}${percent}%` }),
-  });
-  if (!res.ok) throw new Error(`TTS 服务请求失败（${res.status}）`);
-  const data = (await res.json()) as { success?: boolean; message?: string; data?: { audio?: string } };
-  if (!data.success || !data.data?.audio) throw new Error(data.message || 'TTS 音频生成失败');
-  const audio = data.data.audio;
-  return /^https?:\/\//.test(audio) ? audio : `${base}${audio.startsWith('/') ? '' : '/'}${audio}`;
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((r) => window.setTimeout(r, ms));
-
-async function synthWithRetry(text: string, castId: string, speed: number, alive: () => boolean): Promise<string | null> {
-  for (const delay of [0, 1000, 3000]) {
-    if (delay) await sleep(delay);
-    if (!alive()) return null;
-    try {
-      return await synthParaUrl(text, castId, speed);
-    } catch {
-      /* 退避后重试 */
-    }
-  }
-  return null;
-}
-
-// ---------- 预取缓存（用户反馈：读书衔接太慢——读第 i 段时第 i+1 段已在后台合成） ----------
-
-const prefetch = new Map<number, Promise<string | null>>();
-
-/** 丢弃未消费的预取结果（blob URL 落定即 revoke，防内存泄漏；远程 URL 不需要） */
-function dropPrefetch(i: number): void {
-  const p = prefetch.get(i);
-  if (!p) return;
-  prefetch.delete(i);
-  void p
-    .then((u) => {
-      if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
-    })
-    .catch(() => undefined);
-}
-
-function clearPrefetch(): void {
-  for (const i of [...prefetch.keys()]) dropPrefetch(i);
-}
-
-function revokeIfBlob(url: string | null): void {
-  if (url && url.startsWith('blob:')) URL.revokeObjectURL(url);
-}
-
-let audioRef: { current: HTMLAudioElement | null } = { current: null };
 let token = 0;
 let currentBook: PlayerBook | null = null;
 let routed: MobileRoutedPara[] = [];
@@ -162,58 +34,7 @@ function aliveOf(my: number): boolean {
   return token === my;
 }
 
-function playUrl(url: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const audio = new Audio(url);
-    audioRef.current = audio;
-    let settled = false;
-    const settle = (): void => {
-      if (!settled) {
-        settled = true;
-        resolve();
-      }
-    };
-    audio.onended = settle;
-    audio.onpause = settle;
-    audio.onerror = () => {
-      if (!settled) {
-        settled = true;
-        reject(new Error('播放失败'));
-      }
-    };
-    void audio.play();
-  });
-}
-
 // ---------- 熄屏续播（用户需求：手机熄屏听书不停） ----------
-
-/**
- * 原生保活桥（Capacitor 注入 window.Capacitor，动态访问不引依赖）：
- * 播放中启动 MEDIA_PLAYBACK 前台服务——系统不再冻结 WebView，熄屏后
- * 当前段播完 JS 仍可加载下一段（纯 Web 方案在国产 ROM 省电策略下不可靠）。
- */
-function nativeKeepAlive(on: boolean): void {
-  try {
-    const cap = (window as unknown as { Capacitor?: { Plugins?: { KeepAlive?: { start?: () => void; stop?: () => void } } } }).Capacitor;
-    const plugin = cap?.Plugins?.KeepAlive;
-    if (!plugin) return; // 纯网页环境无原生桥，静默跳过
-    if (on) plugin.start?.();
-    else plugin.stop?.();
-  } catch {
-    /* 原生桥异常不影响播放 */
-  }
-}
-
-/** MediaSession：锁屏/通知栏媒体卡片 + 线控按钮（系统对播放中媒体放行后台的正规通道） */
-function updateMediaSession(title: string, paraIdx: number): void {
-  if (!('mediaSession' in navigator)) return;
-  try {
-    navigator.mediaSession.metadata = new MediaMetadata({ title, artist: `第 ${paraIdx + 1} 段`, album: '兄妹小说' });
-    navigator.mediaSession.playbackState = state.playing ? 'playing' : 'paused';
-  } catch {
-    /* 旧 WebView 无 MediaMetadata 静默 */
-  }
-}
 
 function setupMediaSessionHandlers(): void {
   if (!('mediaSession' in navigator)) return;
@@ -405,10 +226,6 @@ if (typeof window !== 'undefined') {
 }
 
 // ---------- React 绑定 ----------
-
-export function usePlayerSnapshot(): PlayerSnapshot {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-}
 
 /** useBookPlayer 返回视图（播放控制 + 暂停态；测试与调用方共用类型） */
 export interface UseBookPlayerView {

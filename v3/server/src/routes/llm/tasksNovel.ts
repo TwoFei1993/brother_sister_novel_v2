@@ -13,7 +13,7 @@
  * resultMessageIds}；进度经 1s 节流器落盘（合并磁盘最新态——硬约束：不合并会抹掉
  * 执行期间并发落盘的 cancelRequested）；isCancelled 每次重读任务文件。
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { sourceSchema } from '@shared/llm/source';
@@ -27,6 +27,7 @@ import {
   type TaskProgress,
 } from '../../services/novel-gen/orchestrate';
 import { dataDir } from '../core/paths';
+import { worksDir } from '../works/works';
 import type { TaskFile } from './tasks';
 
 /** llm-tasks 目录布局唯一权威：每次实时解析 env DATA_DIR（与路由层实时读 env 约定一致，测试可覆盖） */
@@ -111,12 +112,19 @@ export function enqueueTaskWrite<T>(id: string, fn: () => Promise<T>): Promise<T
 export const CHAPTER_TASK_TIMEOUT_MS = 20 * 60 * 1000;
 const TASK_TIMEOUT_BASE_MS = 5 * 60 * 1000;
 
-function makeCancelChecker(id: string, deadline: number): () => boolean {
-  const file = taskFileOf(id);
+/**
+ * 取消检查器：超时即取消；作品目录已不在（删书）立刻视同取消——不再烧额度，终态由 runner 落
+ * 「作品已删除」；其余按任务文件的 cancelRequested 判定（5s 节流，文件缺失/损坏 → false——
+ * 让链自然结束于终态写，不因文件瞬断误判取消）。
+ */
+export function makeCancelChecker(taskId: string, workId: string | undefined, deadline: number): () => boolean {
+  const file = taskFileOf(taskId);
+  const workDir = workId ? join(worksDir(), workId) : undefined;
   let lastRead = 0;
   let cached = false;
   return () => {
     if (Date.now() > deadline) return true; // 超时即取消（时间条件优先，不再读盘）
+    if (workDir && !existsSync(workDir)) return true; // 目录消失后不会回来：不等节流，立即取消
     const now = Date.now();
     if (now - lastRead < 5000) return cached; // 5s 节流：段间/轮间检查不逐次打盘
     lastRead = now;
@@ -212,7 +220,7 @@ export async function executeNovelChapter(task: TaskFile): Promise<void> {
       outline: task.outline ?? false,
       ...(task.targetId ? { targetId: task.targetId } : {}),
       ...(task.partial ? { partial: task.partial } : {}),
-      isCancelled: makeCancelChecker(task.id, t0 + TASK_TIMEOUT_BASE_MS + CHAPTER_TASK_TIMEOUT_MS * (task.chapters ?? 1)),
+      isCancelled: makeCancelChecker(task.id, task.workId, t0 + TASK_TIMEOUT_BASE_MS + CHAPTER_TASK_TIMEOUT_MS * (task.chapters ?? 1)),
       onProgress: sink.onProgress,
     };
     let result: OrchestrateResult;

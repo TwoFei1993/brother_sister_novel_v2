@@ -140,7 +140,8 @@ beforeEach(() => {
   pollIdx = 0;
   storedMessages = [];
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  // 当前打开的书 = w1（useNovelTask 写 store 前校验「当前 store 就是目标书」）
+  useWorkStore.setState({ work: workFixture(), messages: [] });
   useSettingsStore.getState().setLlmPrefs({ source: 'openai', model: 'gpt-4o' });
   stubTaskRoute();
 });
@@ -155,7 +156,7 @@ afterEach(async () => {
   roots.length = 0;
   document.body.innerHTML = '';
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  useWorkStore.setState({ work: null, messages: [] });
 });
 
 /** 驱动 runByOutline 至终态 */

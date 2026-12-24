@@ -1,3 +1,4 @@
+import { recordUsage } from '../services/usage';
 /**
  * TTS 合成路由（安卓 app 听书）：POST /api/tts/minimax
  *
@@ -70,7 +71,9 @@ export async function synthesizeMinimaxAudio(text: string, voiceId: string, spee
     logger.error({ base: r.base_resp, textLen: text.length }, 'MiniMax T2A base_resp 非零');
     throw new HttpError(502, `MiniMax TTS 错误：${r.base_resp.status_msg ?? '未知'}（code ${r.base_resp.status_code}）`);
   }
-  return bytesFromHex(r.data?.audio ?? '');
+  const audio = bytesFromHex(r.data?.audio ?? '');
+  await recordUsage({unit:'voice', model:'MiniMax', quantity:text.length});
+  return audio;
 }
 
 export const synthesizeMinimax: RequestHandler = async (req, res, next) => {
@@ -93,4 +96,5 @@ function bytesFromHex(hex: string): Buffer {
 export const ttsRouter = express.Router();
 
 ttsRouter.use(authRequired);
+// 按用户的限流在 app.ts 装配（app.use('/api/tts', authRequired, rateLimit('tts'))），与其他限流集中在一处
 ttsRouter.post('/minimax', zodBody(synthSchema), synthesizeMinimax);

@@ -285,3 +285,16 @@ export function autoConsume(s: AutoChatState): AutoChatState {
 export function autoShouldSend(s: AutoChatState): boolean {
   return s.enabled && s.remaining > 0;
 }
+
+/** 自动连播开关的作品内记忆键 */
+export const autoPlayKey = (workId: string): string => `v3-auto-chat-${workId}`;
+
+/** 轮换基准：消息流中最后一条 assistant 的 name 匹配成员（不匹配视为无基准） */
+export function lastSpeakerFrom(msgs: { role: string; name?: string }[], list: ChatMember[]): string | null {
+  for (let i = msgs.length - 1; i >= 0; i -= 1) {
+    const m = msgs[i]!;
+    if (m.role !== 'assistant') continue;
+    return list.find((mem) => mem.name === m.name)?.id ?? null;
+  }
+  return null;
+}

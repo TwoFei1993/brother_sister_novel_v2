@@ -23,6 +23,12 @@ export const ChapterVerdictSchema = z.strictObject({
   issues: z.array(z.string().trim().min(1).max(500)).max(10),
 });
 
+export const SyncParagraphSchema=z.strictObject({
+  sourceId:z.string().min(1),source:AcceptChapterSchema,target:AcceptChapterSchema,
+  line:z.number().int().positive(),draft:z.string().max(30000).refine(t=>!!t.trim()&&!/[\r\n]/.test(t))
+});
+export type SyncParagraph=z.infer<typeof SyncParagraphSchema>;
+
 export const MessageVersionSchema = z
   .object({
     /** 版本 id（uuid；迁移产物用 randomUUID，重跑幂等由「已结构化即跳过」保证） */
@@ -31,6 +37,11 @@ export const MessageVersionSchema = z
     name: z.string().min(1),
     content: z.string(),
     /** 来源：ai=模型生成（含重roll追加），手改=复制当前版本后人工修改 */
+    // 手改稿的来源，供后续段落联动定位。
+    revisedFrom:z.string().min(1).optional(),
+    inputChars:z.number().nonnegative().optional(),
+    elapsed:z.number().nonnegative().optional(),
+    generator:z.string().optional(),
     review: z.strictObject({
       status: z.enum(['pending','checked','model','accepted']),
       target: z.number().int().positive(),

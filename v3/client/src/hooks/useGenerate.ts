@@ -121,6 +121,10 @@ export function useGenerate(workId?: string | null): UseGenerateResult {
    * （被重roll章节的旧候选不进上下文）+ 无效输出重试 + 截断自动续写 + appendSwipe
    * 候选追加；终态取回更新后的 target 消息（新候选位于末位 swipe）。MAX_SWIPES 双层：
    * 客户端预检省一次往返，server 权威拒绝（兜底并发竞态）。
+   *
+   * 被停止或出错后不保留半成品：「继续」走的是续写轮（新一章的底稿），拿重写稿去续写只会
+   * 多出一章与原章重复的内容。这条策略由任务层按 mode 统一执行（useNovelTask：失败终态、
+   * 不可达、停止、以及切书后的恢复路径都管到），这里不再各自收尾。原候选不动，错误提示照常。
    */
   const swipeRegenerate = useCallback(
     async (work: Work, _messages: Message[], target: Message) => {
@@ -144,7 +148,7 @@ export function useGenerate(workId?: string | null): UseGenerateResult {
    * 要求加长或续写）：append=从本章结尾续写新剧情（追加式变长）/ expand=扩写本章（原地加厚），
    * 上下文含本章、扩写轮关思考、maxTokensScale 2 等语义在 server 逐点对齐移植（runExtendMode）；
    * 新候选版本追加（◀▶ 可回退原文）经 server appendSwipe，同 id 幂等覆盖；per-work 防重入
-   * 由任务提交层（useNovelTask）承担。
+   * 由任务提交层（useNovelTask）承担。被中断后同样不保留半成品（理由与策略同 swipe）。
    */
   const extendChapter = useCallback(
     async (work: Work, _messages: Message[], target: Message, mode: 'append' | 'expand') => {

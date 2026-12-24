@@ -1,3 +1,4 @@
+import { recordUsage } from '../usage';
 /**
  * LLM 代理编排（设计 §3.2 无状态薄代理 + §9.1 错误翻译）
  *
@@ -125,6 +126,19 @@ function toLlmError(e: unknown): LlmError {
  * - 已产出过增量后的错误转为 error 事件（SSE 场景不能改状态码）
  */
 export async function* runGenerate(input: GenerateInput): AsyncGenerator<StreamEvent> {
+  const model = input.source + '/' + input.model;
+  let quantity = 0;
+  for await (const ev of generateEvents(input)) {
+    if (ev.kind === 'text') quantity += ev.text.length + (ev.thinking?.length ?? 0);
+    if (ev.kind === 'done') await recordUsage(
+      {unit:'input', model, quantity:input.messages.reduce((n,m) => n + m.content.length, 0)},
+      {unit:'output', model, quantity},
+    );
+    yield ev;
+  }
+}
+
+async function* generateEvents(input: GenerateInput): AsyncGenerator<StreamEvent> {
   const secrets = await readSecretsFull();
   const channel = secrets?.[input.source];
   if (!secrets || !channel?.apiKey) {

@@ -148,6 +148,7 @@ export interface EpisodeSource {
   source?: { text: string; mode: EpisodeSlice['mode']; degraded: boolean };
   /** 上一集结尾（开场承接用） */
   prevTail?: string;
+  handoff?: string;
   /** 下一集梗概（防止越界到下一集） */
   nextSynopsis?: string;
   /** 范围说明：未定位或回退时非空，提示词据此限定「只写本集」 */
@@ -155,11 +156,25 @@ export interface EpisodeSource {
 }
 
 export function assembleEpisodeSource(project: DuanjuProject, ep: DuanjuEpisode): EpisodeSource {
-  const idx = project.episodes.findIndex((e) => e.id === ep.id);
-  const prev = idx > 0 ? project.episodes[idx - 1] : undefined;
-  const next = idx >= 0 ? project.episodes[idx + 1] : undefined;
+  const ordered=[...project.episodes].sort((a,b)=>a.index-b.index);
+  const idx = ordered.findIndex((e) => e.id === ep.id);
+  const prev=project.episodes.find(e=>e.index===ep.index-1);
+  const next=project.episodes.find(e=>e.index===ep.index+1);
   const prevScript = prev ? effectiveEpisodeScript(project, prev) : undefined;
+  const last=prev && project.shots?.filter(s=>s.episodeId===prev.id).sort((a,b)=>b.index-a.index)[0];
+  // 先留出上集结尾状态，长站位和动作说明仅使用剩余预算。
+  const state=last?.endState?.trim().slice(0,500)??'';
+  const action=last?.actionEnd?.trim().slice(0,state?Math.max(0,497-state.length):500);
+  const end=[action,state].filter(Boolean).join(' · ');
+  const details=last && [
+    project.scenes?.find(s=>s.id===last.sceneId)?.name,
+    project.characters?.filter(c=>last.characterIds.includes(c.id)).map(c=>c.name).join('、'),
+    project.props?.filter(p=>last.propIds?.includes(p.id)).map(p=>p.name).join('、'),
+    last.staging,
+  ].map(field=>field?.trim()).filter(Boolean).join(' · ').slice(0,end?Math.max(0,497-end.length):500);
+  const handoff=[details,end].filter(Boolean).join(' · ');
   const neighbours = {
+    ...(handoff?{handoff}:{}),
     ...(prevScript?.trim() ? { prevTail: prevScript.trim().slice(-PREV_TAIL_CHARS) } : {}),
     ...(next?.synopsis?.trim() ? { nextSynopsis: next.synopsis.trim() } : {}),
   };
@@ -168,7 +183,7 @@ export function assembleEpisodeSource(project: DuanjuProject, ep: DuanjuEpisode)
     return { mode: 'continue', ...(ep.index === 1 ? { skip: true } : {}), ...neighbours, anchorsNote: '' };
   }
 
-  const slice = idx >= 0 ? sliceEpisodes(project.script.text, project.episodes)[idx] : undefined;
+  const slice = idx >= 0 ? sliceEpisodes(project.script.text, ordered)[idx] : undefined;
   if (!slice) return { mode: 'adapt', ...neighbours, anchorsNote: '' };
   const anchorsNote =
     slice.mode === 'estimated'

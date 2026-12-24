@@ -1,3 +1,4 @@
+import {scan} from '@shared/manuscript/inspect';
 import { needsReview } from '@shared/hooks/chapter-check';
 /**
  * 写作台视图路由（设计 §7.1）：按 mode/viewPreference 渲染主区 + 底部指挥条
@@ -69,6 +70,12 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
   const chapters = messages.filter(
     (m): m is Message & { chapter: NonNullable<Message['chapter']> } => m.chapter !== undefined,
   );
+  const drift=useMemo(()=>{
+    const rows=messages.filter(m=>m.chapter).slice(-6).map(m=>({chapter:m.chapter!.index,text:m.content}));
+    if(rows.length<6)return;
+    const alerts=scan(rows,work.settings.targetChapterWords??3000);
+    return alerts.find(a=>a.kind!=='篇幅')??alerts.at(-1);
+  },[messages,work.settings.targetChapterWords]);
   const pendingChapter = chapters.find(needsReview);
   const lastChapter = chapters.length > 0 ? chapters[chapters.length - 1] : null;
   /** 长上下文质量警示：按「作品+章节数」记 sessionStorage——同数量不再打扰，章节数变化才重新提醒 */
@@ -194,7 +201,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
       <ChapterSelection workId={work.id} />
 
       {/* 长上下文质量警示（深度测试实测：累积 6 章起出现句式重复/节奏退化，可手动关闭） */}
-      {work.mode === 'novel' && chapters.length >= 6 && !driftWarnDismissed && (
+      {work.mode === 'novel' && drift && !driftWarnDismissed && (
         <div
           role="status"
           data-testid="drift-warning"
@@ -202,7 +209,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
         >
           <TriangleAlert className="h-3.5 w-3.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">
-            已累积 {chapters.length} 章：实测长上下文连续生成可能出现质量退化（句式重复、节奏拖沓）。建议分卷创作或对单章「换一支」对比。
+            已累积 {chapters.length} 章 · 第 {drift.chapter} 章{drift.kind}提示 · {drift.detail}。可在作品设置查看全书体检。
           </span>
           <button
             type="button"

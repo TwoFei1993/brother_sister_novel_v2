@@ -1,3 +1,4 @@
+import { insertDraft } from '../../../storyboard/audit/insert';
 /**
  * 原文性质推断、按集切片定位、本集剧本取值（设计共识 2026-11-26 第 3.3 节）
  *
@@ -263,4 +264,38 @@ describe('给提示词组装用的本集来源', () => {
     expect(first.mode).toBe('continue');
     expect(first.skip).toBe(true); // 原文即第 1 集：不调 AI
   });
+});
+
+it('跨集衔接读取上集末镜落幅，隔离后续集和错误数组顺序',()=>{
+  const project=projectOf({scope:'episode1',episodes:[2,3,1].map(index=>({id:String(index),index,title:'标题',synopsis:''}))});
+  const shot=insertDraft([],'1',0)[0]!;
+  project.shots=[{...shot,index:2,staging:'甲'.repeat(480),actionEnd:'乙'.repeat(30),endState:'玉佩交给小雨'},shot,{...shot,episodeId:'3',endState:'未来才发生'}];
+  const src=assembleEpisodeSource(project,project.episodes[0]!);
+  expect(src.handoff).toContain('玉佩交给小雨');
+  expect(src.handoff!.length).toBeLessThanOrEqual(500);
+  expect(src.handoff).not.toContain('未来');
+});
+
+it('集数组乱序时原文切片跟随集号，长站位不能挤掉动作结果',()=>{
+  const episodes=[2,1].map(index=>({id:String(index),index,title:'标题',synopsis:'',sourceStart:'甲'+index+'进门',sourceEnd:'乙'+index+'离开'}));
+  const project=projectOf({text:'甲1进门。乙1离开。甲2进门。乙2离开。',scope:'full',episodes});
+  const shot=insertDraft([],'1',0)[0]!;
+  project.shots=[{...shot,staging:'人'.repeat(800),actionEnd:'门锁断了'}];
+  const src=assembleEpisodeSource(project,episodes[0]!);
+  expect(src.handoff).toContain('门锁断了');
+  expect(assembleEpisodeSource(project,episodes[1]!).source?.text).toBe('甲1进门。乙1离开');
+});
+
+it('末镜文本边界没有孤立分隔符，空镜无提示',()=>{
+  const project=projectOf({episodes:[1,2].map(index=>({id:String(index),index,title:'片段',synopsis:''}))});
+  const shot=insertDraft([],'1',0)[0]!;
+  for(const n of [496,497,498,500]){
+    project.shots=[{...shot,staging:'站'.repeat(120),endState:'终'.repeat(n)}];
+    const tail=assembleEpisodeSource(project,project.episodes[1]!).handoff!;
+    expect(tail.length).toBeLessThanOrEqual(500);
+    expect(tail.startsWith(' · ')).toBe(false);
+    expect(tail.endsWith('终'.repeat(n))).toBe(true);
+  }
+  project.shots=[{...shot,staging:'   ',actionEnd:'  ',endState:' '}];
+  expect(assembleEpisodeSource(project,project.episodes[1]!).handoff).toBeUndefined();
 });

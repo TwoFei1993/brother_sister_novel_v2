@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { DuanjuProject, DuanjuShot } from '@shared/duanju';
-import { splitDialogSpeakers } from '@shared/duanju/dialog';
+import { dialogWindows } from '@shared/duanju/dialog';
 import { HttpError } from '../../../middleware/validate';
 
 const run = promisify(execFile);
@@ -57,17 +57,11 @@ export async function timeline(project: DuanjuProject, shots: DuanjuShot[], path
     result.clips.push(clip);
     const cast = project.characters ?? [];
     const sole = shot.characterIds?.length === 1 ? cast.find(c => c.id === shot.characterIds[0]) : undefined;
-    const pairs = splitDialogSpeakers(shot.dialog ?? '', shot.speaker?.trim() || sole?.name || '');
-    const units = pairs.reduce((sum, p) => sum + p.line.length, 0);
-    // 拆镜预算预留每镜前两秒开口等待。保留原视频的环境声与动作。
-    const lead = 2;
-    const speaking = dur - lead;
-    if (pairs.length && speaking <= 0) throw new HttpError(400, label + ' 未留出对白时间');
-    let done = 0;
-    for (const { name, line } of pairs) {
-      const start = result.duration + lead + speaking * done / units;
-      done += line.length;
-      const end = result.duration + lead + speaking * done / units;
+    const pairs = dialogWindows(shot.dialog ?? '', shot.speaker?.trim() || sole?.name || '', dur);
+    if (pairs.length && dur <= 2) throw new HttpError(400, label + ' 未留出对白时间');
+    for (const {name,line,start:from,end:to} of pairs) {
+      const start = result.duration + from;
+      const end = result.duration + to;
       const matches = name ? cast.filter(c => c.name.trim() === name) : [];
       if (matches.length > 1) throw new HttpError(400, label + ' 角色同名，请明确说话人：' + name);
       const speaker = matches[0];

@@ -143,6 +143,8 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
   // 段预算 = 段目标字数直算（+600 旧 buffer 移除——「写满预算」型模型下 buffer 就是超写额度）
   const segmentBudget = calcOutputBudget(SEGMENT_WORDS, thinkingOn, 1);
   st.interrupted = undefined;
+  st.inputChars=0;
+  st.elapsed=0;
   st.reviewContext = undefined;
   st.chapterText = ''; // 换章重置（进度 text）
   const seg1 = parts > 1 ? { part: 1, parts, words: SEGMENT_WORDS } : undefined;

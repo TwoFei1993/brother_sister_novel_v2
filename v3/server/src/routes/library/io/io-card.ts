@@ -6,7 +6,9 @@
  *   POST /api/io/characters/import  multipart（file 字段 png/json 二选一）→ 201 CharacterAsset
  *   POST /api/io/characters/export  body {id, format:'png'|'json'} → 文件下载
  * 存储：data/characters/<uuid>.json（资产）+ <uuid>.png（头像底图）。
- * avatar 暂存本地路径 /data-assets/characters/<uuid>.png，静态托管由后续任务接入。
+ * avatar 登记为 /data-assets/<uuid>.png：app.ts 把 /data-assets 静态映射到 data/characters/
+ * （只放行位图）。早期登记的是多一层目录的 /data-assets/characters/<uuid>.png，请求会 404——
+ * 存量数据由 app.ts 做前缀兼容，新数据在这里写对。
  */
 import { readFile, mkdir } from 'node:fs/promises';
 import { writeMedia } from '../../../storage/media';
@@ -56,7 +58,7 @@ export async function persist(asset: CharacterAsset, png?: Buffer): Promise<void
   await mkdir(dir, { recursive: true });
   if (png) {
     await writeMedia(join(dir, `${asset.id}.png`), png);
-    asset.avatar = `/data-assets/characters/${asset.id}.png`;
+    asset.avatar = `/data-assets/${asset.id}.png`;
   }
   await writeJsonAtomic(join(dir, `${asset.id}.json`), asset);
 }

@@ -10,7 +10,7 @@
  * v2/v3 保留项：人物规格交叉验证 + 锁面逐字 + (S1) 说话人绑定 + 同框闭嘴 + 画面文字边界 + 正向声音。
  * 铁律不变：H3 对否定不敏感、对词根敏感——禁「no X」，一律正向描述（A2）。
  */
-import { splitDialogSpeakers } from '@shared/duanju/dialog';
+import { dialogWindows, splitDialogSpeakers } from '@shared/duanju/dialog';
 import type { DuanjuCharacter, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { applyEmotionGuardrails, sanitizeCameraMove, STATE_CARRY_LINE } from './prompts-video-guardrails';
 import { applyVoiceFixes, type VoiceFix } from './prompts-voice-fix';
@@ -183,7 +183,7 @@ export function buildLocalVideoPrompt(
   // 对白（drama-skills 说话人协议）：dialog 分句、speaker 拆名一一配对；同名复用同一 (Sx) ID；
   // 每人 <d> 外交代画内口型与自然停顿；未说话的出场角色显式闭嘴（防口型误落）
   if (shot.dialog) {
-    const pairs = splitDialogSpeakers(shot.dialog, shot.speaker?.trim() || chars[0]?.name || '');
+    const pairs = dialogWindows(shot.dialog, shot.speaker?.trim() || (chars.length === 1 ? chars[0].name : ''), shot.durationSec ?? 5);
     if (pairs.length > 0 && pairs.every((p) => p.name)) {
       const ids = new Map<string, string>();
       const idOf = (n: string): string => {
@@ -192,7 +192,7 @@ export function buildLocalVideoPrompt(
       };
       for (const p of pairs) {
         narrative.push(
-          `${p.name} ${idOf(p.name)}, on-screen and visibly articulating the words, speaks after a brief natural pause from the opening state: <d>[Chinese] ${spoken(p.line)}</d>`,
+          `[${p.start.toFixed(2)}-${p.end.toFixed(2)}s] Only ${p.name} ${idOf(p.name)}, on-screen and visibly articulating the words, speaks after a brief natural pause from the opening state: <d>[Chinese] ${spoken(p.line)}</d>`,
         );
       }
       const silent = chars.map((c) => c.name).filter((n) => n && !ids.has(n));

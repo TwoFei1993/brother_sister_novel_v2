@@ -1,5 +1,7 @@
+import {instructions} from '@shared/manuscript/policy';
+import { cue, recall } from '@shared/continuity/checks';
 import type { Message } from '@shared/message';
-import type { Work } from '@shared/work';
+import { memoryView } from './history';
 import type { AssembleTail } from '@shared/engine/prompt/context-plan';
 import { calcOutputBudget, nextChapterIndex } from '@shared/hooks/generation-flow';
 import { collectWithDefense } from '../../llm/defense';
@@ -7,16 +9,6 @@ import { loadAssembleAssets } from '../assets';
 import { buildMacroEnv, scanAndAssemble, type PendingVars } from '../assemble';
 import { finalizeChapter } from '../finalize';
 import { progressOf, type ChainState, type RunOpts } from '../chainState';
-
-// 回到较早章节时不能用当前最新章的人物状态、摘要或未来伏笔覆盖当时情节。
-function historicalView(work: Work, index: number): Work {
-  const settings = { ...work.settings };
-  delete settings.characterState;
-  delete settings.rollingSummary;
-  delete settings.summaryUpTo;
-  settings.foreshadows = settings.foreshadows?.filter(f => f.plantedAt <= index);
-  return { ...work, settings };
-}
 
 /** 一次「组装 → LLM → finalize 入库」的完整单轮（client run 的 server 等价物） */
 export async function runOnce(
@@ -26,18 +18,30 @@ export async function runOnce(
   opts: RunOpts,
 ): Promise<Message | null> {
   const { prefs } = st;
-  const work = opts.swipeTarget && st.messages.at(-1)?.id !== opts.swipeTarget.id
-    ? historicalView(st.work, opts.swipeTarget.chapter?.index ?? 0)
-    : st.work;
+  const view = memoryView(st.work, st.messages, opts.swipeTarget?.chapter?.index);
+  const events = view.memoryHistory?.slice(-5).map(s=>s.event).filter(Boolean);
+
   st.onProgress(progressOf(st, 'assembling')); // 组装开始
   // P2.2 绑定三态：按本章章号过滤增量绑定素材（写第 C 章只带 fromChapter≤C 的生效素材）
   const chapterNumber = opts.swipeTarget?.chapter?.index ?? nextChapterIndex(ctxMessages);
+  const plan=view.settings.chapterOutlines?.find(c=>c.index===chapterNumber);
+  const excerpts=recall(ctxMessages,chapterNumber,[directive,plan?.plot].filter(Boolean).join(' '));
+  const clues=view.settings.foreshadows?.filter(f=>f.plantedAt<chapterNumber).map(f=>f.dueAt && !f.resolved ?
+    {...f,desc:f.desc+'（'+cue(f.dueAt,chapterNumber)+'）'}:f)
+    // 设定块只取最后八条。最接近本章的期限排在末尾，含本章到期项。
+    .sort((a,b)=>Math.abs((b.dueAt??Infinity)-chapterNumber)-Math.abs((a.dueAt??Infinity)-chapterNumber));
+  const work={...view,settings:{...view.settings,foreshadows:clues,
+    characterState:[view.settings.characterState?.slice(0,800),...(events??[]).map(e=>e.slice(0,150)),excerpts && '【历史章末摘录，仅供衔接，禁止复述】',excerpts]
+      .filter(Boolean).join('\n')}};
   const assets = await loadAssembleAssets(work, chapterNumber);
   const pending: PendingVars = { work: new Map(), global: new Map() };
   const env = buildMacroEnv(work, assets.cards[0]?.data.name ?? undefined, pending, st.globals);
   const tail: AssembleTail = {
     kind: 'directive',
-    text: opts.promptDirective ?? directive,
+    text: [opts.promptDirective ?? directive, instructions(view.settings.writingPolicy,chapterNumber,
+      [plan?.title,plan?.plot,directive,opts.promptDirective,opts.initialBuffer?.slice(-800)].filter(Boolean).join('\n'),
+      ctxMessages.flatMap(m=>m.chapter&&m.chapter.index<chapterNumber?[{chapter:m.chapter.index,get text(){return m.content}}]:[])),
+      !opts.swipeTarget && view.settings.pinnedState && '作者固定设定：'+view.settings.pinnedState].filter(Boolean).join('\n'),
     ...(opts.continuation ? { continuation: true } : {}),
     ...(opts.expandChapter ? { expandChapter: true } : {}),
     ...(opts.segment ? { segment: opts.segment } : {}),
@@ -72,6 +76,8 @@ export async function runOnce(
     onText: (textSoFar) =>
       st.onProgress(progressOf(st, opts.continuation ? 'continuing' : 'generating', (opts.initialBuffer ?? '') + textSoFar)),
   });
+  st.inputChars=(st.inputChars??0)+fitted.messages.reduce((n,m)=>n+m.content.length,0);
+  st.elapsed=(st.elapsed??0)+Math.max(0,Date.now()-startedAt);
   st.finish = r.finish;
   st.lastError = r.text.trim() ? '' : r.lastErr;
   if (!r.text.trim()) return null;

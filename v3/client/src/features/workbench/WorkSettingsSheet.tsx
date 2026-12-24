@@ -1,3 +1,4 @@
+import RepairBindings from '../studio/RepairBindings';
 /**
  * 作品设置抽屉（写作台，设计 §4.4 / §7.1）
  *
@@ -236,6 +237,7 @@ export default function WorkSettingsSheet({ work, onClose, onSaved }: WorkSettin
           </section>
 
           {/* 绑定资产（可编辑）：改动即 PATCH work，乐观更新失败回滚 */}
+          <RepairBindings work={work} onSaved={onSaved} />
           <WorkBindingsEditor work={work} assets={assets} onSaved={onSaved} />
 
           {/* TTS 分声绑定：独立 PATCH voiceMap（revision 乐观锁），保存后同步 store */}

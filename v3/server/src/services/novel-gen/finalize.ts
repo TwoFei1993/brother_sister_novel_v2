@@ -1,3 +1,8 @@
+import {dialogue} from '@shared/manuscript/policy';
+import {memoryRequest} from './steps/knowledge';
+import { fingerprints, memoryView, nextHistory } from './steps/history';
+import { readAll } from '../../storage/jsonl';
+import { messagesFile } from '../../routes/works/messages';
 import { chapterRange } from '@shared/hooks/chapter-length';
 /**
  * server 端完成收尾（M2 Task 3.2；client generation-pipeline.finalizeGeneration 移植）：
@@ -13,7 +18,6 @@ import { chapterRange } from '@shared/hooks/chapter-length';
  * 变量/记忆落库走文件直写（不动 revision——与 persistRollingSummary 同例，
  * 生成通道自动写不抢占用户会话的乐观锁）。
  */
-import { join } from 'node:path';
 
 import { bodyLength, polishCandidate } from '@shared/hooks/novel-review';
 import type { Message } from '@shared/message';
@@ -26,11 +30,7 @@ import {
   postprocessMessage,
 } from '@shared/engine/prompt/postprocess';
 import { parseNewAssets } from '@shared/engine/prompt/novel/new-assets';
-import {
-  MEMORY_EXTRACT_SYSTEM,
-  mergeForeshadows,
-  parseMemoryExtract,
-} from '@shared/engine/prompt/novel/memory-extract';
+import {mergeForeshadows} from '@shared/engine/prompt/novel/memory-extract';
 import {
   GenerationFlowError,
   appendSwipe,
@@ -43,54 +43,16 @@ import { runGenerate } from '../llm';
 import { withWorkLock } from '../../middleware/writer';
 import { readJson, writeJsonAtomic } from '../../storage/store';
 import { HttpError } from '../../middleware/validate';
-import { dataDir } from '../../routes/core/paths';
 import { upsertMessageInternal } from '../../routes/works/messages';
 import { workFile } from '../../routes/works/works';
+import { persistVariablesServer } from './variables';
 
 import type { AssembleAssets } from './assets';
 import { invalidReasonOf, progressOf, type ChainState } from './chainState';
 import type { NovelGenPrefs, PendingVars } from './assemble';
 
-/** data/config.json（GET /api/config 的 server 数据源，routes/core/config.ts 同一布局） */
-function configFile(): string {
-  return join(dataDir(), 'config.json');
-}
-
-/** 全局变量快照（Task 3.1 挂账：buildMacroEnv 的 global getVar 需调用方先读一次传入）。
- *  orchestrate 开头读一次传入整个任务生命周期；文件缺失/损坏按空表（server 无内存 store）。 */
-export async function readGlobalsSnapshot(): Promise<Record<string, unknown>> {
-  const config = await readJson<Record<string, unknown>>(configFile()).catch(() => null);
-  return (config?.globalVariables as Record<string, unknown> | undefined) ?? {};
-}
-
-// ---------- 变量回写（client persistVariables 的 server 版） ----------
-
-/**
- * 变量回写（引擎外持久化，best-effort）：work 级锁内读-合并-直写 settings.variables；
- * global 级读改写 config.json（PUT /api/config 的 server 数据源直写等价）。
- * 任何失败告警不抛（不影响正文入库——与 client 版 console.warn 语义一致）。
- */
-export async function persistVariablesServer(work: Work, pending: PendingVars): Promise<void> {
-  if (pending.work.size === 0 && pending.global.size === 0) return;
-  try {
-    if (pending.work.size > 0) {
-      await withWorkLock(work.id, async () => {
-        const current = await readJson<Work>(workFile(work.id));
-        if (!current) return;
-        const variables = { ...(current.settings.variables ?? {}), ...Object.fromEntries(pending.work) };
-        await writeJsonAtomic(workFile(work.id), { ...current, settings: { ...current.settings, variables } });
-      });
-    }
-    if (pending.global.size > 0) {
-      const config = (await readJson<Record<string, unknown>>(configFile()).catch(() => null)) ?? {};
-      const globals = (config.globalVariables as Record<string, string> | undefined) ?? {};
-      const merged = { ...config, globalVariables: { ...globals, ...Object.fromEntries(pending.global) } };
-      await writeJsonAtomic(configFile(), merged);
-    }
-  } catch (err) {
-    console.warn('[novel-gen] 变量持久化失败（不影响正文入库）', err);
-  }
-}
+// 变量读取/回写已拆到 variables.ts；这里重导出保持本模块导出面不变（orchestrate 等按原路径引用）
+export { readGlobalsSnapshot, persistVariablesServer } from './variables';
 
 // ---------- 完成收尾（client finalizeGeneration 移植） ----------
 
@@ -215,7 +177,7 @@ export async function polishChapter(st: ChainState, msg: Message | null): Promis
       params: { temperature: 0.6 },
       messages: [
         { role: 'system', content: POLISH_SYSTEM },
-        { role: 'user', content: msg.content },
+        { role: 'user', content: [dialogue(st.work.settings.writingPolicy,msg.chapter?.index??0),msg.content].filter(Boolean).join('\n') },
       ],
     })) {
       if (ev.kind === 'text') text += ev.text;
@@ -244,46 +206,56 @@ export async function markTruncatedSwipe(st: ChainState, msg: Message | null, ma
   return next;
 }
 
-// ---------- 自动记忆抽取（client extractAndStoreMemory 的 server 版） ----------
-
-/** 记忆抽取触发周期（每 N 章一次）：与 client generation-pipeline.MEMORY_EXTRACT_EVERY 同值同义 */
+/** 默认每三章抽取，作者可选择逐章抽取。 */
 export const MEMORY_EXTRACT_EVERY = 3;
 
-/**
- * 自动记忆抽取：用当前 LLM 通道对最新一章做结构化抽取（人物状态卡 + 新埋伏笔），
- * 锁内读-合并-直写 settings.characterState/foreshadows（并发防覆盖）。LLM 或落盘
- * 失败由调用方静默（不影响本章已入库）——client 版同语义。
- */
+/** 按上次有效快照补读，提交前复核版本及作者修正。 */
 export async function extractAndStoreMemoryServer(
-  workId: string,
-  chapterText: string,
-  chapterNumber: number,
-  prefs: NovelGenPrefs,
-  previousState?: string,
+  workId: string, chapterText: string, chapterNumber: number, prefs: NovelGenPrefs,
 ): Promise<void> {
+  const history = await readAll<Message>(messagesFile(workId));
+  const fingerprint = fingerprints(history).get(chapterNumber);
+  if (!fingerprint || history.find(m=>m.chapter?.index===chapterNumber)?.content !== chapterText) return;
+  const source = await readJson<Work>(workFile(workId));
+  if (!source) return;
+  const view=memoryView(source,history);
+  const previousState=view.settings.characterState;
+  const after=view.memoryHistory?.at(-1)?.chapter ?? -1;
+  const request=memoryRequest(source,history,chapterNumber,after);
+  const excerpts=request.body;
+  if(!excerpts) return;
   let text = '';
   for await (const ev of runGenerate({
     source: prefs.source,
     model: prefs.model ?? '',
     stream: false,
-    params: { max_tokens: 800, temperature: 0.2 },
+    params: { max_tokens: request.limit, temperature: 0.2 },
     messages: [
-      { role: 'system', content: MEMORY_EXTRACT_SYSTEM },
-      { role: 'user', content: `请保留未发生变化的旧状态，并根据本章更新。\n【原人物状态】${previousState ?? ''}\n【最新一章（第${chapterNumber}章）】\n${chapterText.slice(-6000)}` },
+      { role: 'system', content: request.system },
+      { role: 'user', content: `请保留未发生变化的旧状态，并根据本章更新。\n【原人物状态】${previousState ?? ''}\n【截至第${chapterNumber}章的待抽取正文，按章号依次更新】\n${excerpts}` },
     ],
   })) {
     if (ev.kind === 'text') text += ev.text;
     if (ev.kind === 'error') return;
   }
-  const parsed = parseMemoryExtract(text);
+  const parsed = request.parse(text);
   if (!parsed) return;
   await withWorkLock(workId, async () => {
     const current = await readJson<Work>(workFile(workId));
     if (!current) return;
-    const foreshadows = mergeForeshadows(current.settings.foreshadows, chapterNumber, parsed.foreshadows);
-    const characterState = current.settings.characterState === previousState && parsed.characterState
-      ? parsed.characterState : current.settings.characterState;
-    const settings = { ...current.settings, characterState, foreshadows };
-    await writeJsonAtomic(workFile(workId), { ...current, settings });
+    const latest = await readAll<Message>(messagesFile(workId));
+    if (fingerprints(latest).get(chapterNumber) !== fingerprint) return;
+    if (current.settings.writingPolicy?.graphExtract!==source.settings.writingPolicy?.graphExtract ||
+      current.settings.memoryEveryChapter !== source.settings.memoryEveryChapter ||
+      current.settings.characterState !== source.settings.characterState ||
+      JSON.stringify(current.settings.foreshadows)!==JSON.stringify(source.settings.foreshadows)) return;
+    const base = memoryView(current,latest);
+    const foreshadows = mergeForeshadows(base.settings.foreshadows, chapterNumber, parsed.foreshadows);
+    const characterState = parsed.characterState || previousState || '';
+    const memoryHistory = nextHistory(current,latest,{
+      chapter:chapterNumber, fingerprint, candidates:parsed.candidates, characterState, foreshadows, event:parsed.event || '',
+    });
+    const settings = { ...base.settings, characterState, foreshadows };
+    await writeJsonAtomic(workFile(workId), { ...current, revision:current.revision+1, settings, memoryHistory });
   });
 }

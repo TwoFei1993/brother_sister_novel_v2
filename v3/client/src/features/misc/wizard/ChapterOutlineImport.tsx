@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { createWork } from '../../../api/works';
+import { workPath } from '../../../lib/work-route';
 import { parseChapterOutlines, toChapterOutlineItems } from '../../../lib/outline/chapters';
 import { defaultNovelSettings } from '@shared/work';
 
@@ -61,7 +62,7 @@ export default function ChapterOutlineImport({ outline, suggestedTitle = '', cha
         },
       });
       onCreated?.(work.id); // 先持久化 workId（时序B锚点）再跳转
-      navigate(`/work/${work.id}`);
+      navigate(workPath(work.id)); // 移动设备走手机外壳（与 App 的 MobileRedirect 守卫同判定）
     } catch (err) {
       setError(err instanceof Error ? err.message : '创建作品失败，请重试');
       setBusy(false);

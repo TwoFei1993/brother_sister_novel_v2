@@ -1,3 +1,4 @@
+import StudioTools from '../features/studio/StudioTools';
 /**
  * 书架页（设计 §7.1）：作品网格入口，登录后默认落地页
  *
@@ -55,6 +56,7 @@ export default function RootPage() {
           </button>
         </div>
       </nav>
+      <StudioTools />
       <Bookshelf />
     </main>
   );

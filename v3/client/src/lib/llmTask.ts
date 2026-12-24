@@ -15,7 +15,7 @@
  * novel-chapter 任务（2026-11-21 M2 Chunk 4：书页章节生成走 server 后台任务）见文件后半——
  * 提交/增量轮询/终态取回/取消，回流编排（appendChunk/终态同步）在 hooks/useNovelTask.ts。
  */
-import { apiFetch } from '../api/client';
+import { ApiError, apiFetch } from '../api/client';
 import type { LlmPrefs } from '../stores/settings';
 
 const CFG = {
@@ -34,11 +34,30 @@ export interface BgTaskBody {
 
 // ---------- 内部 HTTP ----------
 
-async function fetchJson(path: string): Promise<{ status?: string; text?: string; error?: string }> {
-  const r = await fetch(path, { credentials: 'include' });
-  const j = (await r.json().catch(() => ({}))) as { status?: string; text?: string; error?: string };
-  if (!r.ok && r.status !== 410 && r.status !== 404) throw new Error(`HTTP ${r.status}`);
-  return j;
+/** 任务状态响应的最小形状（running/done/failed/lost/expired 共用） */
+interface TaskStatusPayload {
+  status?: string;
+  text?: string;
+  error?: string;
+}
+
+/** 任务 GET 的兜底超时（轮询请求不该挂到 apiFetch 默认的 10 分钟） */
+const TASK_GET_TIMEOUT_MS = 30_000;
+
+/**
+ * 任务状态 GET：走 apiFetch——401 自动复用未授权处理（整页跳登录）、网络错误统一包装、带超时兜底。
+ * 404/410（任务不存在 / 服务重启后丢失）是 lost/expired 终态的正常表达：转成 payload 交给轮询方
+ * 走终态分支，不当抖动重试；其余非 2xx 抛错由轮询方按抖动静默重试。
+ */
+async function fetchJson(path: string): Promise<TaskStatusPayload> {
+  try {
+    return await apiFetch<TaskStatusPayload>(path, { timeoutMs: TASK_GET_TIMEOUT_MS });
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+      return { status: 'lost', error: err.message || '任务不存在或服务已重启——请重新提交' };
+    }
+    throw err;
+  }
 }
 
 async function apiPost(path: string, body: unknown): Promise<{ taskId: string }> {
@@ -98,6 +117,11 @@ export async function waitAndStore(slot: string, onElapsed?: (sec: number) => vo
   const taskId = localStorage.getItem(CFG.taskKey(slot));
   if (!taskId) throw new Error('无进行中的后台任务');
   const t0 = Date.now();
+  /** 超时退出：清 pending 标记并抛错（成功/失败路径共用） */
+  const timeout = (): never => {
+    localStorage.removeItem(CFG.taskKey(slot));
+    throw new Error('超时（20 分钟未完成）');
+  };
   for (;;) {
     await new Promise((r) => setTimeout(r, POLL_MS));
     const elapsedSec = Math.round((Date.now() - t0) / 1000);
@@ -106,7 +130,9 @@ export async function waitAndStore(slot: string, onElapsed?: (sec: number) => vo
     try {
       j = await fetchJson(`/api/llm/tasks/${taskId}`);
     } catch {
-      continue; // 单次轮询抖动静默重试
+      // 抖动静默重试；但持续失败也必须能按总时长退出——否则 catch → continue 会跳过下方超时检查永久轮询
+      if (Date.now() - t0 > TASK_TIMEOUT_MS) timeout();
+      continue;
     }
     if (j.status === 'done') {
       localStorage.setItem(CFG.resultKey(slot), j.text ?? '');
@@ -121,10 +147,7 @@ export async function waitAndStore(slot: string, onElapsed?: (sec: number) => vo
       localStorage.removeItem(CFG.taskKey(slot));
       throw new Error(j.error ?? '任务丢失，请重新提交');
     }
-    if (Date.now() - t0 > TASK_TIMEOUT_MS) {
-      localStorage.removeItem(CFG.taskKey(slot));
-      throw new Error('超时（20 分钟未完成）');
-    }
+    if (Date.now() - t0 > TASK_TIMEOUT_MS) timeout();
   }
 }
 
@@ -231,10 +254,8 @@ export async function fetchTaskResult(taskId: string): Promise<NovelTaskTerminal
   return j as unknown as NovelTaskTerminalPayload;
 }
 
-/** 取消（POST /:id/cancel）：段间/章间生效——当前段跑完即停（D6），已入库章保留 */
+/** 取消（POST /:id/cancel）：段间/章间生效——当前段跑完即停（D6），已入库章保留。
+ *  非 2xx 抛 ApiError（404=任务已不存在；401 复用 apiFetch 的未授权处理）——调用方按需 catch。 */
 export async function cancelTask(taskId: string): Promise<void> {
-  await fetch(`/api/llm/tasks/${taskId}/cancel`, {
-    method: 'POST',
-    credentials: 'include',
-  });
+  await apiFetch(`/api/llm/tasks/${taskId}/cancel`, { method: 'POST' });
 }

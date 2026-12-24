@@ -171,15 +171,24 @@ export function TextPane(props:TextProps) {
             </p>
             <p className="m-reader-body whitespace-pre-wrap text-[15px] leading-8">{gen.buffer || '（思考中，正文即将开始…）'}</p>
           </div>
-          {gen.partialKept && (
-            <button
-              type="button"
-              onClick={() => void gen.continueFromPartial(work, useWorkStore.getState().messages, gen.buffer).then(onDone)}
-              className="mt-2 h-8 rounded-lg border border-[hsl(var(--border-soft))] px-3 text-xs"
-            >
-              ⏵ 接着写
-            </button>
-          )}
+        </div>
+      )}
+
+      {/* 断流/停止后的半成品（本书未在生成）：此前「接着写」写在流式卡片内，而 fail() 恒置 streaming=false——
+          永远不显示。与桌面 CommandBar 的「继续」同条件（!streaming && partialKept），以 buffer 展示并可接着写。
+          重roll 进行中（rerollTarget 非空）不出现：重写的半成品不能当下一章续写 */}
+      {!myStreaming && gen.partialKept && !rerollTarget && (
+        <div className="mx-4 mt-3 rounded-xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-4" data-testid="mobile-partial">
+          <p className="mb-1 text-xs text-[hsl(var(--fg-muted))]">生成中断——已写出的内容保留在下面，可接着写</p>
+          <p className="m-reader-body whitespace-pre-wrap text-[15px] leading-8">{gen.buffer || '（尚未产出正文）'}</p>
+          <button
+            type="button"
+            onClick={() => void gen.continueFromPartial(work, useWorkStore.getState().messages, gen.buffer).then(onDone)}
+            data-testid="mobile-continue-btn"
+            className="mt-2 h-8 rounded-lg border border-[hsl(var(--border-soft))] px-3 text-xs"
+          >
+            ⏵ 接着写
+          </button>
         </div>
       )}
 

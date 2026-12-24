@@ -5,19 +5,32 @@
  * + 全部四宫格图（E{集}-S{镜头}.png，与即梦回传对应）。archiver 即时打包不落盘。
  */
 import { createReadStream, existsSync } from 'node:fs';
-import { join } from 'node:path';
-import type { RequestHandler } from 'express';
+import type { RequestHandler, Response } from 'express';
 
 import { ZipArchive } from 'archiver';
 
 import { HttpError } from '../../middleware/validate';
+import { logger } from '../../middleware/logger';
 import type { DuanjuEpisode, DuanjuProject, DuanjuShot } from '@shared/duanju';
 import { scriptScopeOf } from '@shared/duanju';
-import { assertSafeId, worksDir, wrap } from '../works/works';
+import { assertSafeId, wrap } from '../works/works';
 import { readDuanjuProject } from './project';
+import { duanjuMediaPath } from './media/safe-path';
 
 /** markdown 转义（表格内竖线） */
 const esc = (s: string): string => s.replace(/\|/g, '\\|');
+
+/** 输入流先挂 error 监听再交给 archiver（archiver 内部也会挂，这里不依赖其队列时序）：
+ *  读图失败时中止打包并掐断响应，不让流上的 error 变成未捕获异常 */
+function appendFile(archive: ZipArchive, res: Response, file: string, name: string): void {
+  const stream = createReadStream(file);
+  stream.once('error', (err) => {
+    logger.warn({ err, file }, '导出读图失败');
+    try { archive.abort(); } catch { /* 已中止 */ }
+    res.destroy();
+  });
+  archive.append(stream, { name });
+}
 
 function shotRow(shot: DuanjuShot, videoPrompt: string): string {
   return [
@@ -45,6 +58,21 @@ export const exportDuanjuEpisode: RequestHandler = async (req, res, next) => {
 
     const md = buildMarkdown(project, episode, shots);
 
+    // 先解析并校验全部图片路径（project 内 path 是客户端可写的自由字符串：目录包含 + 扩展名
+    // 白名单，越界即 400），再开始流式响应——响应一旦开始就只能掐断，不能再回 JSON 错误
+    const entries: Array<{ file: string; name: string }> = [];
+    for (const shot of shots) {
+      const base = `E${episode.index}-S${String(shot.index).padStart(2, '0')}`;
+      const frames = shot.frames ?? [];
+      if (frames.length > 0) {
+        // 分帧模式：逐帧导出（F1-F4 与即梦画板顺序对应）
+        for (const f of frames) entries.push({ file: duanjuMediaPath(id, f.image.path), name: `${base}-F${f.index}.png` });
+      } else if (shot.gridImage) {
+        // 旧整图模式（兼容）
+        entries.push({ file: duanjuMediaPath(id, shot.gridImage.path), name: `${base}.png` });
+      }
+    }
+
     const archive = new ZipArchive({ zlib: { level: 6 } });
     archive.on('error', () => {
       // P2 修复：中止打包并掐断响应流——已 pipe 的 archiver 继续写会污染 JSON 错误响应
@@ -64,20 +92,8 @@ export const exportDuanjuEpisode: RequestHandler = async (req, res, next) => {
     );
     archive.pipe(res);
     archive.append(md, { name: `E${episode.index}-镜头表.md` });
-    for (const shot of shots) {
-      const base = `E${episode.index}-S${String(shot.index).padStart(2, '0')}`;
-      const frames = shot.frames ?? [];
-      if (frames.length > 0) {
-        // 分帧模式：逐帧导出（F1-F4 与即梦画板顺序对应）
-        for (const f of frames) {
-          const file = join(worksDir(), id, f.image.path);
-          if (existsSync(file)) archive.append(createReadStream(file), { name: `${base}-F${f.index}.png` });
-        }
-      } else if (shot.gridImage) {
-        // 旧整图模式（兼容）
-        const file = join(worksDir(), id, shot.gridImage.path);
-        if (existsSync(file)) archive.append(createReadStream(file), { name: `${base}.png` });
-      }
+    for (const entry of entries) {
+      if (existsSync(entry.file)) appendFile(archive, res, entry.file, entry.name);
     }
     finalized = true;
     await archive.finalize();

@@ -9,3 +9,16 @@ export function splitDialogSpeakers(dialog: string, speaker: string): Array<{ na
     name: names[Math.min(i, names.length - 1)] ?? '',
   }));
 }
+
+/** 视频生成、审片与成片共用相对秒数。两秒开场留给动作和环境音。 */
+export function dialogWindows(dialog: string, speaker: string, duration: number) {
+  const pairs = splitDialogSpeakers(dialog, speaker);
+  const total = pairs.reduce((n,p) => n+p.line.length,0);
+  let used = 0;
+  const cursor = () => 2 + Math.max(0,duration-2) * used / total;
+  return pairs.map(pair => {
+    const start = cursor();
+    used += pair.line.length;
+    return { ...pair, start, end:cursor() };
+  });
+}

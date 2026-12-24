@@ -1,3 +1,5 @@
+import { usageSummary } from '../../services/usage';
+import { recentTasks } from './taskIndex';
 /**
  * LLM 后台任务路由（用户需求：切出 App 后生成继续，回来取结果）
  *
@@ -163,6 +165,11 @@ llmTasksRouter.post(
 );
 
 // GET /active 必须注册在 GET /:id 之前（Express 按注册顺序匹配，否则 active 被当 id 吞掉）
+llmTasksRouter.get('/overview', wrap(async (_req,res) => {
+  const [usage, recent] = await Promise.all([usageSummary(), recentTasks()]);
+  res.json({usage,recent});
+}));
+
 llmTasksRouter.get('/active', wrap(async (_req, res) => {
   const tasks = await activeTasks();
   res.json({

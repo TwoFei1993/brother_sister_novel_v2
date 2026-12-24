@@ -6,9 +6,9 @@
  * - 关键词+按钮双通道（共识 D5）：AI 提示关键词时直接给【确认生成新版本】按钮（点击=发送关键词，同代码路径）
  * - 新版本 = 基于锁定章当前激活版本全文 + 对话累积要点重写，appendSwipe 追加（旧版本不动，自动命名 vN）
  * - 会话持久化（反馈：切分区回来对话丢失）：history+lockedIndex 按 workId 存 localStorage，卸载/切换不丢
+ * - 视图件在 ./outline-iter-chat/（目标章区 / 对话流 / 输入区），本文件只留会话、后台任务与新版本应用的编排
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenCheck, Check, Target } from 'lucide-react';
 
 import type { GenerateMessage } from '../../../../api/llm';
 import { generateTextOnce } from '../../../../api/llm';
@@ -28,14 +28,21 @@ import {
   loadIterChat,
   parseIterReply,
   saveIterChat,
-  type IterChapterRef,
-  type IterChatLine,
 } from '../../../planner/iter-llm';
 import { useBookBrief } from './useBookBrief';
-
-interface ChatLine extends IterChatLine {}
-
-type ChapterMsg = Message & { chapter: NonNullable<Message['chapter']> };
+import IterComposer from './outline-iter-chat/IterComposer';
+import IterTargetBar from './outline-iter-chat/IterTargetBar';
+import IterTranscript from './outline-iter-chat/IterTranscript';
+import {
+  ITER_FAIL_NOTE,
+  clearRewriteResult,
+  consumePendingRewrites,
+  rewriteApplyKey,
+  rewriteSlot,
+  toChapterRefs,
+  type ChapterMsg,
+  type ChatLine,
+} from './outline-iter-chat/iter-chat-helpers';
 
 export default function OutlineIterChat({
   work,
@@ -56,6 +63,10 @@ export default function OutlineIterChat({
   const [lockedIndex, setLockedIndex] = useState<number | null>(stored.lockedIndex);
   const listRef = useRef<HTMLDivElement>(null);
   const { brief: bookBrief, stat: briefStat, ok: briefOk } = useBookBrief(work);
+  /** 大纲迭代后台任务槽（按作品分槽：结果 key 带作品 id，重载后只有本书消费得到） */
+  const iterSlot = `outline-iter-${work.id}`;
+  /** 挂载续跑链的令牌：effect 重跑（StrictMode 双挂载）后旧链作废，同一条回复不应用两次 */
+  const resumeTokenRef = useRef(0);
 
   // 最新会话的 ref 镜像 + 卸载落盘：AI 回复到达时组件可能已卸载（用户发完消息就切分区），
   // 变更 useEffect 不再运行——卸载 cleanup 用 ref 兜底保存最后一轮（巡检修复）
@@ -74,40 +85,19 @@ export default function OutlineIterChat({
 
   // 后台生成结果恢复（mount 一次）：大纲迭代回复追加进对话流；章节重写结果应用为新版本
   useEffect(() => {
-    // outline-iter slot 的结果（waitAndStore 完成落盘）消费
-    const iterResult = localStorage.getItem('v3-bg-result-outline-iter');
-    if (iterResult) {
-      localStorage.removeItem('v3-bg-result-outline-iter');
-      localStorage.removeItem('v3-bg-task-outline-iter');
-      const parsed = parseIterReply(iterResult);
-      const reply = parsed?.reply ?? iterResult;
-      setHistory((h) => [...h, { role: 'assistant', content: reply } as ChatLine]);
-      if (parsed?.chapterIndex != null) setLockedIndex(parsed.chapterIndex);
-    }
+    // 旧版遗留的不带作品 id 的 outline-iter 槽已无人写入（提交侧按作品分槽）：清掉，且不当本书回复
+    void consumeResult('outline-iter');
+    clearPending('outline-iter');
+    // 本书 slot：切出期间已完成的回复直接消费；还没完成的续跑轮询（结果落到对话流）
+    const done = consumeResult(iterSlot);
+    if (done !== null) applyIterReply(done);
+    else resumeIterTask();
     // outline-rewrite slot 的结果应用（meta 持久化了 brief/model）
-    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
-      const k = localStorage.key(i);
-      if (!k?.startsWith(`v3-outline-rewrite-apply-${work.id}-`)) continue;
-      const chapterIdx = Number(k.slice(`v3-outline-rewrite-apply-${work.id}-`.length));
-      const slot = `outline-rewrite-${work.id}-${chapterIdx}`;
-      const resultText = localStorage.getItem(`v3-bg-result-${slot}`);
-      if (!resultText) continue;
-      localStorage.removeItem(`v3-bg-result-${slot}`);
-      localStorage.removeItem(`v3-bg-task-${slot}`);
-      applyRewrite(chapterIdx, resultText);
-    }
+    consumePendingRewrites(work.id, applyRewrite);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [work.id]);
 
-  const chapterRefs = useMemo<IterChapterRef[]>(
-    () =>
-      chapters.map(({ msg }) => ({
-        index: msg.chapter!.index,
-        title: msg.chapter!.title,
-        excerpt: (msg.swipes[msg.swipeId]?.content ?? '').slice(0, 1200),
-      })),
-    [chapters],
-  );
+  const chapterRefs = useMemo(() => toChapterRefs(chapters), [chapters]);
   const locked = chapters.find(({ msg }) => msg.chapter!.index === lockedIndex) ?? null;
 
   function scrollBottom(): void {
@@ -131,6 +121,35 @@ export default function OutlineIterChat({
     saveIterChat(work.id, latestRef.current);
   }
 
+  /** 大纲迭代回复应用（提交后的轮询链 / 挂载续跑共用）：锁定章跟随 → 追加对话流并落盘。
+   *  waitAndStore 返回时已把结果写进结果槽——回复进了会话存储就随手消费掉，否则下次挂载
+   *  consumeResult 会把同一条回复再追加一遍 */
+  function applyIterReply(raw: string): void {
+    void consumeResult(iterSlot);
+    const parsed = parseIterReply(raw);
+    if (parsed?.chapterIndex != null) setLocked(parsed.chapterIndex);
+    appendTurns([{ role: 'assistant', content: parsed?.reply ?? raw }]); // 解析失败：原文当回复显示
+    scrollBottom();
+  }
+
+  /** 续跑 pending 的大纲迭代任务（断点安全：页面冻结/被杀时 server 任务继续，回来重启轮询）。
+   *  卸载不作废令牌——切分区后链完成仍要落盘，下次进来从会话存储恢复（与 send() 的链同语义） */
+  function resumeIterTask(): void {
+    if (!taskPending(iterSlot)) return;
+    const token = ++resumeTokenRef.current;
+    setBusy(true);
+    void waitAndStore(iterSlot)
+      .then((raw) => {
+        if (resumeTokenRef.current === token) applyIterReply(raw);
+      })
+      .catch(() => {
+        if (resumeTokenRef.current === token) appendTurns([{ role: 'assistant', content: ITER_FAIL_NOTE }]);
+      })
+      .finally(() => {
+        if (resumeTokenRef.current === token) setBusy(false);
+      });
+  }
+
   async function callLlm(messages: GenerateMessage[]): Promise<string> {
     // generateTextOnce：思考跟随用户设置 + 空输出自动加倍预算重试一次（推理模型思考吃满预算的通用兜底）
     return generateTextOnce(
@@ -150,8 +169,9 @@ export default function OutlineIterChat({
     if (!locked) return;
     const target = locked.msg;
     const active = target.swipes[target.swipeId];
-    const slot = `outline-rewrite-${work.id}-${target.chapter!.index}`;
-    appendTurns([{ role: 'assistant', content: `⏳ 已转后台重写第${target.chapter!.index}章——切出去干别的，回来自动成为新版本…` }]);
+    const chapterIdx = target.chapter!.index;
+    const slot = rewriteSlot(work.id, chapterIdx);
+    appendTurns([{ role: 'assistant', content: `⏳ 已转后台重写第${chapterIdx}章——切出去干别的，回来自动成为新版本…` }]);
     scrollBottom();
     const prefs2 = useSettingsStore.getState().llmPrefs;
     await submitTask(slot, {
@@ -159,40 +179,38 @@ export default function OutlineIterChat({
       model: prefs2.model,
       messages: buildRewriteMessages({
         workTitle: work.title,
-        chapter: {
-          index: target.chapter!.index,
-          title: target.chapter!.title,
-          content: active?.content ?? '',
-        },
+        chapter: { index: chapterIdx, title: target.chapter!.title, content: active?.content ?? '' },
         brief,
         bookBrief: briefOk ? bookBrief : undefined,
       }),
       thinking: prefs2.thinking !== false,
       params: { max_tokens: 16000, temperature: prefs2.temperature },
-      label: `重写第${target.chapter!.index}章`,
+      label: `重写第${chapterIdx}章`,
     });
-    // 后台完成后的应用（mount/visibility 恢复执行）：结果落 localStorage → 恢复消费
-    localStorage.setItem(
-      `v3-outline-rewrite-apply-${work.id}-${target.chapter!.index}`,
-      JSON.stringify({ brief, model: prefs2.model }),
-    );
+    // 后台完成后的应用（mount 恢复执行）：结果落 localStorage → 登记键标记该章待应用
+    localStorage.setItem(rewriteApplyKey(work.id, chapterIdx), JSON.stringify({ brief, model: prefs2.model }));
     const text = await waitAndStore(slot).catch(async (err: Error) => {
       appendTurns([{ role: 'assistant', content: `⚠️ 重写失败：${err.message}，请重试。` }]);
       scrollBottom();
       return '';
     });
     if (!text) return;
-    applyRewrite(target.chapter!.index, text);
+    applyRewrite(chapterIdx, text);
     scrollBottom();
   }
 
-  /** 后台重写结果的应用（mount/visibility 恢复共用）：appendSwipe 新版本 + 持久化 + onDone */
+  /** 后台重写结果的应用（在线完成 / 挂载恢复共用）：appendSwipe 新版本 + 持久化 + onDone。
+   *  应用后清掉该章的重写结果槽与登记键（在线路径 waitAndStore 已落盘，不清则下次挂载再应用一遍） */
   function applyRewrite(chapterIdx: number, text: string): void {
     const target = chapters.find(({ msg }) => msg.chapter!.index === chapterIdx)?.msg;
-    if (!target) return;
+    if (!target) {
+      clearRewriteResult(work.id, chapterIdx); // 章已不存在：结果无处应用，丢弃（否则在线路径残留）
+      return;
+    }
     const prefs2 = useSettingsStore.getState().llmPrefs;
     const updated = appendSwipe(target, text, { generationMs: 0, model: prefs2.model, tokenCount: 0 });
-    useWorkStore.getState().upsertLocal(updated);
+    // 期间切了书：新版本已持久化到原书，但不进当前书的列表（宿主 onDone 同样按当前书兜底）
+    useWorkStore.getState().upsertLocalFor(work.id, updated);
     try {
       void patchMessage(work.id, updated);
     } catch {
@@ -206,6 +224,7 @@ export default function OutlineIterChat({
       },
     ]);
     scrollBottom();
+    clearRewriteResult(work.id, chapterIdx);
   }
 
   async function send(rawText: string): Promise<void> {
@@ -232,12 +251,11 @@ export default function OutlineIterChat({
     }
 
     // 大纲生成后台化（切出 App 继续生成——手机锁屏/切后台安全）：server 任务执行，回来消费
-    const slot = 'outline-iter-' + work.id;
     setBusy(true);
     try {
       const messages = buildIterChatMessages({ workTitle: work.title, chapters: chapterRefs, history, userText: text, bookBrief: briefOk ? bookBrief : undefined });
       const prefs = useSettingsStore.getState().llmPrefs;
-      await submitTask(slot, {
+      await submitTask(iterSlot, {
         source: prefs.source,
         model: prefs.model,
         messages,
@@ -247,14 +265,9 @@ export default function OutlineIterChat({
       });
       appendTurns([{ role: 'assistant', content: '⏳ 已转后台生成——切出去干别的，回来自动继续。' }]);
       scrollBottom();
-      const raw = await waitAndStore(slot);
-      const parsed = parseIterReply(raw);
-      const reply = parsed?.reply ?? raw; // 解析失败：原文当回复显示
-      if (parsed?.chapterIndex != null) setLocked(parsed.chapterIndex);
-      appendTurns([{ role: 'assistant', content: reply }]);
-      scrollBottom();
+      applyIterReply(await waitAndStore(iterSlot));
     } catch {
-      appendTurns([{ role: 'assistant', content: '⚠️ 助手暂时联系不上（网络/模型错误），稍后再试。' }]);
+      appendTurns([{ role: 'assistant', content: ITER_FAIL_NOTE }]);
       scrollBottom();
     } finally {
       setBusy(false);
@@ -267,92 +280,19 @@ export default function OutlineIterChat({
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="outline-iter-chat">
       {/* 锁定章提示 + 预读取摘要（反馈②：先读这本书的资料再聊） */}
-      <div className="shrink-0 px-4 pt-3">
-        <p className="mb-1 flex items-center gap-1.5 px-3 text-[11px] text-[hsl(var(--fg-muted))]" data-testid="iter-brief-stat">
-          <BookOpenCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
-          {briefStat}
-        </p>
-        {locked ? (
-          <p className="rounded-lg bg-[hsl(var(--accent))]/10 px-3 py-1.5 text-xs text-[hsl(var(--accent))]" data-testid="iter-locked">
-            <Target className="inline h-3.5 w-3.5 align-[-2px]" aria-hidden /> 目标章：第{locked.msg.chapter!.index}章 {locked.msg.chapter!.title || '未命名'}（点此更换）
-            <button type="button" onClick={() => setLockedIndex(null)} className="ml-2 underline">
-              取消
-            </button>
-          </p>
-        ) : (
-          <p className="px-3 text-xs text-[hsl(var(--fg-muted))]">和助手聊某一章想怎么改——它问清楚后会请你确认生成新版本（旧版本保留）</p>
-        )}
-        {!locked && chapterRefs.length > 0 && (
-          <div className="scrollbar-none mt-2 flex gap-1.5 overflow-x-auto pb-1">
-            {chapterRefs.slice(-8).map((c) => (
-              <button
-                key={c.index}
-                type="button"
-                onClick={() => setLockedIndex(c.index)}
-                className="h-7 shrink-0 rounded-full border border-[hsl(var(--border-soft))] px-3 text-xs text-[hsl(var(--fg-muted))]"
-              >
-                第{c.index}章
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <IterTargetBar briefStat={briefStat} locked={locked} chapterRefs={chapterRefs} onPick={setLockedIndex} onClear={() => setLockedIndex(null)} />
 
       {/* 聊天流 */}
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        {history.length === 0 && (
-          <p className="py-8 text-center text-xs text-[hsl(var(--fg-muted))]">
-            例：「第2章太平淡，结尾想要一个反转」→ 助手确认要点后，点下方按钮生成新版本
-          </p>
-        )}
-        <div className="flex flex-col gap-2">
-          {history.map((l, i) => (
-            <div
-              key={i}
-              className={`max-w-[85%] rounded-2xl px-3 py-2 text-xs leading-5 whitespace-pre-wrap ${
-                l.role === 'user'
-                  ? 'self-end bg-[hsl(var(--accent))] text-[hsl(var(--accent-fg))]'
-                  : 'self-start bg-[hsl(var(--surface))]'
-              }`}
-            >
-              {l.content}
-            </div>
-          ))}
-          {busy && <p className="self-start text-xs text-[hsl(var(--fg-muted))]">…思考中</p>}
-        </div>
-      </div>
+      <IterTranscript history={history} busy={busy} listRef={listRef} />
 
-      {/* 确认按钮 + 输入行 */}
-      {showConfirm && (
-        <button
-          type="button"
-          onClick={() => void send(ITER_KEYWORD)}
-          data-testid="iter-confirm-btn"
-          className="mx-4 mb-2 h-10 shrink-0 rounded-xl bg-amber-500/90 text-sm font-medium text-white"
-        >
-          确认生成新版本（= 发送「{ITER_KEYWORD.slice(0, 12)}…」）
-        </button>
-      )}
-      <div className="safe-bottom flex shrink-0 gap-2 border-t border-[hsl(var(--border-soft))] px-4 py-2">
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void send(input)}
-          placeholder="这一章想怎么改？"
-          disabled={busy}
-          data-testid="iter-input"
-          className="h-10 min-w-0 flex-1 rounded-xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))] disabled:opacity-50"
-        />
-        <button
-          type="button"
-          onClick={() => void send(input)}
-          disabled={busy || !input.trim()}
-          data-testid="iter-send-btn"
-          className="h-10 shrink-0 rounded-xl bg-[hsl(var(--accent))] px-4 text-sm font-medium text-[hsl(var(--accent-fg))] disabled:opacity-40"
-        >
-          发送
-        </button>
-      </div>
+      <IterComposer
+        showConfirm={showConfirm}
+        onConfirm={() => void send(ITER_KEYWORD)}
+        input={input}
+        busy={busy}
+        onInput={setInput}
+        onSend={send}
+      />
     </div>
   );
 }

@@ -45,6 +45,7 @@ export interface UpdateWorkTitleInput {
 
 /** 作品设置保存入参（写作台设置抽屉/语音绑定面板）：全部可选，只传变更项 */
 export interface UpdateWorkSettingsInput {
+  bindings?: Work['bindings'];
   revision: number;
   title?: string;
   /** 绑定资产（作品设置可编辑名单）：角色卡/世界书多选、预设单选 */
@@ -163,4 +164,16 @@ export async function deleteMessage(workId: string, messageId: string): Promise<
 /** DELETE 幂等（server 删整目录）；204/200 均视为成功 */
 export async function deleteWork(id: string): Promise<void> {
   await apiFetch<{ ok: boolean }>(`/api/works/${id}`, { method: 'DELETE' });
+}
+
+/** 回收站条目（GET /api/trash 列表项）：snapshot = 删除时生成的「时间戳-uuid」备份目录名 */
+export interface TrashEntry {
+  id: string;
+  snapshot: string;
+  title: string;
+}
+
+/** 彻底删除回收站里的一个快照（DELETE /api/trash/:id/:snapshot）：不可恢复；快照不存在 404 */
+export async function purgeTrashEntry(id: string, snapshot: string): Promise<void> {
+  await apiFetch<{ ok: boolean }>(`/api/trash/${id}/${snapshot}`, { method: 'DELETE' });
 }

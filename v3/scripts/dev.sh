@@ -22,6 +22,10 @@ export ACCESS_PASSWORD="${ACCESS_PASSWORD:-dev123}"
 
 # ---- 并发启动：记录 PID，退出时统一回收 ----
 pids=()
+if [[ ${AUTO_BACKUP:-1} == 1 ]]; then
+  bash scripts/backup-cycle.sh --watch &
+  pids+=($!)
+fi
 
 echo "[dev] 启动 server → http://localhost:3001"
 pnpm --filter @v3/server dev &

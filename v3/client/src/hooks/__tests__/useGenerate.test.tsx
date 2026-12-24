@@ -112,13 +112,16 @@ async function drainPolls(ticks: number): Promise<void> {
 // ---------- hook harness（createRoot + Probe 组件，与组件测试同模式） ----------
 const roots: Root[] = [];
 let latest: ReturnType<typeof useGenerate> | null = null;
+/** Probe 绑定的书（书页接线方式：useGenerate(workId)；缺省=不绑定，沿用「任一槽」语义） */
+let probeWorkId: string | undefined;
 
 function Probe(): null {
-  latest = useGenerate();
+  latest = useGenerate(probeWorkId);
   return null;
 }
 
-async function renderHook(): Promise<void> {
+async function renderHook(workId?: string): Promise<void> {
+  probeWorkId = workId;
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -128,6 +131,16 @@ async function renderHook(): Promise<void> {
   });
 }
 
+/** 离开书页再回来：卸载全部实例后重新挂载（同一本书——mount 恢复由恢复锚点接管） */
+async function remount(workId?: string): Promise<void> {
+  await act(async () => {
+    for (const root of roots) root.unmount();
+  });
+  roots.length = 0;
+  document.body.innerHTML = '';
+  await renderHook(workId);
+}
+
 beforeEach(() => {
   calls = [];
   submitStatus = 202;
@@ -135,7 +148,8 @@ beforeEach(() => {
   pollIdx = 0;
   storedMessages = [];
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  // 当前打开的书 = w1（useNovelTask 写 store 前校验「当前 store 就是目标书」）
+  useWorkStore.setState({ work: baseWork(), messages: [] });
   useSettingsStore.getState().setLlmPrefs({ source: 'openai', model: 'gpt-4o' });
 });
 
@@ -148,7 +162,7 @@ afterEach(async () => {
   roots.length = 0;
   document.body.innerHTML = '';
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  useWorkStore.setState({ work: null, messages: [] });
 });
 
 describe('useGenerate.generateChapter（M2 Chunk 4：server novel-chapter 任务路径）', () => {
@@ -229,8 +243,18 @@ describe('useGenerate.generateChapter（M2 Chunk 4：server novel-chapter 任务
     });
     await drainPolls(1); // flush 提交 promise（fake timers 下推进一拍即冲刷微任务）
     expect(result).toBeNull();
-    expect(getGenSlot('w1')?.error).toEqual({ code: 'GEN_BUSY', message: '该书已有生成任务进行中' });
+    // 提交失败必须把 start() 置起的流式态收回去：槽不能卡在「生成中」，也不能残留任务 id
+    expect(getGenSlot('w1')).toMatchObject({ streaming: false, error: { code: 'GEN_BUSY', message: '该书已有生成任务进行中' } });
+    expect(getGenSlot('w1')?.taskId).toBeUndefined();
     expect(calls.some((c) => c.path.startsWith('/api/llm/tasks/t1'))).toBe(false);
+    // 收束后再提交一次不会被「本书生成中」的防重入挡掉
+    submitStatus = 202;
+    pollScript = [{ status: 'done', resultMessages: 0, resultMessageIds: [] }];
+    act(() => {
+      void latest!.generateChapter(baseWork(), [], '再写一章');
+    });
+    await drainPolls(1);
+    expect(calls.filter((c) => c.path === '/api/llm/tasks' && c.init.method === 'POST')).toHaveLength(2);
   });
 });
 
@@ -310,6 +334,92 @@ describe('useGenerate.swipeRegenerate（M2 Chunk 5：重 roll 切 server 任务 
     expect(result).toBeNull();
     expect(getGenSlot('w1')?.error).toMatchObject({ code: 'LLM_FAILED' });
     expect(useWorkStore.getState().messages).toHaveLength(0);
+  });
+
+  it('重写中途失败（已有进度正文）→ 不保留半成品，失败原因仍可见；原候选不动', async () => {
+    // 「继续」走的是续写轮（新一章的底稿）：拿重写稿去续写只会多出一章与原章重复的内容，
+    // 所以针对已有章节的任务结束后必须收回半成品（修复前 partialKept 为 true，「接着写」照常出现）
+    const target = buildChapterMessage({ content: 'v1', title: '一', chapterIndex: 1, directive: '写第一章', promptTokens: 1, generationMs: 1 });
+    pollScript = [
+      { status: 'running', progressLen: 5, progressText: '重写稿开头', done: 0, chapterTotal: 1, phase: 'generating', chapterIndex: 1 },
+      { status: 'failed', error: '服务重启中断', resultMessages: 0, resultMessageIds: [] },
+    ];
+    stubTaskRoute();
+    await renderHook();
+    let result: Message | null | undefined;
+    act(() => {
+      void latest!.swipeRegenerate(baseWork(), [target], target).then((r) => {
+        result = r;
+      });
+    });
+    await drainPolls(2);
+    expect(result).toBeNull();
+    expect(getGenSlot('w1')?.partialKept).toBe(false);
+    expect(getGenSlot('w1')?.error).toMatchObject({ code: 'LLM_FAILED', message: '服务重启中断' });
+    expect(useWorkStore.getState().messages).toHaveLength(0);
+  });
+
+  it('加长本章中途失败 → 同样不保留半成品', async () => {
+    const target = buildChapterMessage({ content: 'v1', title: '一', chapterIndex: 1, directive: '写第一章', promptTokens: 1, generationMs: 1 });
+    pollScript = [
+      { status: 'running', progressLen: 5, progressText: '加长后的开头', done: 0, chapterTotal: 1, phase: 'generating', chapterIndex: 1 },
+      { status: 'failed', error: '上游超时', resultMessages: 0, resultMessageIds: [] },
+    ];
+    stubTaskRoute();
+    await renderHook();
+    let result: Message | null | undefined;
+    act(() => {
+      void latest!.extendChapter(baseWork(), [target], target, 'append').then((r) => {
+        result = r;
+      });
+    });
+    await drainPolls(2);
+    expect(result).toBeNull();
+    expect(getGenSlot('w1')?.partialKept).toBe(false);
+    expect(getGenSlot('w1')?.error).toMatchObject({ code: 'LLM_FAILED' });
+  });
+
+  it('对照：写新一章中途失败仍保留半成品（「继续」对它正是正确的续写）', async () => {
+    pollScript = [
+      { status: 'running', progressLen: 4, progressText: '写到', done: 0, chapterTotal: 1, phase: 'generating', chapterIndex: 1 },
+      { status: 'failed', error: '上游超时', resultMessages: 0, resultMessageIds: [] },
+    ];
+    stubTaskRoute();
+    await renderHook();
+    let result: Message | null | undefined;
+    act(() => {
+      void latest!.generateChapter(baseWork(), [], '写第一章').then((r) => {
+        result = r;
+      });
+    });
+    await drainPolls(2);
+    expect(result).toBeNull();
+    expect(getGenSlot('w1')?.partialKept).toBe(true);
+  });
+
+  it('重写进行中离开书页再回来：任务失败后同样不保留半成品（恢复路径不复活「接着写」）', async () => {
+    // finally 里的 dropKeptPartial 只管得住本页；切书后由 mount 恢复接管，恢复锚点必须记得这是「重写」
+    const target = buildChapterMessage({ content: 'v1', title: '一', chapterIndex: 1, directive: '写第一章', promptTokens: 1, generationMs: 1 });
+    pollScript = [
+      { status: 'running', progressLen: 5, progressText: '重写稿开头', done: 0, chapterTotal: 1, phase: 'generating', chapterIndex: 1 },
+    ];
+    stubTaskRoute();
+    await renderHook('w1');
+    act(() => {
+      void latest!.swipeRegenerate(baseWork(), [target], target);
+    });
+    await drainPolls(1);
+    expect(getGenSlot('w1')?.buffer).toBe('重写稿开头');
+    expect(JSON.parse(localStorage.getItem('novel-gen-w1') ?? 'null')).toMatchObject({ taskId: 't1', mode: 'swipe', targetId: target.id });
+
+    await remount('w1'); // 回页：恢复 effect 接管
+    pollScript = [
+      { status: 'running', progressLen: 5, progressText: '重写稿开头', done: 0, chapterTotal: 1, phase: 'generating', chapterIndex: 1 },
+      { status: 'failed', error: '服务重启中断', resultMessages: 0, resultMessageIds: [] },
+    ];
+    await drainPolls(2);
+    expect(getGenSlot('w1')?.error).toMatchObject({ code: 'LLM_FAILED', message: '服务重启中断' });
+    expect(latest!.partialKept).toBe(false); // 「接着写」按钮的显示条件
   });
 });
 

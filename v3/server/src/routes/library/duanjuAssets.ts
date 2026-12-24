@@ -22,6 +22,7 @@ import {
 import type { DuanjuCharacter, DuanjuScene, StoredImage } from '@shared/duanju';
 
 import { HttpError, zodBody } from '../../middleware/validate';
+import { withWorkLock } from '../../middleware/writer';
 import { readJson, writeJsonAtomic } from '../../storage/store';
 import { crudRouter, libraryDir } from './crud';
 
@@ -142,8 +143,10 @@ async function importFromWork(req: Request): Promise<unknown> {
     }
   } else {
     const name = safeName(String(proj.title ?? workId)) || workId;
-    await writeJsonAtomic(join(assetDirOf('styles'), `${randomUUID()}.json`), {
-      id: randomUUID(), name,
+    // 文件名与 id 必须是同一个 UUID（曾各生成一个：资产永远读、改、删不到）
+    const assetId = randomUUID();
+    await writeJsonAtomic(join(assetDirOf('styles'), `${assetId}.json`), {
+      id: assetId, name,
       style: String(proj.style ?? ''), visualSignature: String(proj.visualSignature ?? ''),
       tags: [], sourceWorkId: workId, createdAt: now, updatedAt: now,
     });
@@ -157,42 +160,56 @@ async function toWork(req: Request): Promise<unknown> {
   if (!(DUANJU_ASSET_TYPES as readonly string[]).includes(type)) throw new HttpError(400, '非法资产类型');
   if (!/^[A-Za-z0-9_-]+$/.test(assetId)) throw new HttpError(400, '非法资产 id');
   const duDir = workDuanjuDir(workId);
-  const proj = await readJson<Record<string, unknown>>(join(duDir, 'project.json'));
-  if (!proj) throw new HttpError(404, `作品 ${workId} 无 duanju/project.json`);
   const asset = await readJson<Record<string, unknown>>(join(assetDirOf(type as DuanjuAssetType), `${assetId}.json`));
   if (!asset) throw new HttpError(404, '资产不存在');
-  const now = Date.now();
 
-  if (type === 'styles') {
-    if (!proj.style) proj.style = asset.style;
-    if (!proj.visualSignature) proj.visualSignature = asset.visualSignature;
+  // 全程持 work 锁、锁内重读 project.json：复制图片是慢操作，期间另一标签页的 PATCH 若先落盘，
+  // 锁外读到的旧快照会把它整文件覆盖回去。写回与 PATCH / attachImage 对齐 bump revision，
+  // 让对方的下一次 PATCH 正常 409 而不是在旧版本上继续写。
+  return withWorkLock(workId, async () => {
+    const proj = await readJson<Record<string, unknown>>(join(duDir, 'project.json'));
+    if (!proj) throw new HttpError(404, `作品 ${workId} 无 duanju/project.json`);
+    const now = Date.now();
+
+    if (type === 'styles') {
+      if (!proj.style) proj.style = asset.style;
+      if (!proj.visualSignature) proj.visualSignature = asset.visualSignature;
+      bumpRevision(proj, now);
+      await writeJsonAtomic(join(duDir, 'project.json'), proj);
+      return { applied: 'style' };
+    }
+
+    // 图片落 work：duanju/images/<uuid><ext>，path 改写为 work 相对路径
+    const imgs = (asset.sheetImages ?? asset.images ?? []) as StoredImage[];
+    const workImgDir = join(duDir, 'images');
+    await mkdir(workImgDir, { recursive: true });
+    const newImgs: StoredImage[] = [];
+    for (const img of imgs) {
+      const src = resolve(libraryDir('.'), img.path);
+      const fname = `${randomUUID()}${basename(img.path).match(/\.[a-z0-9]+$/i)?.[0] ?? '.png'}`;
+      await copyFile(src, join(workImgDir, fname));
+      newImgs.push({ ...img, path: `duanju/images/${fname}` });
+    }
+    const strip = { tags: undefined as never, sourceWorkId: undefined as never };
+    const fresh = { ...asset, ...strip, id: randomUUID(), createdAt: now, updatedAt: now };
+    if (type === 'characters') {
+      (fresh as Record<string, unknown>).sheetImages = newImgs;
+      (fresh as Record<string, unknown>).refImageId = newImgs[0]?.id ?? null;
+      (proj.characters as unknown[]).push(fresh);
+    } else {
+      (fresh as Record<string, unknown>).images = newImgs;
+      (proj.scenes as unknown[]).push(fresh);
+    }
+    bumpRevision(proj, now);
     await writeJsonAtomic(join(duDir, 'project.json'), proj);
-    return { applied: 'style' };
-  }
+    return { applied: type, newId: fresh.id };
+  });
+}
 
-  // 图片落 work：duanju/images/<uuid><ext>，path 改写为 work 相对路径
-  const imgs = (asset.sheetImages ?? asset.images ?? []) as StoredImage[];
-  const workImgDir = join(duDir, 'images');
-  await mkdir(workImgDir, { recursive: true });
-  const newImgs: StoredImage[] = [];
-  for (const img of imgs) {
-    const src = resolve(libraryDir('.'), img.path);
-    const fname = `${randomUUID()}${basename(img.path).match(/\.[a-z0-9]+$/i)?.[0] ?? '.png'}`;
-    await copyFile(src, join(workImgDir, fname));
-    newImgs.push({ ...img, path: `duanju/images/${fname}` });
-  }
-  const strip = { tags: undefined as never, sourceWorkId: undefined as never };
-  const fresh = { ...asset, ...strip, id: randomUUID(), createdAt: now, updatedAt: now };
-  if (type === 'characters') {
-    (fresh as Record<string, unknown>).sheetImages = newImgs;
-    (fresh as Record<string, unknown>).refImageId = newImgs[0]?.id ?? null;
-    (proj.characters as unknown[]).push(fresh);
-  } else {
-    (fresh as Record<string, unknown>).images = newImgs;
-    (proj.scenes as unknown[]).push(fresh);
-  }
-  await writeJsonAtomic(join(duDir, 'project.json'), proj);
-  return { applied: type, newId: fresh.id };
+/** 与 patchDuanjuProject / attachImage 同语义：写回 revision+1、updatedAt=now（旧数据无 revision 按 0 起） */
+function bumpRevision(proj: Record<string, unknown>, now: number): void {
+  proj.revision = (typeof proj.revision === 'number' ? proj.revision : 0) + 1;
+  proj.updatedAt = now;
 }
 
 export const duanjuAssetsRouter = Router();

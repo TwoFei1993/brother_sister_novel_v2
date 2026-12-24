@@ -1,3 +1,4 @@
+import { rankWorld } from '../../continuity/checks';
 /**
  * 世界书扫描主流程（设计 §5.1② / §5.2 一期行为全集）
  *
@@ -128,6 +129,10 @@ export function scanWorldInfo(input: ScanInput): ScanResult {
     }
   }
 
+  if(input.retrieval){
+    const selected=new Set(rankWorld(activated.map(c=>c.entry),input.retrieval.query,input.retrieval.budget));
+    for(let i=activated.length-1;i>=0;i--) if(!selected.has(activated[i]!.entry)) activated.splice(i,1);
+  }
   // 位置分组 + 排序
   const before: string[] = [];
   const after: string[] = [];

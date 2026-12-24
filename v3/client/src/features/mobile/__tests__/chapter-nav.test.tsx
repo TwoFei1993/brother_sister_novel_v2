@@ -154,6 +154,49 @@ describe('TextPane 残章提示', () => {
   });
 });
 
+describe('TextPane 断流半成品与「接着写」（手机端停止/出错后半成品此前永不显示）', () => {
+  const PARTIAL = '雨夜的码头一片死寂，船老大收了钱便解了缆，他攥紧手里的信';
+  const ch1 = ch(1, '信', '雨夜的码头一片死寂。');
+
+  it('partialKept=true 且本书未在生成 → 半成品可见，「接着写」可点并以 buffer 调 continueFromPartial', async () => {
+    const gen = makeGen({ partialKept: true, buffer: PARTIAL });
+    const onDone = vi.fn();
+    const c = await mount(<TextPane work={baseWork} chapters={[ch1]} current={ch1} gen={gen} onPick={vi.fn()} onDone={onDone} />);
+    const partial = c.querySelector('[data-testid="mobile-partial"]');
+    expect(partial).not.toBeNull();
+    expect(partial?.textContent).toContain(PARTIAL);
+    const btn = c.querySelector<HTMLButtonElement>('[data-testid="mobile-continue-btn"]');
+    expect(btn).not.toBeNull();
+    await act(async () => {
+      btn!.click();
+    });
+    expect(gen.continueFromPartial).toHaveBeenCalledWith(baseWork, [], PARTIAL);
+  });
+
+  it('流式生成中不显示断流「接着写」（半成品在流式卡片里）', async () => {
+    const gen = makeGen({ streaming: true, buffer: PARTIAL });
+    const c = await mount(<TextPane work={baseWork} chapters={[ch1]} current={ch1} gen={gen} onPick={vi.fn()} onDone={vi.fn()} />);
+    expect(c.querySelector('[data-testid="mobile-streaming"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="mobile-continue-btn"]')).toBeNull();
+  });
+
+  it('partialKept=false（正常完成/未生成）不显示断流区块', async () => {
+    const c = await mount(<TextPane work={baseWork} chapters={[ch1]} current={ch1} gen={makeGen()} onPick={vi.fn()} onDone={vi.fn()} />);
+    expect(c.querySelector('[data-testid="mobile-partial"]')).toBeNull();
+  });
+
+  it('重roll 进行中（rerollTarget 非空）不显示断流「接着写」——重写的半成品不能当下一章续写', async () => {
+    const gen = makeGen({ partialKept: true, buffer: PARTIAL, swipeRegenerate: vi.fn(() => new Promise<never>(() => undefined)) });
+    const c = await mount(<TextPane work={baseWork} chapters={[ch1]} current={ch1} gen={gen} onPick={vi.fn()} onDone={vi.fn()} />);
+    expect(c.querySelector('[data-testid="mobile-continue-btn"]')).not.toBeNull();
+    await act(async () => {
+      (c.querySelector('[data-testid="mobile-reroll-btn"]') as HTMLButtonElement).click();
+    });
+    expect(gen.swipeRegenerate).toHaveBeenCalledTimes(1);
+    expect(c.querySelector('[data-testid="mobile-continue-btn"]')).toBeNull();
+  });
+});
+
 describe('BindingsPane 角色小传弹层', () => {
   const work = { id: 'w1', title: '测试书', characterIds: ['c1'], worldbookIds: [], factionIds: [] } as unknown as Work;
 

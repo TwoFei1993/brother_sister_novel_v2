@@ -1,0 +1,87 @@
+# 项目记忆（给 Codex 看的速览）
+
+「兄妹小说 V3」：酒馆式双模式小说 + 短剧的 AI 创作站。整体介绍与目录结构见 `v3/README.md`。
+代码在 `v3/`（pnpm workspace）：`client`（React 19 + Vite + Tailwind 4，提示词引擎在 `client/src/engine/`）、`server`（Express，开发端口 3001）、`shared`（前后端共享的 TS 类型与 zod schema）。根目录的旧版 V2 站偶尔才同步，功能都做在 `v3/`。安卓 App 是 WebView 壳，网站更新即生效。
+
+## 怎么跑（一律走 `v3/scripts/` 下的 .sh，不直接敲 pnpm / npm）
+
+| 目的 | 命令 |
+| --- | --- |
+| 前后端一起起 | `bash v3/scripts/dev.sh` |
+| 只起前端（后端 3001 已在跑） | `bash v3/scripts/dev-client.sh` |
+| 三包类型检查 | `bash v3/scripts/typecheck.sh` |
+| 单包测试（可带过滤串） | `bash v3/scripts/test-pkg.sh client\|server\|shared [过滤串…]` |
+| 全量测试 | `bash v3/scripts/test.sh` |
+| 生产构建 | `bash v3/scripts/build.sh` |
+| 看某本书最终发给模型的提示词 | `bash v3/scripts/probe-prompt.sh <workId> [关键词…]` |
+| 本地生图引擎 | `comfy-start.sh` / `comfy-stop.sh` / `comfy-status.sh` |
+
+运行时数据在 `v3/data/`（不入库；`secrets.json` 里是密钥，不要打印），日志统一在 `v3/logs/`。
+
+## 这里的规矩
+
+- **常有多个会话同时改 `v3/`。** 动手前先看 `git status` 和 `git log`；提交只 `git add` 明确路径，不带别人的在途改动；不启动 / 不杀不是自己起的服务（后端 3001、引擎 8188）。
+- **服务端请求体是严格校验的**（zod `strictObject`）：新增字段要同步改 `shared` 里的 schema，内部对象不要整个当请求体传。
+- **校验 schema 统一放 `shared`**：只有 `server` 和 `shared` 依赖 zod，`client` 不依赖——前端要用校验规则就 import `@shared/…` 里导出的 schema，不要在 `client/src` 里写 `import { z } from 'zod'`（主工作区里也许能过，干净安装后 CI 会挂）。
+- **主工作区类型检查通过不代表 CI 能过。** 工作区常混着别人未提交的改动和残留依赖；推送前用「只含自己暂存内容」的隔离检出验证一遍（做法见 `discuss/2026-11-26-短剧试验台与分集剧本实施计划.md` 的执行记录）。
+- **数据模型优先强类型**；单文件不超过 300 行，每层目录不超过 8 个条目。
+- **所有功能更新和修正都要同步到手机端**（`/m` 路由与 `mobile/` 下的界面）：桌面端与手机端是同一产品的两个入口，新增用户可见的功能（下拉、按钮、设置项）时两端必须都接；修 bug 时若只涉及一端，检查另一端是否有同类问题；验收标准包含「手机端可见/可用」。两端共用逻辑抽成共用组件（如 `features/bookshelf/NewWorkOptions.tsx`、`features/workbench/OutlineRunPanel.tsx`）。（同款问题已出现 5 次：手机端新建缺风格/形态下拉、手机端书架缺批量生成入口、预设文风选择最初只做桌面、手机端按大纲写缺章数弹层直接写满 12 章、原著资料联网搜索入口只做在桌面弹窗。）
+- **本地引擎（ComfyUI）空闲时才能用来测试**——先确认队列是空的、别的会话没在用。花钱的云端调用不自动跑。
+- 推送前确认待推内容自洽（混着别人未提交的改动时尤其要单独检出验证）；推送后确认 `docker-publish` 这个 workflow 成功，并向用户说明服务器是否已拉取。
+- 正式文档写 `v3/docs/`，讨论稿与设计写根目录 `discuss/`，一律中文。
+
+## 入门读物
+
+- `v3/README.md`
+- `v3/docs/短剧功能说明.md`、`v3/docs/短剧试验台与分集剧本说明.md`
+- `discuss/` 下按日期命名的设计共识与实施计划
+
+## 生成稳定性维护（2026-12-18）
+
+- 备份、离线质量检查、浏览器和真实转码验收见 `v3/docs/运维/生成稳定性与离线验收.md`。先构建再跑 `v3/scripts/checks/ui.sh`。
+- 小说同书互斥依赖单进程活动索引。不要启动多个后端共用数据目录。媒体使用 `storage/media.ts` 安全写入。
+- 两端的批量生成共用 BatchGenerateDialog，手机入口在「创作 → 管理」。智谱文本和生图共用密钥，设置单通道使用 PATCH 保留其他通道。
+- 小说与短剧严格复验见 `v3/docs/运维/小说与短剧交付复验.md`。旧项目副本编辑验证走 `bash v3/scripts/checks/compat.sh`。短剧自主定稿仅解锁编辑，正式合成需六卡与逐镜复核。
+- 小说每个候选版本独立保存 review。服务端 `novel-gen/steps/review.ts` 统一完成判定，待核稿不计完成数。桌面和手机共享 ChapterReview 和 ChapterSelection。模型复核默认关闭，离线测试不得调用收费通道。
+- 小说正文允许目标的 80% 至 140%（含边界），统一用 `v3/shared/src/hooks/chapter-length.ts` 计算。超限保稿，不自动追加收尾。润色前后长度差限制仍为 10%。
+
+## 2026-12-23 创作与改编
+
+- 两端共用 client/src/features/studio 下的快捷开书、任务与费用、章节范围改编、引用修复。上架或改编前需加载完整目录。自动拆解是可选计费操作。
+- 章节记忆由服务端 novel-gen/steps/history.ts 核对版本前缀。对白窗口由 shared/src/duanju/dialog.ts 统一生成。历史资产不得按名字猜配，恢复脚本默认只读。
+- 操作、测试及计量口径见 v3/docs/运维/创作与改编功能复验.md。模型评测默认离线，未经确认不运行 --online。
+
+- 历史资产复查用 bash v3/scripts/checks/recovery/audit.sh --check。按原 ID 从已登记主机只读取回、恢复及比对见 v3/docs/运维/创作与改编功能复验.md。迁移不覆盖本地已有作品。
+
+## 长篇创作与资料保护（2026-12-23）
+
+- 操作与限制见 v3/docs/运维/长篇创作与资料保护.md。小说按章抽取需作者开启，默认每三章。重复正文由服务端复核，疑似重复、明确日期倒退与局部修订共用 QualityPanel。小说生成通过率只反映复核结果。
+- 短剧按集号读取上集末镜，分镜工作台可手动修复角色与场景。禁止凭姓名猜改历史资料。
+- dev.sh 随开发环境定期运行 backup-cycle.sh，默认存 v3/backups/cycles，周期内全量与增量一起保留，隔离还原验证走 checks/backup-compare.sh。作者回收站位于「任务与费用」，按原 ID 恢复，不覆盖。
+
+## Paseo 协作核验（2026-12-23）
+
+- 即使 list_profiles 为空，也要查 list_models 的 claude 列表。本机已实测 claude/glm-5.4[1M] 与 claude/glm-5.3-flash[1M]，只使用这两个型号。终端 MiniMax 环境与 Paseo 任务分别核验，不改全局配置。
+- 本项目执行全局深度协作分工。复杂开发默认让 GLM-5.4 独立实现非视觉功能、接口或缺陷修复并自测，让 GLM-5.3-Flash 独立编写和运行回归测试并维护中文文档。Codex 负责核心设计、共享契约、所有视觉工作、差异审查、整合及桌面和手机验收。工作量参考 40% / 40% / 20%（Codex / 5.4 / Flash），按范围调整。
+- 开发和测试任务在授权范围内开放读写及工具，按模块指定互斥文件和验收条件，不限制为短答。审查任务只读，禁止转委派。只用 v3/scripts/ 下的 .sh 运行验证，使用隔离数据和模拟上游。不得读取真实作品、密钥或私人日志，不调用收费创作接口，不启停他人服务，不自行提交、推送或部署。
+- 首次使用或配置变更后先做隔离验证。大型任务报告列出各模型任务 ID、本轮输入和输出 Token、缓存读取、实际改动文件、执行的测试及结果、主控复核修正与风险。无法核实的项标为未知。脚本 bash v3/scripts/checks/glm-proof.sh 默认复查历史会话，新会话按 v3/docs/运维/GLM协作核验.md 传入对应 ID，核验由 Codex 执行。
+- 十项复审核验见 v3/docs/运维/十大提升分模块复审.md。GLM 核验默认检查正式复审的 5.4 短任务与 Flash 会话，长任务取消记录可按文档单独复查。
+- 连写恢复回归用 bash v3/scripts/test-pkg.sh server memory-recovery。补读从最后有效快照后开始，最多 12 章、约 1.2 万字符，不另加模型调用。
+
+## 2026-12-23 二十章连载验收
+
+- 操作入口与限制见 v3/docs/运维/二十章连载验收.md。两端共用 MemorySection 与 workbench/serial，连载策略由 shared/src/manuscript 校验。按作品设置的模型只替换同通道模型 ID。
+- 重建走作者专用 POST /api/works/:id/rebuild。空请求只预览，单章请求按 revision 和正文指纹写入，使用 activeIndex 同书互斥。严禁离线验收向真实通道发送正文。
+- 20 章模拟回归用 bash v3/scripts/test-pkg.sh server serial-twenty book-rebuild serial-policy。排行仅统计记录来源的版本，显式采纳与自动选中分开，成本为估价。
+- 章纲证据由 shared/src/manuscript/evidence.ts 同时供体检和严格连写使用，按行匹配并展示原文。重建预览返回 stamp，执行前和写入前均校验整书版本。本批调用上限包括补读，完成时 resume 为 0。
+- 2026-12-24 人物关系与剧情因果的实现和测试在 shared/src/manuscript/story，桌面与手机共用 StoryEditor。匹配依据是作者提供的原文短语。
+
+- 2026-12-24 对白按 writingPolicy.voices 分章生效。全书体检共用 story/pace 与 editing/impact。手改版本 revisedFrom 标记来源，后文修订走 messages/:mid/sync，锁内校验前后稿后另存。测试和限制见 v3/docs/运维/二十章连载验收.md。
+- 2026-12-24 跨章事实在 shared/src/manuscript/continuity 中按章与行核对，audit 用于全书体检，linked 对比前后稿。人物时间点可填写身份、持有物、生死和未知秘密。联动候选共用 SyncPanel，保留作者核对。
+## 2026-12-24 全书剧情知识图谱
+
+- 规则见 v3/shared/src/manuscript/graph，别名按起止章解析，消息按章及同章登记顺序传播。因果按章号和精确短语接续，hintId 只关联原伏笔，不自动修改回收状态。
+- 桌面与手机共用 MemorySection → PolicyEditor → GraphEditor。识别候选须作者确认。全书体检与严格连写共用 mindAudit。离线测试见 v3/docs/运维/全书剧情知识图谱.md。
+新图谱检索与增量体检见 v3/shared/src/manuscript/graph/flow。graphBudget 默认 1500，仅限制图谱估算量。性能复验用 bash v3/scripts/test-pkg.sh shared graph-scale，内存紧张时用 BUILD_SERIAL=1 bash v3/scripts/build.sh。
+
+- 2026-12-24 剧情知识候选由 writingPolicy.graphExtract 控制，默认关闭。生成与重建共用 steps/knowledge.ts，核验证据和合并见 shared/src/manuscript/extraction。两端共用 serial/graph/KnowledgeInbox，采纳走 graph-decision 校验版本。操作与离线复验见 v3/docs/运维/全书剧情知识图谱.md。

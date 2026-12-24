@@ -22,6 +22,7 @@ export interface ScanSettings {
 
 /** 扫描输入 */
 export interface ScanInput {
+  retrieval?: {query:string; budget:number};
   /** 参与扫描的世界书（多本合并） */
   books: import('@shared/worldbook').WorldbookAsset[];
   /** 聊天文本，新→旧排序（chatTexts[0] 为最新消息） */

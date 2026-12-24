@@ -5,9 +5,15 @@
  * 本 Router 挂在 /api 下，组内路径须自带 /works 前缀（与 core 组 use('/auth') 模式一致）。
  * 所有 async handler 经 wrap 包装（Express 4 不自动捕获 async rejection）。
  */
+import {decisionSchema} from '@shared/manuscript/extraction/schema';
+import {decide} from './graphDecision';
+import {rebuildSchema} from '@shared/manuscript/policy';
+import {rebuild} from './rebuild';
+import { listTrash,purgeTrashSnapshot,restoreWork } from './trash';
+import { requestCancelForWork } from '../llm/taskIndex';
 import { Router } from 'express';
 
-import { authRequired } from '../../middleware/auth';
+import { authRequired,requireAuthor } from '../../middleware/auth';
 import { zodBody } from '../../middleware/validate';
 import { mountDuanjuProject } from '../duanju/project';
 import { mountDuanjuImages } from '../duanju/images';
@@ -36,12 +42,25 @@ import {
 export const worksRouter = Router();
 
 worksRouter.use(authRequired);
+worksRouter.get('/trash',requireAuthor,wrap(listTrash));
+worksRouter.post('/trash/:id/:snapshot',requireAuthor,wrap(restoreWork));
+// 回收站的出口：彻底删除单个快照（短剧作品含视频可达 GB 级，否则磁盘只增不减）
+worksRouter.delete('/trash/:id/:snapshot',requireAuthor,wrap(purgeTrashSnapshot));
 
 worksRouter.get('/works', wrap(listWorks));
 worksRouter.post('/works', zodBody(createWorkSchema), wrap(createWork));
 worksRouter.get('/works/:id', wrap(getWork));
+worksRouter.post('/works/:id/graph-decision',requireAuthor,zodBody(decisionSchema),wrap(async(req,res)=>{
+  res.json(await decide(String(req.params.id),decisionSchema.parse(req.body)));
+}));
+worksRouter.post('/works/:id/rebuild',requireAuthor,zodBody(rebuildSchema),wrap(async(req,res)=>{
+  res.json(await rebuild(String(req.params.id),rebuildSchema.parse(req.body)));
+}));
 worksRouter.patch('/works/:id', zodBody(updateWorkSchema), wrap(updateWork));
-worksRouter.delete('/works/:id', wrap(deleteWork));
+// 删书前先取消该书进行中的生成任务：否则任务继续烧模型额度，期间从回收站恢复作品后旧任务还会往里写
+worksRouter.delete('/works/:id', requireAuthor,
+  wrap(async (req, _res, next) => { await requestCancelForWork(req.params.id); next(); }),
+  wrap(deleteWork));
 
 // messages 子路由（JSONL 消息流，设计 §6）：读三窗口 + 写三操作，见 messages.ts
 worksRouter.use('/works/:id/messages', messagesRouter);

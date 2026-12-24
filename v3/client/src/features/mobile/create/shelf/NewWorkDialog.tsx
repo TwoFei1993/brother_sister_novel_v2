@@ -1,28 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createWork } from '../../../../api/works';
-import { defaultNovelSettings, type FormatType, type GenreType, type StoryTone, type WritingStyle } from '@shared/work';
+import { listCharacters, listWorldbooks, listPresets } from '../../../../api/library';
+import { attributeAssets } from '../../../misc/wizard/importAll';
+import { defaultNovelSettings, type FormatType, type FandomType, type StoryTone, type WritingStyle } from '@shared/work';
 import { DEFAULT_TARGET_EPISODES } from '@shared/duanju';
 import type { PresetPromptOverrides } from '@shared/engine/prompt/preset-overrides';
+import { GENRE_OPTIONS, type Genre } from '../../../bookshelf/genres';
 import NewWorkOptions from '../../../bookshelf/NewWorkOptions';
+import FandomFields from '../../../bookshelf/FandomFields';
+import { BindingSelector, EMPTY_BINDINGS, EMPTY_OPTIONS, type Bindings, type BindingOptions } from '../../../bookshelf/BindingFields';
 import NewWorkPresetGroups from '../../../workbench/preset/NewWorkPresetGroups';
-import NewWorkPresetSelect from '../style/NewWorkPresetSelect';
-
-const GENRES: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'xuanhuan', label: '玄幻' },
-  { value: 'chuanyue', label: '穿越' },
-  { value: 'scifi', label: '科幻' },
-  { value: 'moshi', label: '末世' },
-  { value: 'wuxian', label: '无限' },
-  { value: 'hunhe', label: '混合' },
-];
 
 const DUANJU_STYLES = ['动漫风', '3D 卡通', '写实', '国漫', '水墨'] as const;
+/** 下拉样式（与桌面端建书弹窗同款；NewWorkOptions / BindingSelector / FandomFields 共用） */
+const SELECT_CLASS = 'h-11 w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))]';
 
 export default function NewWorkDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
-  const [genre, setGenre] = useState('xuanhuan');
+  // 题材与桌面端建书共用 GENRE_OPTIONS（此前手机端硬编码 6 种，少「同人衍生」「自定义」）；默认仍为玄幻
+  const [genre, setGenre] = useState<Genre>('xuanhuan');
   /** 模式：novel 默认 / duanju 短剧（创建后锁定，共识 D2） */
   const [mode, setMode] = useState<'novel' | 'duanju'>('novel');
   const [targetEpisodes, setTargetEpisodes] = useState(DEFAULT_TARGET_EPISODES);
@@ -35,11 +33,36 @@ export default function NewWorkDialog({ onClose, onCreated }: { onClose: () => v
   const [format, setFormat] = useState<FormatType>('default');
   const [tones, setTones] = useState<StoryTone[]>(defaultNovelSettings.storyTones);
   const [customTone, setCustomTone] = useState('');
-  /** 主预设（可选）：不绑定则资料页没有预设文风/情感基调/附加选项可选 */
-  const [presetId, setPresetId] = useState('');
+  /** 同人信息（题材=同人衍生时显示，与桌面端共用 FandomFields；随 settings 下发） */
+  const [fandomSource, setFandomSource] = useState('');
+  const [fandomType, setFandomType] = useState<FandomType | ''>('');
+  const [fandomNotes, setFandomNotes] = useState('');
+  /** 绑定（角色卡 / 世界书多选 + 主预设单选）：与桌面端建书共用 BindingSelector——不绑定主预设则资料页
+   *  没有预设文风/情感基调/附加选项可选 */
+  const [bindings, setBindings] = useState<Bindings>(EMPTY_BINDINGS);
+  const [options, setOptions] = useState<BindingOptions>(EMPTY_OPTIONS);
+  const [optionsFailed, setOptionsFailed] = useState(false);
   /** 建书时勾选的预设文风/基调条目（随 settings.presetPromptOverrides 下发，按书真实生效） */
   const [presetOverrides, setPresetOverrides] = useState<PresetPromptOverrides>({});
   const [busy, setBusy] = useState(false);
+  /** 同人信息切片：题材=同人衍生时才下发（衍生类型未指定则不写） */
+  const fandom = genre === 'fanfic' ? { fandomSource: fandomSource.trim(), ...(fandomType !== '' ? { fandomType } : {}), fandomNotes: fandomNotes.trim() } : {};
+
+  // 资产选项并行拉取；单类失败降级为空列表（不阻塞建书）——短剧模式不消费绑定，跳过拉取
+  useEffect(() => {
+    let alive = true;
+    if (mode === 'duanju') return undefined;
+    Promise.all([listCharacters(), listWorldbooks(), listPresets()])
+      .then(([characterIds, worldbookIds, presetId]) => {
+        if (alive) setOptions({ characterIds, worldbookIds, presetId });
+      })
+      .catch(() => {
+        if (alive) setOptionsFailed(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [mode]);
 
   async function submit(): Promise<void> {
     const t = title.trim();
@@ -53,21 +76,28 @@ export default function NewWorkDialog({ onClose, onCreated }: { onClose: () => v
               title: t,
               mode,
               genre,
-              // 完整 settings 整体下发（server 严格校验）：题材 + 写作风格 + 内容形态（与桌面端建书一致；
+              // 完整 settings 整体下发（server 严格校验）：题材 + 写作风格 + 内容形态 + 同人信息（与桌面端建书一致；
               // 此前手机端建书不传 settings，风格与形态恒为默认）
               settings: {
                 ...defaultNovelSettings,
-                genre: genre as GenreType,
+                genre,
                 writingStyle,
                 format,
                 storyTones: tones,
                 customStoryTone: customTone.trim(),
                 // 建书时勾过的预设条目随书下发；没动过则不写，保留资料页 AI 预选的触发条件
                 ...(Object.keys(presetOverrides).length > 0 ? { presetPromptOverrides: presetOverrides } : {}),
+                ...fandom,
               },
-              presetId,
+              characterIds: bindings.characterIds,
+              worldbookIds: bindings.worldbookIds,
+              presetId: bindings.presetId,
             },
       );
+      // 绑定的无归属素材补写归属（与桌面端建书一致）：后台执行不阻塞；短剧不消费绑定，跳过
+      if (mode !== 'duanju') {
+        void attributeAssets(work.id, { characterIds: bindings.characterIds, worldbookIds: bindings.worldbookIds });
+      }
       if (mode === 'novel' && handwrite) navigate(`/m/work/${work.id}`);
       else {
         onClose(); // 创建成功即收起弹窗（整体测试实测：残留弹窗挡住书架）
@@ -114,12 +144,15 @@ export default function NewWorkDialog({ onClose, onCreated }: { onClose: () => v
             </button>
           ))}
         </div>
-        <div className="mb-3 flex flex-wrap gap-2">
-          {GENRES.map((g) => (
+        <div className="mb-3 flex flex-wrap gap-2" role="radiogroup" aria-label="题材" data-testid="new-work-genres">
+          {GENRE_OPTIONS.map((g) => (
             <button
               key={g.value}
               type="button"
+              role="radio"
+              aria-checked={genre === g.value}
               onClick={() => setGenre(g.value)}
+              data-testid={`new-work-genre-${g.value}`}
               className={`h-8 rounded-full border px-3 text-xs ${
                 genre === g.value
                   ? 'border-[hsl(var(--accent))] bg-[hsl(var(--accent))]/10 text-[hsl(var(--accent))]'
@@ -180,23 +213,38 @@ export default function NewWorkDialog({ onClose, onCreated }: { onClose: () => v
               customTone={customTone}
               onTonesChange={setTones}
               onCustomToneChange={setCustomTone}
-              selectClass="h-11 w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))]"
+              selectClass={SELECT_CLASS}
             />
-            <NewWorkPresetSelect
-              value={presetId}
-              onChange={(id) => {
+            {/* 同人信息（题材=同人衍生时显示；与桌面端建书共用 FandomFields） */}
+            {genre === 'fanfic' && (
+              <FandomFields
+                source={fandomSource}
+                type={fandomType}
+                notes={fandomNotes}
+                onSourceChange={setFandomSource}
+                onTypeChange={setFandomType}
+                onNotesChange={setFandomNotes}
+                selectClass={SELECT_CLASS}
+              />
+            )}
+            {/* 绑定资源（角色卡 / 世界书 / 主预设，均可留空）：与桌面端建书共用 BindingSelector */}
+            <BindingSelector
+              bindings={bindings}
+              options={options}
+              optionsFailed={optionsFailed}
+              onChange={(next) => {
                 // 换了主预设：清掉上一个预设的勾选（覆盖表按预设条目计，跨预设不能沿用）
-                setPresetOverrides({});
-                setPresetId(id);
+                if (next.presetId !== bindings.presetId) setPresetOverrides({});
+                setBindings(next);
               }}
-              selectClass="h-11 w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))]"
+              selectClass="h-11 min-w-0 flex-1 rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))]"
             />
-            {presetId !== '' && (
+            {bindings.presetId !== '' && (
               <NewWorkPresetGroups
-                presetId={presetId}
+                presetId={bindings.presetId}
                 overrides={presetOverrides}
                 onChange={setPresetOverrides}
-                bookInfo={{ title: title.trim(), genre, storyTones: tones, customStoryTone: customTone.trim(), writingStyle }}
+                bookInfo={{ title: title.trim(), genre, storyTones: tones, customStoryTone: customTone.trim(), writingStyle, ...fandom }}
               />
             )}
           <label className="mb-4 flex items-center gap-2 text-xs text-[hsl(var(--fg-muted))]" data-testid="new-work-handwrite">

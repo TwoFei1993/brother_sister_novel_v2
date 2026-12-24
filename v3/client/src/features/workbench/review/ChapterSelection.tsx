@@ -5,7 +5,7 @@ import { useWorkStore } from '../../../stores/work';
 import SelectionTools from '../SelectionTools';
 
 /** 桌面编辑器、手机正文与选段工具共用。保存失败不覆盖之后的编辑。 */
-export async function saveRevision(workId:string,source:Message,text:string):Promise<boolean>{
+export async function saveRevision(workId:string,source:Message,text:string,fork=false):Promise<boolean>{
   const current=()=>useWorkStore.getState().messages.find(m=>m.id===source.id);
   const store=useWorkStore.getState();
   if(current()!==source || store.work?.id!==workId){
@@ -13,7 +13,10 @@ export async function saveRevision(workId:string,source:Message,text:string):Pro
     return false;
   }
   try{
-    const next=reviseChapter(source,text);
+    const base=source.swipes[source.swipeId];
+    const later=source.chapter && store.messages.some(m=>(m.chapter?.index??0)>source.chapter!.index);
+    const preserve=!!later && !(base?.revisedFrom && base.review?.status==='pending');
+    const next=reviseChapter(source,text,fork||preserve,store.work.settings.targetChapterWords??3000);
     if(next===source) return true;
     store.upsertLocal(next);
     try{ await patchMessage(workId,next); }

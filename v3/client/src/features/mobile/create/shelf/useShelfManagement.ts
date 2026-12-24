@@ -16,10 +16,10 @@ export function useShelfManagement(setWorks: Dispatch<SetStateAction<WorkSummary
     });
   }
 
-  /** 批量删除作品（用户需求 2026-11-11：移动端书架缺删除入口）——逐本 DELETE 整目录，不可恢复 */
+  /** 批量删除作品（用户需求 2026-11-11：移动端书架缺删除入口）——逐本移入回收站 */
   async function deleteSelected(): Promise<void> {
     if (busy || selected.size === 0) return;
-    if (!confirm(`删除选中的 ${selected.size} 部作品及其全部数据？此操作不可恢复。`)) return;
+    if (!confirm(`删除选中的 ${selected.size} 部作品？可在「任务与费用」的回收站恢复。`)) return;
     setBusy(true);
     try {
       for (const id of selected) await deleteWork(id);

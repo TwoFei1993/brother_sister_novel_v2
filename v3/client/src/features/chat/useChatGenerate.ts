@@ -80,6 +80,10 @@ export function useChatGenerate(work: Work, messages: Message[]): UseChatGenerat
     };
   }, [work]);
 
+  // 卸载即中止进行中的流（此前 abortRef 从不在卸载时 abort：离开页面后流跑完还会写回原书、
+  // 自动连播继续发下一轮）。中止走 runGenerationStream 的「用户停止」分支——半成品保留供「继续」
+  useEffect(() => () => abortRef.current?.abort(), []);
+
   const run = useCallback(
     (history: Message[], userText: string, speaker: ChatMember, opts: RunOptions): Promise<ChatTurn | null> =>
       runGenerationStream<ChatTurn>({

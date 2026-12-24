@@ -9,12 +9,18 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiFetch } from '../../../api/client';
-import { listPresets } from '../../../api/library';
+import { listCharacters, listPresets, listWorldbooks } from '../../../api/library';
 import { createWork, listWorks, presetPickPreview } from '../../../api/works';
+import { attributeAssets } from '../../misc/wizard/importAll';
+import { GENRE_OPTIONS } from '../../bookshelf/genres';
 
 import MobileBookshelf from '../create/MobileBookshelf';
 
-vi.mock('../../../api/library', () => ({ listPresets: vi.fn() }));
+vi.mock('../../../api/library', () => ({
+  listCharacters: vi.fn(async () => []),
+  listWorldbooks: vi.fn(async () => []),
+  listPresets: vi.fn(),
+}));
 vi.mock('../../../api/client', () => ({ apiFetch: vi.fn() }));
 vi.mock('../../../api/works', () => ({
   createWork: vi.fn(),
@@ -24,8 +30,10 @@ vi.mock('../../../api/works', () => ({
   updateWork: vi.fn(),
   presetPickPreview: vi.fn(),
 }));
+vi.mock('../../../features/misc/wizard/importAll', () => ({ attributeAssets: vi.fn() }));
 
 const createWorkMock = vi.mocked(createWork);
+const attributeAssetsMock = vi.mocked(attributeAssets);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -54,14 +62,28 @@ async function click(el: Element | null, what = 'element'): Promise<void> {
 }
 
 /** 受控 select：原生 value setter 绕过 tracker 后派发 change（React onChange） */
-async function selectOption(container: HTMLElement, testid: string, value: string): Promise<void> {
-  const select = container.querySelector<HTMLSelectElement>(`[data-testid="${testid}"]`);
-  if (!select) throw new Error(`missing select ${testid}`);
+async function selectEl(select: HTMLSelectElement, value: string): Promise<void> {
   const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!;
   await act(async () => {
     setter.call(select, value);
     select.dispatchEvent(new Event('change', { bubbles: true }));
   });
+}
+
+async function selectOption(container: HTMLElement, testid: string, value: string): Promise<void> {
+  const select = container.querySelector<HTMLSelectElement>(`[data-testid="${testid}"]`);
+  if (!select) throw new Error(`missing select ${testid}`);
+  await selectEl(select, value);
+}
+
+/** 绑定资源区（与桌面端共用 BindingSelector）按下拉左侧的标签定位：角色卡 / 世界书 / 预设 */
+function bindingSelect(container: HTMLElement, label: string): HTMLSelectElement {
+  const span = [...container.querySelectorAll<HTMLSpanElement>('fieldset label > span')].find((s) =>
+    s.textContent?.trim().startsWith(label),
+  );
+  const select = span?.parentElement?.querySelector<HTMLSelectElement>('select');
+  if (!select) throw new Error(`missing binding select ${label}`);
+  return select;
 }
 
 async function fillTitle(container: HTMLElement, value: string): Promise<void> {
@@ -90,6 +112,7 @@ beforeEach(() => {
   vi.mocked(apiFetch).mockReset().mockRejectedValue(new Error('测试里没有这个请求'));
   vi.mocked(presetPickPreview).mockReset().mockRejectedValue(new Error('测试里没有这个请求'));
   createWorkMock.mockReset().mockResolvedValue({ id: 'new-work-1' } as never);
+  attributeAssetsMock.mockReset();
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -158,14 +181,13 @@ describe('手机端新建作品：写作风格与内容形态', () => {
     await act(async () => {
       await Promise.resolve(); // 等预设列表加载
     });
-    const preset = container.querySelector<HTMLSelectElement>('[data-testid="new-work-preset"]');
-    expect(preset).not.toBeNull();
-    expect([...preset!.options].map((o) => o.textContent)).toEqual(['不绑定', 'Sudachi']);
+    const preset = bindingSelect(container, '预设');
+    expect([...preset.options].map((o) => o.textContent)).toEqual(['不绑定', 'Sudachi']);
     await fillTitle(container, '不绑定的书');
     await submit(container);
     expect(createWorkMock.mock.calls[0]![0].presetId).toBe('');
     await click(container.querySelector('[data-testid="new-work-btn"]'), '新建入口');
-    await selectOption(container, 'new-work-preset', 'p1');
+    await selectEl(bindingSelect(container, '预设'), 'p1');
     await fillTitle(container, '绑定预设的书');
     await submit(container);
     expect(createWorkMock.mock.calls[1]![0].presetId).toBe('p1');
@@ -229,7 +251,7 @@ describe('手机端新建作品：故事基调与预设条目（2026-11-26 用�
     await act(async () => {
       await Promise.resolve();
     });
-    await selectOption(container, 'new-work-preset', 'p1');
+    await selectEl(bindingSelect(container, '预设'), 'p1');
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -254,6 +276,118 @@ describe('手机端新建作品：故事基调与预设条目（2026-11-26 用�
     await fillTitle(container, '短剧默认集数');
     await submit(container);
     expect(createWorkMock.mock.calls[0]![0].duanju!.targetEpisodes).toBe(1);
+  });
+});
+
+describe('手机端新建作品：题材与桌面端共用 GENRE_OPTIONS（此前手机端硬编码 6 种，少「同人衍生」「自定义」）', () => {
+  it('题材按钮的 value / 文案与桌面端 GENRE_OPTIONS 逐项一致，默认仍选中玄幻修仙', async () => {
+    const container = await openNovelDialog();
+    const group = container.querySelector('[data-testid="new-work-genres"]');
+    expect(group).not.toBeNull();
+    const buttons = [...group!.querySelectorAll<HTMLButtonElement>('button')];
+    expect(buttons.map((b) => b.dataset.testid?.replace('new-work-genre-', ''))).toEqual(GENRE_OPTIONS.map((g) => g.value));
+    expect(buttons.map((b) => b.textContent)).toEqual(GENRE_OPTIONS.map((g) => g.label));
+    expect(container.querySelector('[data-testid="new-work-genre-xuanhuan"]')?.className).toContain('accent');
+  });
+
+  it('选「同人衍生」提交 → 顶层 genre 与 settings.genre 同为 fanfic', async () => {
+    const container = await openNovelDialog();
+    await click(container.querySelector('[data-testid="new-work-genre-fanfic"]'), '同人衍生');
+    await fillTitle(container, '同人测试书');
+    await submit(container);
+    const input = createWorkMock.mock.calls[0]![0];
+    expect(input.genre).toBe('fanfic');
+    expect(input.settings?.genre).toBe('fanfic');
+  });
+});
+
+describe('手机端新建作品：同人衍生的原著信息（与桌面端共用 FandomFields）', () => {
+  /** 受控 input / textarea：原生 value setter 绕过 tracker 后派发 input（React onChange） */
+  async function typeInto(el: HTMLElement, value: string): Promise<void> {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!;
+    await act(async () => {
+      setter.call(el, value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+
+  it('默认不显示；选「同人衍生」后出现原著名称 / 衍生类型 / 同人要点，填写后随 settings 下发', async () => {
+    const container = await openNovelDialog();
+    expect(container.querySelector('[data-testid="new-work-fanfic"]')).toBeNull(); // 非同人题材不显示
+    await click(container.querySelector('[data-testid="new-work-genre-fanfic"]'), '同人衍生');
+    const source = container.querySelector<HTMLInputElement>('[data-testid="new-work-fandom-source"]');
+    expect(source).not.toBeNull(); // 修复前：手机端建书没有这三个字段
+    await typeInto(source!, '某动漫');
+    await selectOption(container, 'new-work-fandom-type', 'continue');
+    const notes = container.querySelector<HTMLTextAreaElement>('[data-testid="new-work-fandom-notes"]');
+    expect(notes).not.toBeNull();
+    await typeInto(notes!, '主角不 OOC；时间线承接原作第二季后');
+    await fillTitle(container, '同人信息测试书');
+    await submit(container);
+    const settings = createWorkMock.mock.calls[0]![0].settings!;
+    expect(settings.fandomSource).toBe('某动漫');
+    expect(settings.fandomType).toBe('continue');
+    expect(settings.fandomNotes).toBe('主角不 OOC；时间线承接原作第二季后');
+  });
+
+  it('选了同人衍生再换回别的题材：同人区块收起，提交不带同人字段', async () => {
+    const container = await openNovelDialog();
+    await click(container.querySelector('[data-testid="new-work-genre-fanfic"]'), '同人衍生');
+    expect(container.querySelector('[data-testid="new-work-fanfic"]')).not.toBeNull();
+    await click(container.querySelector('[data-testid="new-work-genre-xuanhuan"]'), '玄幻修仙');
+    expect(container.querySelector('[data-testid="new-work-fanfic"]')).toBeNull();
+    await fillTitle(container, '换回玄幻');
+    await submit(container);
+    const settings = createWorkMock.mock.calls[0]![0].settings!;
+    expect(settings.fandomSource).toBeUndefined();
+  });
+});
+
+describe('手机端新建作品：绑定角色卡 / 世界书（与桌面端共用 BindingSelector）', () => {
+  it('资产列表进两个下拉；选中后随 createWork 下发，并像桌面端一样补写素材归属', async () => {
+    vi.mocked(listCharacters).mockResolvedValue([{ id: 'c1', name: '沈清晏' }]);
+    vi.mocked(listWorldbooks).mockResolvedValue([{ id: 'wb1', name: '九州世界观' }]);
+    const container = await openNovelDialog();
+    await act(async () => {
+      await Promise.resolve(); // 等资产列表加载
+    });
+    const characters = bindingSelect(container, '角色卡');
+    const worldbooks = bindingSelect(container, '世界书');
+    expect([...characters.options].map((o) => o.textContent)).toEqual(['添加…', '沈清晏']);
+    expect([...worldbooks.options].map((o) => o.textContent)).toEqual(['添加…', '九州世界观']);
+    await selectEl(characters, 'c1');
+    await selectEl(worldbooks, 'wb1');
+    await fillTitle(container, '绑定测试书');
+    await submit(container);
+    const input = createWorkMock.mock.calls[0]![0];
+    expect(input.characterIds).toEqual(['c1']);
+    expect(input.worldbookIds).toEqual(['wb1']);
+    expect(attributeAssetsMock).toHaveBeenCalledWith('new-work-1', { characterIds: ['c1'], worldbookIds: ['wb1'] });
+  });
+
+  it('资产列表拉取失败：降级为空下拉，不阻塞建书', async () => {
+    vi.mocked(listCharacters).mockRejectedValue(new Error('网络错误'));
+    const container = await openNovelDialog();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect([...bindingSelect(container, '角色卡').options].map((o) => o.textContent)).toEqual(['添加…']);
+    expect(container.textContent).toContain('资源列表加载失败');
+    await fillTitle(container, '降级建书');
+    await submit(container);
+    expect(createWorkMock).toHaveBeenCalledTimes(1);
+    expect(attributeAssetsMock).toHaveBeenCalledWith('new-work-1', { characterIds: [], worldbookIds: [] });
+  });
+
+  it('短剧模式不显示绑定区，建书后不补写素材归属（短剧不消费绑定，与桌面端一致）', async () => {
+    const container = await openNovelDialog();
+    await click(container.querySelector('[data-testid="new-work-mode-duanju"]'), '短剧模式');
+    expect(container.querySelector('fieldset')).toBeNull();
+    await fillTitle(container, '短剧不绑定');
+    await submit(container);
+    expect(createWorkMock.mock.calls[0]![0].characterIds).toBeUndefined();
+    expect(attributeAssetsMock).not.toHaveBeenCalled();
   });
 });
 

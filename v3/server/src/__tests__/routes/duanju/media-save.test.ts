@@ -136,19 +136,73 @@ it('指定配音失败时不静默降级，不覆盖旧片',async()=>{
   expect((await readDuanjuProject('w')).episodes[0]?.mergedVideo?.path).toContain('old.mp4');
 });
 
-it('合成期间再次提交相同集被拒，改版后的项目不接收旧成片',async()=>{
+it('合成期间再次提交相同集被拒；期间换了台词（素材变化）则不接收旧成片',async()=>{
   await saveShots([{index:1,file:'shot.mp4'}]);
   let status=0;
   state.onEncode=async()=>{
     state.onEncode=async()=>{};
     status=(await post('merge/'+ep)).status;
     const cur=await readDuanjuProject('w');
-    await writeFile(join(folder(),'project.json'), JSON.stringify({...cur,revision:2}));
+    cur.shots[0]!.dialog='别走。';
+    await writeFile(join(folder(),'project.json'), JSON.stringify({...cur,revision:cur.revision+1}));
   };
   const res=await post('merge/'+ep);
   expect(status).toBe(409);
   expect(res.status).toBe(409);
   expect(await readdir(join(folder(),'videos'))).toEqual(['shot.mp4']);
+});
+
+it('合成期间换了镜头视频文件（素材路径变化）同样作废',async()=>{
+  await saveShots([{index:1,file:'shot.mp4'}]);
+  await writeFile(join(folder(),'videos/other.mp4'),'另一个镜头');
+  state.onEncode=async()=>{
+    state.onEncode=async()=>{};
+    const cur=await readDuanjuProject('w');
+    cur.shots[0]!.finalVideo={path:'duanju/videos/other.mp4',uploadedAt:1};
+    await writeFile(join(folder(),'project.json'), JSON.stringify({...cur,revision:cur.revision+1}));
+  };
+  const res=await post('merge/'+ep);
+  expect(res.status).toBe(409);
+  expect(res.body.error).toContain('素材已变化');
+  expect((await readdir(join(folder(),'videos'))).sort()).toEqual(['other.mp4','shot.mp4']);
+});
+
+it('合成期间改了不在镜头 characterIds 里的角色（旁白 / 画外音）的音色：同样作废',async()=>{
+  await saveShots([{index:1,file:'shot.mp4'}]);
+  const before=await readDuanjuProject('w');
+  expect(before.shots[0]!.characterIds).not.toContain('c-narrator'); // 前提：这个角色不在镜头的角色表里
+  before.characters.push({...before.characters[0]!,id:'c-narrator',name:'旁白',voiceId:'narrator-old'});
+  await writeFile(join(folder(),'project.json'), JSON.stringify(before));
+  state.onEncode=async()=>{
+    state.onEncode=async()=>{};
+    const cur=await readDuanjuProject('w');
+    // 配音是按「名字」在全部角色里找说话人的，所以这个角色的音色会进成片
+    cur.characters.find(c=>c.id==='c-narrator')!.voiceId='narrator-new';
+    await writeFile(join(folder(),'project.json'), JSON.stringify({...cur,revision:cur.revision+1}));
+  };
+  const res=await post('merge/'+ep);
+  expect(res.status).toBe(409);
+  expect(res.body.error).toContain('素材已变化');
+});
+
+it('合成期间只加了审片意见 / 只动了 revision：成片照常接收，revision 置为当前值 +1',async()=>{
+  await saveShots([{index:1,file:'shot.mp4'}]);
+  state.onEncode=async()=>{
+    state.onEncode=async()=>{};
+    const cur=await readDuanjuProject('w');
+    cur.revision=5;
+    cur.reviewNotes=[{id:'n1',status:'open',targetType:'episode',targetId:ep,timeSec:1,frameNo:1,text:'这里灯光太暗',createdAt:1,updatedAt:1}];
+    cur.style='改成水墨'; // 与合成无关的顶层字段
+    await writeFile(join(folder(),'project.json'), JSON.stringify(cur));
+  };
+  const res=await post('merge/'+ep);
+  expect(res.status).toBe(200);
+  const cur=await readDuanjuProject('w');
+  expect(cur.episodes[0]!.mergedVideo!.path).toBe(res.body.path);
+  expect(cur.revision).toBe(6);
+  expect(cur.reviewNotes).toHaveLength(1);
+  expect(cur.style).toBe('改成水墨');
+  expect(await readFile(join(root,'works/w',res.body.path),'utf8')).toBe('成片');
 });
 
 it('视频实测时长偏离计划时，在配音前提示镜号和秒数',async()=>{

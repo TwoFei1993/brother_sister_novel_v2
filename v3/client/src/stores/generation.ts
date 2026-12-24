@@ -87,6 +87,13 @@ export interface GenerationState {
   fail: (workId: string, error: GenerationError | null, partialKept: boolean) => void;
   /** 用户关闭错误提示（保留半成品供继续） */
   clearError: (workId: string) => void;
+  /**
+   * 收回半成品、错误提示保留。「继续」走的是续写轮，以半成品为新一章的底稿——这对「写新一章
+   * 被打断」是对的，但对「重写 / 加长已有章节被打断」是错的：会把重写稿续成一章与原章重复的内容。
+   * 针对已有章节的任务不保留半成品的策略由任务层按 mode 执行（useNovelTask：失败终态直接不置
+   * partialKept；切书后回页的恢复路径用本动作收回旧实例 / 旧版本留下的标记）。
+   */
+  dropKeptPartial: (workId: string) => void;
   /** 记录/清除该书的后台任务 id（novel-chapter 提交后写入） */
   setTaskId: (workId: string, taskId: string | undefined) => void;
   reset: (workId: string) => void;
@@ -118,6 +125,7 @@ export const useGenerationStore = create<GenerationState>()((set) => ({
       return { slots: { ...s.slots, [workId]: { ...base, streaming: false, error, partialKept } } };
     }),
   clearError: (workId) => set((s) => ({ slots: withSlot(s.slots, workId, { error: null }) })),
+  dropKeptPartial: (workId) => set((s) => ({ slots: withSlot(s.slots, workId, { partialKept: false }) })),
   setTaskId: (workId, taskId) =>
     set((s) => {
       const slot = s.slots[workId];

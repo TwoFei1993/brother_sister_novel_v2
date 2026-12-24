@@ -1,3 +1,5 @@
+import { usageSummary } from '../services/usage';
+import { chapterMsg, seedMessages } from './novel-fixture';
 import { reviseChapter, needsReview } from '@shared/hooks/chapter-check';
 import request from 'supertest';
 import {createApp} from '../app';
@@ -64,6 +66,9 @@ it('剧情复核发现矛盾，修订后经第二次审核通过才计数，原�
   expect(r.done).toBe(1);
   const [m]=await readMessages();
   expect(m.content).toBe(revised);
+  expect((await usageSummary()).filter(r=>r.unit==='passed'||r.unit==='pending')).toEqual([
+    {unit:'passed',quantity:1,model:PREFS.source+'/'+PREFS.model},
+  ]);
   expect(m.swipes.map(v=>v.content)).toEqual([original,revised]);
   expect(m.swipes.map(v=>v.review?.status)).toEqual(['pending','model']);
   expect(calls).toHaveLength(4);
@@ -88,6 +93,23 @@ it('作者只可确认当前版本，确认后才能新开一章',async()=>{
   expect((await readMessages())[0].swipes[0].review?.status).toBe('accepted');
   mockUpstream([ans(text(2000))]);
   expect((await runOrchestrate({})).done).toBe(1);
+});
+it('联动修订校验前后两稿，只另存指定段，重复请求和过期来源被拒绝',async()=>{
+  vi.stubEnv('ACCESS_PASSWORD','review-test');
+  const app=createApp();
+  const source=chapterMsg('a',1,'去白水城。'),target=chapterMsg('b',7,'天亮。\n去青石镇。');
+  await seedWork(mkWork());
+  await seedMessages([source,target]);
+  const save=(content:string)=>request(app).post('/api/works/w-orch-1/messages/b/sync')
+    .set('Cookie','token='+signToken()).send({sourceId:'a',source:{versionId:'a-v1',content},
+      target:{versionId:'b-v1',content:target.content},line:2,draft:'去白水城。'});
+  await save('过期').expect(409);
+  await save(source.content).expect(200);
+  await save(source.content).expect(409);
+  const saved=(await readMessages())[1]!;
+  expect(saved.content).toBe('天亮。\n去白水城。');
+  expect(saved.swipes[0]).toEqual(target.swipes[0]);
+  expect(saved.swipes[1]).toMatchObject({revisedFrom:'b-v1',review:{status:'pending'}});
 });
 afterEach(()=>{vi.unstubAllEnvs();});
 it('修改已复核的正文必须保留旧稿，不能沿用原确认',async()=>{
@@ -131,4 +153,37 @@ it('单段比目标多35%仍可正常完章，无额外续写',async()=>{
   const r=await runOrchestrate({});
   expect(r.done).toBe(1);
   expect(calls).toHaveLength(1);
+});
+
+it('序章为零仍阻止整章复用，待审只计一次',async()=>{
+  const original=text(1900);
+  await seedMessages([chapterMsg('zero',0,original)]);
+  mockUpstream([ans(original)]);
+  const r=await runOrchestrate({});
+  expect(r.failed).toContain('第0章正文重复');
+  expect((await usageSummary()).filter(r=>r.unit==='pending')).toEqual([
+    {unit:'pending',quantity:1,model:PREFS.source+'/'+PREFS.model},
+  ]);
+});
+it('旧稿局部模型重写另存候选，原文不变，新稿需要复核',()=>{
+  const before=chapterMsg('old',1,'原文');
+  const next=reviseChapter(before,'新段落',true,2100);
+  expect(next.swipes[0].content).toBe('原文');
+  expect(next.swipes[next.swipeId].review?.target).toBe(2100);
+  expect(needsReview(next)).toBe(true);
+});
+
+it('逾期堆积不挤掉本章到期的伏笔，未埋设和已回收内容不注入',async()=>{
+  const foreshadows=Array.from({length:8},(_,i)=>({id:'past'+i,desc:'旧线索'+i,plantedAt:1,dueAt:i+2}));
+  await seedWork(mkWork({foreshadows:[...foreshadows,
+    {id:'due',desc:'当章谜底',plantedAt:2,dueAt:11},
+    {id:'future',desc:'尚未埋下',plantedAt:15,dueAt:20},
+    {id:'closed',desc:'早已回收',plantedAt:3,resolved:true}]}));
+  await seedMessages(Array.from({length:10},(_,i)=>chapterMsg('m'+i,i+1,'往事'+i)));
+  mockUpstream([ans(text(1900))]);
+  await runOrchestrate({directive:'写下一章'});
+  const prompt=JSON.stringify(calls[0].messages);
+  expect(prompt).toContain('当章谜底');
+  expect(prompt).toContain('本章计划回收');
+  expect(prompt).not.toMatch(/尚未埋下|早已回收/);
 });

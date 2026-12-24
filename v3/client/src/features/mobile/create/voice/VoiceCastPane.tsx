@@ -6,6 +6,7 @@
  * - 🤖 AI 智能分配：按角色卡人设让 LLM 从音色目录选声（反馈④），性别不符/幻觉 id 用启发式兜底
  * - 每行点开 VoicePicker 全量换声（Edge 免费 + MiniMax 全量）；「重新自动分配」一键重置
  * - 保存：GET 最新 work 取 revision → PATCH voiceMap（乐观锁，失败提示重试）
+ * - 各区块的视图拆在同目录 voice-cast-pane/ 下；状态与请求逻辑在本文件
  */
 import { useEffect, useState } from 'react';
 
@@ -23,19 +24,16 @@ import { NARRATOR_VOICE_KEY, autoCastVoices } from '../../../../lib/tts/voice-ro
 import type { CharacterAsset } from '@shared/card';
 import type { Work } from '@shared/work';
 
-import VoicePicker from '../../VoicePicker';
 import { aiAssignVoices, aiNormalizeSpeakers } from './voice-cast-ai';
+import { CastPickerSheet } from './voice-cast-pane/CastPickerSheet';
+import { CastRowList } from './voice-cast-pane/CastRowList';
+import { CastToolbar } from './voice-cast-pane/CastToolbar';
+import { DetectedCastPanel } from './voice-cast-pane/DetectedCastPanel';
 
 interface Props {
   work: Work;
   /** 保存成功回调（宿主同步 workStore） */
   onUpdated: (w: Work) => void;
-}
-
-/** 音色 id → 展示名（未知 id 原样展示） */
-function voiceName(id: string | undefined): string {
-  if (!id) return '未设置';
-  return ALL_VOICES.find((v) => v.id === id)?.name ?? id;
 }
 
 export default function VoiceCastPane({ work, onUpdated }: Props) {
@@ -224,111 +222,33 @@ export default function VoiceCastPane({ work, onUpdated }: Props) {
 
   return (
     <section className="rounded-xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-4" data-testid="voice-cast-pane">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="m-serif text-sm font-semibold">角色配音</h2>
-        <button
-          type="button"
-          onClick={reassignAll}
-          data-testid="cast-auto-btn"
-          className="rounded-lg border border-[hsl(var(--border-soft))] px-2.5 py-1 text-xs text-[hsl(var(--accent))]"
-        >
-          ↻ 重新自动分配
-        </button>
-      </div>
-      <p className="mb-2 text-xs leading-5 text-[hsl(var(--fg-muted))]">
-        点角色换声；对白按说话人自动选声。首次进入已自动分配初始音色，可随时修改。
-      </p>
-      <div className="mb-2 flex gap-2">
-        <button
-          type="button"
-          onClick={() => void scanCharacters()}
-          disabled={scanning}
-          data-testid="cast-scan-btn"
-          className="h-8 flex-1 whitespace-nowrap rounded-lg border border-[hsl(var(--border-soft))] text-xs text-[hsl(var(--accent))] disabled:opacity-40"
-        >
-          {scanning ? '扫描中…' : '🔍 识别正文角色（全量）'}
-        </button>
-        <button
-          type="button"
-          onClick={() => void aiAssign()}
-          disabled={aiStage !== 'idle' || (chars.length === 0 && names.length === 0)}
-          data-testid="cast-ai-btn"
-          className="h-8 flex-1 whitespace-nowrap rounded-lg border border-[hsl(var(--border-soft))] text-xs text-[hsl(var(--accent))] disabled:opacity-40"
-        >
-          {aiStage === 'cards' ? '拉取角色卡…' : aiStage === 'picking' ? 'AI 选声中…' : '🤖 AI 智能分配'}
-        </button>
-      </div>
+      <CastToolbar
+        onReassignAll={reassignAll}
+        onScan={scanCharacters}
+        scanning={scanning}
+        onAiAssign={aiAssign}
+        aiStage={aiStage}
+        empty={chars.length === 0 && names.length === 0}
+      />
       {error && <p className="mb-2 rounded-lg bg-[hsl(var(--danger))]/10 p-2 text-xs text-[hsl(var(--danger))]">{error}</p>}
 
       {/* 🔍 识别结果（全量）：确认后整表重建——同名继承现声、新角色配新声、错名/变体清除 */}
       {detected !== null && detected.length > 0 && (
-        <div className="mb-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5" data-testid="cast-detected">
-          <p className="mb-1.5 text-xs font-medium text-amber-700 dark:text-amber-400">
-            正文识别出 {detected.length} 个角色（AI 已归并变体）；确认后配音表整体更新
-          </p>
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {detected.map((d) => (
-              <label key={d.name} className="flex items-center gap-1 rounded-full border border-amber-500/40 px-2 py-1 text-xs text-amber-700 dark:text-amber-400">
-                <input
-                  type="checkbox"
-                  checked={detectedPick[d.name] ?? false}
-                  onChange={(e) => setDetectedPick((p) => ({ ...p, [d.name]: e.target.checked }))}
-                  data-testid={`detect-pick-${d.name}`}
-                />
-                {d.name} ×{d.count}
-                {cast[d.name] && <span className="opacity-70">现用{voiceName(cast[d.name])}</span>}
-              </label>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={assignDetected}
-              data-testid="detect-assign-btn"
-              className="h-8 flex-1 rounded-lg bg-amber-500 text-xs font-medium text-white"
-            >
-              按所选更新配音表
-            </button>
-            <button type="button" onClick={() => setDetected(null)} className="h-8 flex-1 rounded-lg border border-amber-500/40 text-xs text-amber-700 dark:text-amber-400">
-              取消
-            </button>
-          </div>
-        </div>
+        <DetectedCastPanel
+          detected={detected}
+          detectedPick={detectedPick}
+          onTogglePick={(name, checked) => setDetectedPick((p) => ({ ...p, [name]: checked }))}
+          cast={cast}
+          onAssign={assignDetected}
+          onCancel={() => setDetected(null)}
+        />
       )}
 
-      <ul className="flex flex-col gap-1">
-        {rows.map((name) => {
-          const isNarrator = name === NARRATOR_VOICE_KEY;
-          return (
-            <li key={name}>
-              <button
-                type="button"
-                onClick={() => setPicking(name)}
-                data-testid={isNarrator ? 'cast-row-narrator' : `cast-row-${name}`}
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-[hsl(var(--bg))]"
-              >
-                <span className="min-w-0 flex-1 truncate">{isNarrator ? '旁白' : name}</span>
-                <span className="shrink-0 rounded-full bg-[hsl(var(--accent))]/10 px-2 py-0.5 text-xs text-[hsl(var(--accent))]">
-                  {voiceName(cast[name])}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      <CastRowList rows={rows} cast={cast} onPick={setPicking} />
 
       {/* 换声弹层（全量音色：Edge 免费 + MiniMax 全量） */}
       {picking && (
-        <div className="m-fade fixed inset-0 z-50 flex items-end bg-black/40" onClick={() => setPicking(null)}>
-          <div
-            className="m-sheet max-h-[75vh] w-full overflow-y-auto rounded-t-2xl bg-[hsl(var(--surface))] p-4 pb-8"
-            onClick={(e) => e.stopPropagation()}
-            data-testid="cast-sheet"
-          >
-            <h3 className="mb-2 text-sm font-semibold">为「{picking === NARRATOR_VOICE_KEY ? '旁白' : picking}」选择音色</h3>
-            <VoicePicker current={cast[picking] ?? ''} onChange={(id) => assign(picking, id)} />
-          </div>
-        </div>
+        <CastPickerSheet picking={picking} current={cast[picking] ?? ''} onAssign={(id) => assign(picking, id)} onClose={() => setPicking(null)} />
       )}
     </section>
   );

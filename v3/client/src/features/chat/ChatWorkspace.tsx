@@ -10,6 +10,9 @@
  *   members.length 条暂停；出错/关闭即停（localStorage 作品内记忆）
  * - 断流「继续」：半成品 + 本轮发送文本重组上下文（review #2：发送文本自存 ref）
  * - 空成员：引导去作品设置绑定角色卡（不渲染对话视图）
+ * - 卸载安全：卸载即中止进行中的流（useChatGenerate）；卸载后流完成也不写 store、不再排
+ *   下一次自动连播（此前孤儿续体每轮都真实调用模型并写回原书，直到刷新页面）；回合写
+ *   store 前校验「当前 store 就是本书」（切书后旧书回合不混入）
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatReplyLength, Work } from '@shared/work';
@@ -21,34 +24,13 @@ import { createTtsEngine } from '../../hooks/useTts';
 import { useGenerationStore } from '../../stores/generation';
 import { useWorkStore } from '../../stores/work';
 
-import ChatView from './ChatView';
+import ChatView, { EmptyMembers } from './ChatView';
 import {
-  AUTO_CHAT_DELAY_MS, INITIAL_AUTO_STATE, autoConsume, autoOnManualSend, autoShouldSend, autoToggle,
-  type AutoChatState, type ChatTurn,
+  AUTO_CHAT_DELAY_MS, INITIAL_AUTO_STATE, autoConsume, autoOnManualSend, autoPlayKey, autoShouldSend, autoToggle,
+  lastSpeakerFrom, type AutoChatState, type ChatTurn,
 } from './chat-flow';
 import { pickQuickDirectives } from './chat-directives';
 import { useChatGenerate } from './useChatGenerate';
-
-/** 成员加载失败/为空时的引导态 */
-function EmptyMembers(): React.ReactElement {
-  return (
-    <div className="flex flex-1 items-center justify-center px-6 text-center" data-testid="chat-no-members">
-      <p className="text-sm text-[hsl(var(--fg-muted))]">还没有可对话的角色——请打开右上角「作品设置」，绑定至少一张角色卡</p>
-    </div>
-  );
-}
-
-/** 轮换基准：消息流中最后一条 assistant 的 name 匹配成员（不匹配视为无基准） */
-function lastSpeakerFrom(msgs: { role: string; name?: string }[], list: ChatMember[]): string | null {
-  for (let i = msgs.length - 1; i >= 0; i -= 1) {
-    const m = msgs[i]!;
-    if (m.role !== 'assistant') continue;
-    return list.find((mem) => mem.name === m.name)?.id ?? null;
-  }
-  return null;
-}
-
-const autoPlayKey = (workId: string): string => `v3-auto-chat-${workId}`;
 
 export default function ChatWorkspace({ work }: { work: Work }) {
   const messages = useWorkStore((s) => s.messages);
@@ -81,15 +63,19 @@ export default function ChatWorkspace({ work }: { work: Work }) {
   membersRef.current = members;
   const manualPickRef = useRef(manualPickId);
   manualPickRef.current = manualPickId;
+  // 挂载标记：卸载后流完成的续体不再写 store、不再排下一次自动连播
+  const mountedRef = useRef(true);
 
-  // 卸载清理：停止点读 + 清掉未触发的自动连播定时器
-  useEffect(
-    () => () => {
+  // 卸载清理：停止点读 + 清掉未触发的自动连播定时器 + 标记已卸载
+  // （StrictMode 双挂载：第二次 mount 必须重置回 true，否则首轮 cleanup 已置 false 守卫直接短路）
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       ttsEngine.stop();
       if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current);
-    },
-    [ttsEngine],
-  );
+    };
+  }, [ttsEngine]);
 
   // 自动开关持久化（作品内记忆；localStorage 不可用时仅影响记忆）
   useEffect(() => {
@@ -152,7 +138,8 @@ export default function ChatWorkspace({ work }: { work: Work }) {
   }, [messages, work.settings.quickDirectives]);
 
   function syncTurn(turn: ChatTurn | null): void {
-    if (!turn) return;
+    // 已卸载 / 当前 store 已是另一本书：旧书回合不写进当前视图（入库已在 finalize 完成，不丢）
+    if (!turn || !mountedRef.current || useWorkStore.getState().work?.id !== work.id) return;
     if (turn.user) upsertLocal(turn.user);
     upsertLocal(turn.assistant);
   }
@@ -160,7 +147,7 @@ export default function ChatWorkspace({ work }: { work: Work }) {
   /** 统一发送入口：text 为空串或括号指令时为隐式引导（进上下文不入库） */
   async function doSend(text: string, opts: { implicit?: boolean; fromAuto?: boolean } = {}): Promise<void> {
     const list = membersRef.current;
-    if (list.length === 0) return;
+    if (list.length === 0 || !mountedRef.current) return;
     lastSentTextRef.current = text;
     const speaker = pickSpeaker(list, currentLastSpeakerId(list), text, manualPickRef.current);
     setStreamingSpeakerId(speaker.id);
@@ -170,6 +157,7 @@ export default function ChatWorkspace({ work }: { work: Work }) {
         ...(opts.implicit ? { implicit: true } : {}),
         otherNames: list.map((m) => m.name),
       });
+      if (!mountedRef.current) return; // 卸载后流才完成：不写 store、不再排下一次
       if (turn) {
         syncTurn(turn);
         setManualPickId(null); // 发送完成即清除手动指定（四问①）：流式期间保留保证头像正确
@@ -183,10 +171,11 @@ export default function ChatWorkspace({ work }: { work: Work }) {
   /** 自动连播下一步：配额未用尽则延迟 1.5s 以「轮换下一位+空引导」续发。
    *  状态显式传入（toggle 后 autoRef.current 尚未随重渲染更新，读旧值会漏启动） */
   function scheduleAutoNext(s: AutoChatState): void {
-    if (!autoShouldSend(s)) return;
+    if (!autoShouldSend(s) || !mountedRef.current) return;
     if (autoTimerRef.current !== null) window.clearTimeout(autoTimerRef.current);
     autoTimerRef.current = window.setTimeout(() => {
       autoTimerRef.current = null;
+      if (!mountedRef.current) return; // 卸载清理已 clearTimeout；已入队的回调到此为止
       if (!autoShouldSend(autoRef.current) || useGenerationStore.getState().slots[work.id]?.streaming) return;
       setAuto((cur) => autoConsume(cur));
       void doSend('', { implicit: true, fromAuto: true });
@@ -207,6 +196,7 @@ export default function ChatWorkspace({ work }: { work: Work }) {
     const list = membersRef.current;
     const speaker = pickSpeaker(list, currentLastSpeakerId(list), lastUserText, manualPickRef.current);
     void chat.continueFromPartial(partial, lastUserText, speaker, { otherNames: list.map((m) => m.name) }).then((turn) => {
+      if (!mountedRef.current) return; // 卸载后流才完成：不写 store、不再排下一次
       syncTurn(turn);
       scheduleAutoNext(autoRef.current);
     });
@@ -231,7 +221,7 @@ export default function ChatWorkspace({ work }: { work: Work }) {
       list.find((m) => m.name === target.name) ??
       pickSpeaker(list, currentLastSpeakerId(list), target.content, manualPickRef.current);
     const turn = await chat.swipeRegenerate(target, speaker, { otherNames: list.map((m) => m.name) });
-    syncTurn(turn);
+    syncTurn(turn); // 内含挂载/当前书守卫
   }
 
   // 长度三档切换：PATCH settings 持久化（生成侧由 chat-flow 后处理统一消费）

@@ -3,20 +3,26 @@
  * - <3 章 → 不渲染；≥3 章 → 预览章数与前几章标题
  * - 展开书名输入 → 确认创建 → createWork 携带完整 settings（chapterOutlines + pastedOutline）
  * - 空书名拦截；创建失败展示错误
+ * - F5：建完书的跳转按设备走 /work/:id 或手机外壳 /m/work/:id（此前固定 /work/:id）
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 import { createWork } from '../../../api/works';
+import { isMobileDevice } from '../../../lib/device';
 import ChapterOutlineImport from '../wizard/ChapterOutlineImport';
 
 vi.mock('../../../api/works', () => ({
   createWork: vi.fn(),
 }));
+vi.mock('../../../lib/device', () => ({
+  isMobileDevice: vi.fn(() => false),
+}));
 
 const createWorkMock = vi.mocked(createWork);
+const isMobileDeviceMock = vi.mocked(isMobileDevice);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -159,5 +165,41 @@ describe('ChapterOutlineImport', () => {
     const arg = createWorkMock.mock.calls[0]?.[0];
     expect(arg?.characterIds).toEqual([]);
     expect(arg?.worldbookIds).toEqual([]);
+  });
+
+  /** 建书后落到哪个路由：两条落地页各挂一个探针 */
+  async function mountWithLanding(): Promise<HTMLElement> {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    roots.push(root);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/wizard']}>
+          <ChapterOutlineImport outline={THREE_CHAPTERS} suggestedTitle="预填书名" />
+          <Routes>
+            <Route path="/work/:id" element={<p data-testid="landed-desktop" />} />
+            <Route path="/m/work/:id" element={<p data-testid="landed-mobile" />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await click(container, 'outline-import-expand');
+    await click(container, 'outline-import-create');
+    return container;
+  }
+
+  it('F5：桌面设备建完书跳 /work/:id', async () => {
+    isMobileDeviceMock.mockReturnValue(false);
+    const c = await mountWithLanding();
+    expect(c.querySelector('[data-testid="landed-desktop"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="landed-mobile"]')).toBeNull();
+  });
+
+  it('F5：移动设备建完书跳手机外壳 /m/work/:id（不脱离手机外壳）', async () => {
+    isMobileDeviceMock.mockReturnValue(true);
+    const c = await mountWithLanding();
+    expect(c.querySelector('[data-testid="landed-mobile"]')).not.toBeNull();
+    expect(c.querySelector('[data-testid="landed-desktop"]')).toBeNull();
   });
 });

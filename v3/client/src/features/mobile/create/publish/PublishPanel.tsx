@@ -60,7 +60,8 @@ export default function PublishPanel({
         if (next === (c.chapter.publishedVersionId ?? null)) continue;
         const updated: Message = { ...c, chapter: { ...c.chapter, publishedVersionId: next } };
         await patchMessage(work.id, updated);
-        useWorkStore.getState().upsertLocal(updated);
+        // 逐章 PATCH 可能耗时，期间可能已切书：A 的上架状态不写进 B 的消息流
+        useWorkStore.getState().upsertLocalFor(work.id, updated);
       }
       onClose();
     } catch {

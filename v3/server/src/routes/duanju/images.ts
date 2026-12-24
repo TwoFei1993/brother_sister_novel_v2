@@ -1,3 +1,4 @@
+import { recordUsage } from '../../services/usage';
 /**
  * 短剧生图路由（共识 D1/D6 / 实施计划 T2.2）
  *
@@ -9,7 +10,6 @@
  *
  * 错误语义：ImageError(IMG_*) → 502 {code,message}（前端人话）；project 缺 404。
  */
-import { createReadStream } from 'node:fs';
 import { stat, unlink } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { RequestHandler } from 'express';
@@ -25,6 +25,8 @@ import type { DuanjuProject, StoredImage } from '@shared/duanju';
 import { BuiltFromHintSchema, type BuiltFromHint } from '@shared/duanju';
 import { assertSafeId, worksDir, wrap } from '../works/works';
 import { duanjuFile, readDuanjuProject } from './project';
+import { streamFileToResponse } from './media/stream';
+import { duanjuMediaPath, MEDIA_FILE_RE } from './media/safe-path';
 import { ImageError, callImageGeneration, downloadAndStore } from '../../services/image';
 import { workImagesDir } from '../../services/image';
 
@@ -43,14 +45,14 @@ const genSchema = z.strictObject({
   frameIndex: z.number().int().min(1).max(4).optional(),
 });
 
-/** 无锁读 project 解析参考图绝对路径（不存在返回 null） */
+/** 无锁读 project 解析参考图绝对路径（不存在返回 null；path 越界 / 非白名单扩展名 → 400） */
 async function resolveRefPath(id: string, refId: string, refImageId: string): Promise<string | null> {
   const project = await readJson<DuanjuProject>(duanjuFile(id));
   if (!project) return null;
   if (refId.startsWith('char-') || project.characters.some((c) => c.id === refId)) {
     const char = project.characters.find((c) => c.id === refId);
     const img = char?.sheetImages.find((i) => i.id === refImageId);
-    if (img) return join(worksDir(), id, img.path);
+    if (img) return duanjuMediaPath(id, img.path);
   }
   return null;
 }
@@ -159,8 +161,8 @@ export const generateDuanjuImage: RequestHandler = async (req, res, next) => {
 
 // ---------- GET：产物文件流 ----------
 
-/** 允许的产物扩展名（图片 + Phase 4 视频） */
-const FILE_RE = /^[\w-]+\.(png|jpg|jpeg|webp|mp4|webm)$/;
+/** 允许的产物扩展名（图片 + Phase 4 视频）——与 safe-path 的媒体白名单同源 */
+const FILE_RE = MEDIA_FILE_RE;
 
 const MIME: Record<string, string> = {
   png: 'image/png',
@@ -195,22 +197,31 @@ export const serveDuanjuFile: RequestHandler = async (req, res, next) => {
       const m = range.includes(',') ? null : range.match(/bytes=(\d+)-(\d*)/);
       if (m) {
         const start = Number(m[1]);
-        // P2 修复：start 越界回 416（原先负 Content-Length + createReadStream 抛错 → 500）
+        // P2 修复：start 越界回 416（原先负 Content-Length + createReadStream 抛错 → 500）。
+        // 416 没有响应体：去掉上面预设的 Content-Length，否则客户端按它等一个不存在的响应体，以连接中断收场
         if (start >= info.size) {
+          res.removeHeader('Content-Length');
           res.status(416).setHeader('Content-Range', `bytes */${info.size}`);
           res.end();
           return;
         }
-        const end = Math.min(m[2] ? Number(m[2]) : info.size - 1, info.size - 1);
+        const requestedEnd = m[2] ? Number(m[2]) : info.size - 1;
+        // 终点小于起点是不合法的区间：按 RFC 9110 当作没发 Range，回 200 全量（原先算出负长度 → 500）
+        if (requestedEnd < start) {
+          streamFileToResponse(file, res, next);
+          return;
+        }
+        const end = Math.min(requestedEnd, info.size - 1);
         res.status(206);
         res.setHeader('Content-Range', `bytes ${start}-${end}/${info.size}`);
         res.setHeader('Content-Length', String(end - start + 1));
         res.setHeader('Accept-Ranges', 'bytes');
-        createReadStream(file, { start, end }).pipe(res);
+        // 流上错误有人接（文件在 stat 后被删 / I/O 出错不再变成未捕获异常），客户端断开即销毁源流
+        streamFileToResponse(file, res, next, { start, end });
         return;
       }
     }
-    createReadStream(file).pipe(res);
+    streamFileToResponse(file, res, next);
   } catch (err) {
     next(err);
   }
@@ -265,6 +276,7 @@ export const uploadDuanjuImage: RequestHandler = async (req, res, next) => {
       //（multipart 文本字段是 JSON 字符串：此前按对象判类型直接丢弃，hint 实际从未生效）
       const hint = parseHint(req.body?.builtFromHint);
       const project = await attachImage(id, kind, refId, image, frameIndex, spendNote, hint);
+      await recordUsage({ unit:'local', model:source === 'comfy' ? 'ComfyUI' : '手动上传', quantity:1 });
       res.status(201).json({ image, project });
     } catch (err) {
       // P2 修复：归档失败（404 实体不存在等）回滚刚落的盘文件，不留无引用孤儿

@@ -138,10 +138,13 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
       }
     }
   }
+  const policy=st.work.settings.writingPolicy;
+  let missed=0;
   st.chapterTotal = total;
   let completedInBatch = 0;
   for (let i = 1; i <= total; i += 1) {
     if (input.isCancelled()) return { done: st.done, stopped: 'cancelled-or-timeout', messageIds }; // 章间取消/超时（D6：已入库保留）
+    if(policy?.limit && i>policy.limit)return {done:st.done,messageIds,failed:'已达本批章数上限，核对后可继续'};
     st.chapterIndex = i;
     const directive = i === 1 ? input.directive : input.outline ? OUTLINE_DIRECTIVE : '';
     const outcome = await generateOneChapter(st, directive);
@@ -158,11 +161,13 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
     st.onProgress(progressOf(st, 'saving', outcome.msg.content));
     // 自动记忆抽取（每 N 章一次；client 为 fire-and-forget，server 同步执行——批次屏障语义）
     const chapterIndex = outcome.msg.chapter?.index ?? 0;
-    if (chapterIndex > 0 && chapterIndex % MEMORY_EXTRACT_EVERY === 0) {
-      await extractAndStoreMemoryServer(input.workId, outcome.msg.content, chapterIndex, input.prefs, st.work.settings.characterState).catch((e) =>
+    if (chapterIndex > 0 && (st.work.settings.memoryEveryChapter || chapterIndex % MEMORY_EXTRACT_EVERY === 0)) {
+      await extractAndStoreMemoryServer(input.workId, outcome.msg.content, chapterIndex, {...input.prefs,model:policy?.memory||input.prefs.model}).catch((e) =>
         console.warn('[novel-gen] 记忆抽取失败（不影响本章入库）', e),
       );
       st.work = await readWork(input.workId);
+      missed=st.work.memoryHistory?.at(-1)?.chapter===chapterIndex?0:missed+1;
+      if(policy?.strict && missed>=2)return {done:st.done,messageIds,failed:'连续两次记忆抽取失败，请重建后继续'};
     }
     st.messages = [...st.messages, outcome.msg]; // 后续章上下文纳入本章（client upsertLocal 同语义）
     completedInBatch += 1;

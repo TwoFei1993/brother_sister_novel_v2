@@ -9,7 +9,7 @@
  * updateWorkStats 刷新计数，读取路径不做全文件扫描（§4.6）。
  */
 import { randomUUID } from 'node:crypto';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 import type { RequestHandler } from 'express';
@@ -29,6 +29,7 @@ import {
   AssetBindingSchema,
 } from '@shared/work';
 import { DEFAULT_TARGET_EPISODES, DuanjuInitSchema, newDuanjuProject } from '@shared/duanju';
+import { isPublished, readerStatsOf, readerViewOf } from './reader-view';
 
 // ---------- 路径解析（实时读 DATA_DIR，测试注入临时目录） ----------
 // 基准与 main.ts/paths.ts 一致：相对路径以 server/ 为基准（本文件位于 src/routes/works/，上三级即 server/），
@@ -111,25 +112,32 @@ export const listWorks: RequestHandler = async (req, res) => {
   const works = await Promise.all(names.map((name) => readJson<Work>(workFile(name))));
   const items = works
     .filter((w): w is Work => w !== null)
-    .filter((w) => !isReader || (w.stats?.publishedChapterCount ?? 0) > 0)
+    .filter((w) => !isReader || isPublished(w))
     .sort((a, b) => b.updatedAt - a.updatedAt)
+    // 读者只拿到已上架章数：总消息数 / 总章数 / 总字数含草稿，等于透露未上架的写作量
     .map(({ id, title, mode, genre, updatedAt, stats, shelfTag }) => ({
       id,
       title,
       mode,
       genre,
       updatedAt,
-      stats,
+      stats: isReader ? readerStatsOf(stats) : stats,
       shelfTag,
     }));
   res.json(items);
 };
 
-// ---------- GET /works/:id：全量 Work ----------
+// ---------- GET /works/:id：全量 Work（读者只得上架作品的白名单视图，见 reader-view.ts） ----------
 export const getWork: RequestHandler = async (req, res) => {
   const id = req.params.id;
   assertSafeId(id);
-  res.json(await readWork(id));
+  const work = await readWork(id);
+  if (req.auth?.role === 'reader') {
+    if (!isPublished(work)) throw new HttpError(404, '作品不存在'); // 未上架对读者等同不存在
+    res.json(readerViewOf(work));
+    return;
+  }
+  res.json(work);
 };
 
 // ---------- POST /works：创建（revision=1，初始化空 messages.jsonl 与全 0 stats） ----------
@@ -172,6 +180,24 @@ export const createWork: RequestHandler = async (req, res) => {
 /** PATCH 锁内结果：冲突/不存在由 handler 转响应，不混用异常控制流 */
 type PatchOutcome = { ok: true; work: Work } | { ok: false; status: 404 | 409; message: string };
 
+/**
+ * 服务端托管、客户端不直接编辑的 settings 字段：小说生成通道自动写入且刻意不动 revision
+ * （不抢占用户的乐观锁）。于是设置面板拿着旧快照整体提交 settings 时能通过版本检查，
+ * 把刚写入的滚动摘要覆盖回旧值——下一章就从旧摘要起笔。这两项一律保留磁盘上的最新值。
+ * variables 不在此列：对话模式生成后由客户端回写，有真实的写入路径。
+ */
+const SERVER_MANAGED_SETTINGS = ['rollingSummary', 'summaryUpTo'] as const;
+
+function keepServerManaged(current: Work['settings'], incoming: Work['settings'] | undefined): Work['settings'] {
+  if (!incoming) return current;
+  const merged: Record<string, unknown> = { ...current, ...incoming };
+  for (const key of SERVER_MANAGED_SETTINGS) {
+    if (key in current) merged[key] = current[key];
+    else delete merged[key];
+  }
+  return merged as Work['settings'];
+}
+
 // ---------- PATCH /works/:id：乐观锁更新（锁内读-比对-写 revision+1） ----------
 export const updateWork: RequestHandler = async (req, res) => {
   const id = req.params.id;
@@ -198,7 +224,7 @@ export const updateWork: RequestHandler = async (req, res) => {
       itemIds: input.itemIds ?? current.itemIds,
       presetId: input.presetId ?? current.presetId,
       regexScriptIds: input.regexScriptIds ?? current.regexScriptIds,
-      settings: input.settings ?? current.settings,
+      settings: keepServerManaged(current.settings, input.settings),
       allowCardOverride: input.allowCardOverride ?? current.allowCardOverride,
       voiceMap: input.voiceMap ?? current.voiceMap,
       viewPreference: input.viewPreference ?? current.viewPreference,
@@ -229,7 +255,9 @@ export const deleteWork: RequestHandler = async (req, res) => {
   await withWorkLock(id, async () => {
     const existing = await readJson<Work>(workFile(id));
     if (!existing) throw new HttpError(404, '作品不存在');
-    await rm(join(worksDir(), id), { recursive: true, force: true });
+    const trash=join(worksDir(),'..','trash',id);
+    await mkdir(trash,{recursive:true,mode:0o700});
+    await rename(join(worksDir(),id),join(trash,Date.now()+'-'+randomUUID()));
   });
   res.json({ ok: true });
 };

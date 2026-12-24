@@ -63,7 +63,8 @@ export default function VersionsPane({
       await patchMessage(work.id, updated);
     } catch {
       console.warn('[MobileWork] 手改版本持久化失败，已回滚');
-      useWorkStore.getState().upsertLocal(current);
+      // 切书后不把旧书消息回插进新书
+      useWorkStore.getState().upsertLocalFor(work.id, current);
     }
   }
 

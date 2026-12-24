@@ -100,17 +100,22 @@ export async function produceShotVideo(
 ): Promise<void> {
   const cfg = loadComfyConfig();
   if (!cfg.url.trim()) throw new Error('未配置本地引擎——请到设置页填写 ComfyUI 地址');
-  const frames = (shot.frames ?? []).filter((f) => f.image?.path).map((f) => f.image!.path);
+  const frames = (shot.frames ?? []).filter(f=>f.image?.path).sort((a,b)=>a.index-b.index).map(f=>f.image.path);
   const framePath = frames[0] ?? shot.gridImage?.path ?? null;
   if (!framePath) throw new Error('尚无分镜帧——先生成分镜帧');
   const trial = opts.trial === true;
   const pickIdx = opts.frameIdx !== undefined ? opts.frameIdx : null;
-  const firstPath = pickIdx !== null ? (pickFramePath(shot, pickIdx) ?? framePath) : framePath;
+  const firstPath = pickIdx !== null ? pickFramePath(shot, pickIdx) : framePath;
+  if (!firstPath) throw new Error('指定的起始帧已缺失，请重新选择');
+  if (shot.dialog.trim() && shot.characterIds.length > 1 && !shot.speaker?.trim()) {
+    throw new Error('多人对白镜头请先标注说话人，避免人物口型错位');
+  }
   onProgress({ phase: 'uploading', elapsedSec: 0 });
   const frameBlob = firstPath ? await fetchImageBlob(workId, firstPath) : null;
   // 有首帧路径却读不到图时必须失败：否则下面会静默退化成纯文生视频（2026-12-09 实测大图偶发 fetch 失败）
   if (firstPath && !frameBlob) throw new Error('首帧图读取失败（文件大或网络抖动）——请重试，已避免退化成文生视频');
   const lastFrameBlob = pickIdx === null && frames.length >= 2 ? await fetchImageBlob(workId, frames[frames.length - 1]!) : null;
+  if (pickIdx === null && frames.length >= 2 && !lastFrameBlob) throw new Error('尾帧读取失败，请确认素材后重试');
   const chars = (shot.characterIds ?? [])
     .map((cid) => project.characters.find((c) => c.id === cid))
     .filter((c): c is NonNullable<typeof c> => !!c)
@@ -119,7 +124,7 @@ export async function produceShotVideo(
   const shotScene = shot.sceneId ? project.scenes.find((s) => s.id === shot.sceneId) : undefined;
   let prompt = buildLocalVideoPrompt(shot, chars, {
     hasLastFrame: lastFrameBlob !== null,
-    prevEndState: prev?.endState,
+    prevEndState: prev && prev.sceneId === shot.sceneId ? prev.endState || prev.actionEnd : undefined,
     textToVideo: frameBlob === null,
     styleGuard: styleGuardOf(project.style),
     sceneSpec: shotScene?.spec,
@@ -139,9 +144,15 @@ export async function produceShotVideo(
   if (cfg.promptOptimizer) {
     // 快赢 1+2：缓存复用 + 来源可见（优化器失效不再静默——用户能发现该去修插件配置）
     const opt = await optimizePromptCached(cfg, prompt, { duration: durationSec, task: lastFrameBlob ? 'fl2va' : 'i2va' });
-    prompt = opt.text;
-    if (opt.source === 'fallback') onWarn('提示词优化器未生效（插件未配 LLM 通道或不可达）——已用模板版，可到设置页检查');
-    else onWarn(`✓ 提示词已经 AICG3D 优化器六段式升级（${opt.source === 'cache' ? '缓存' : '在线'}）`);
+    const anchors = [...prompt.matchAll(/<d>.*?<\/d>|\[\d+\.\d+-\d+\.\d+s\]/g)].map(m => m[0]);
+    const keep = [...anchors,...chars.map(c => c.lockPhrase).filter((v):v is string => !!v),stateLine,propLine];
+    if (keep.some(a => a && prompt.includes(a) && !opt.text.includes(a))) {
+      onWarn('优化结果遗漏角色、状态、道具或对白时间，保留原始提示词');
+    } else {
+      prompt = opt.text;
+      if (opt.source === 'fallback') onWarn('提示词优化器未生效（插件未配 LLM 通道或不可达）——已用模板版，可到设置页检查');
+      else onWarn(`✓ 提示词已经 AICG3D 优化器六段式升级（${opt.source === 'cache' ? '缓存' : '在线'}）`);
+    }
   }
   const task = await submitVideoOnComfy(cfg, frameBlob, prompt, durationSec, lastFrameBlob ? { lastFrameBlob } : undefined);
   writeSlot(workId, shot.id, task, trial);

@@ -92,7 +92,8 @@ export function useTextActions({work,current,gen,onPick,onDone}:TextProps){
     try {
       await patchMessage(work.id, updated);
     } catch {
-      useWorkStore.getState().upsertLocal(m);
+      // 切书后不把旧书消息回插进新书（同桌面 WorkPage 的改名回滚）
+      useWorkStore.getState().upsertLocalFor(work.id, m);
       throw new Error('rename failed');
     }
   }
@@ -120,7 +121,10 @@ export function useTextActions({work,current,gen,onPick,onDone}:TextProps){
     if (!confirm('AI 润色：保持情节与人物不变，提升文笔与节奏，生成新版本（当前版本保留）。继续？')) return;
     setPolishing(true);
     try {
-      onDone(await polishChapterText(work, current));
+      const updated = await polishChapterText(work, current);
+      // 润色在途时切了书：结果已入库到原书，但不再交给宿主（宿主的 onDone 会按 id 找不到 → 追加进新书）
+      if (useWorkStore.getState().work?.id !== work.id) return;
+      onDone(updated);
     } catch (err) {
       alert(`润色失败：${err instanceof Error ? err.message : '未知错误'}`);
     } finally {

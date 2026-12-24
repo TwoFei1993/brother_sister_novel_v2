@@ -1,3 +1,4 @@
+import { loadFullBook } from '../features/studio/allChapters';
 /**
  * 写作台页（/work/:id，设计 §7.1）——编排层
  *
@@ -12,7 +13,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { BookOpen, List, MessageSquare, Settings, Wrench } from 'lucide-react';
 
 import { updateWork } from '../api/works';
-import { apiFetch } from '../api/client';
+import AdaptNovel from '../features/studio/AdaptNovel';
+import PublishPanel from '../features/mobile/create/publish/PublishPanel';
 import BgGenBadge from '../components/BgGenBadge';
 import DuanjuWorkbench from '../features/duanju/DuanjuWorkbench';
 import ChapterDrawer, { scrollToChapter } from '../features/workbench/ChapterDrawer';
@@ -87,7 +89,7 @@ export default function WorkPage() {
   useWorkTheme(work?.genre ?? 'hunhe');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [converting, setConverting] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
   /** 视图乐观切换覆盖值（PATCH 成功后清除，回落到 work.viewPreference 派生） */
   const [viewOverride, setViewOverride] = useState<ViewPreference | null>(null);
 
@@ -120,30 +122,6 @@ export default function WorkPage() {
   const iconBtn =
     'flex h-10 min-w-10 items-center justify-center rounded-lg text-sm transition-colors hover:bg-[hsl(var(--surface))]';
 
-  /** 小说 → 短剧一键转换：新建短剧作品（小说本体不动），剧本=全文并定稿，跳转短剧工作台 */
-  async function convertToDuanju(): Promise<void> {
-    if (!work || !id || converting) return;
-    if (
-      !confirm(
-        '将创建一个新的短剧作品（小说本体不动）：剧本正文 = 小说全文并直接定稿，进入后自动 AI 拆解并生成分镜。继续？',
-      )
-    )
-      return;
-    setConverting(true);
-    try {
-      const r = await apiFetch<{ work: { id: string } }>(`/api/works/${id}/convert-to-duanju`, {
-        method: 'POST',
-      });
-      // 一键到底：转换后自动发起 AI 拆解（ScriptPane 读此标志自动跑「拆解→角色→场景→分镜」流水线）
-      sessionStorage.setItem(`duanju-auto-breakdown-${r.work.id}`, '1');
-      navigate(`/work/${r.work.id}`);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : '转换失败');
-    } finally {
-      setConverting(false);
-    }
-  }
-
   // 短剧模式：整页委托 DuanjuWorkbench（自带顶栏 tab：剧本/角色/场景/分镜/出图导出，D3/D4）
   if (!loading && !loadError && work?.mode === 'duanju' && id) {
     return <DuanjuWorkbench workId={id} title={work.title} onBack={() => navigate('/')} />;
@@ -173,15 +151,11 @@ export default function WorkPage() {
         {/* 后台生成中指示（Chunk 6 Task 6.2）：N>0 渲染，点击回书架 */}
         <BgGenBadge />
         {work && work.mode === 'novel' && chapters.length > 0 && (
-          <button
-            type="button"
-            onClick={() => void convertToDuanju()}
-            disabled={converting}
-            className={`${iconBtn} text-[hsl(var(--accent))]`}
-            title="把小说正文一键转为短剧：新建短剧作品（小说本体不动），剧本=全文并定稿"
-          >
-            {converting ? '转换中…' : '🎬 转短剧'}
-          </button>
+          <>
+            <AdaptNovel id={work.id} chapters={chapters} />
+            <button className={iconBtn} onClick={async () => { if (id && await loadFullBook(id)) setPublishOpen(true); }}>上架</button>
+            {publishOpen && <PublishPanel chapters={chapters} onClose={() => setPublishOpen(false)} />}
+          </>
         )}
         {work && work.mode === 'novel' && (
           <ViewSwitcher value={currentView} disabled={loading || loadError} onChange={(v) => void handleViewChange(v)} />
@@ -278,11 +252,18 @@ export default function WorkPage() {
           onSpeak={(queueIdx) => useTtsStore.getState().requestStart(queueIdx)}
           onRename={async (index, title) => {
             // 章节改名（用户需求）：按章号找消息 → PATCH 整行（chapter.title）→ 本地同步
+            // 乐观更新 + 失败回滚（与手机端 useTextActions.renameChapter 同语义）
             const m = messages.find((x) => x.chapter?.index === index);
             if (!m || !m.chapter || !id) throw new Error('章节不存在');
             const updated = { ...m, chapter: { index: m.chapter.index, title, publishedVersionId: m.chapter.publishedVersionId } };
-            useWorkStore.getState().upsertLocal(updated);
-            await patchMessage(id, updated);
+            useWorkStore.getState().upsertLocalFor(id, updated);
+            try {
+              await patchMessage(id, updated);
+            } catch (err) {
+              // 切书安全的回滚：期间切了书就不写（旧书消息不会回插进新书，与手机端同一入口）
+              useWorkStore.getState().upsertLocalFor(id, m);
+              throw err;
+            }
           }}
         />
       )}

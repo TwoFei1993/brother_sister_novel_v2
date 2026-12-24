@@ -4,17 +4,25 @@
  * 每个资产 = 一个 JSON 文件（<id>.json），GET list 浅列表、GET :id 全量、
  * POST 服务端生成 uuid、PATCH 顶层字段合并 + 全量重校验、DELETE 幂等。
  * id 用于拼文件路径，必须过白名单正则，杜绝路径穿越。
+ *
+ * 并发：PATCH / DELETE / POST 的空卡自愈都是读-改-写，一律进资产级写锁
+ * （asset:<目录>:<id>，见 asset-files.ts）锁内重读再写——writeJsonAtomic 只保证文件
+ * 不写坏，不保证不丢更新；PATCH 与 DELETE 同锁，杜绝「PATCH 读到 → DELETE 删掉 →
+ * PATCH 写回复活」。DELETE 还会级联清理附属文件（角色卡 .png、短剧资产图片目录）。
  */
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Router } from 'express';
 import type { z, ZodTypeAny } from 'zod';
 
 import { deleteFile, listDir, readJson, writeJsonAtomic } from '../../storage/store';
+import { logger } from '../../middleware/logger';
+import { withWorkLock } from '../../middleware/writer';
 import { HttpError, formatZodError, zodBody } from '../../middleware/validate';
+import { CorruptWorkError, referencingWorks, type Folder } from '../../services/quality/references';
+import { assetLockKey, companionPaths, removeCompanions } from './asset-files';
 
 // ---------- 数据目录 ----------
 
@@ -56,6 +64,12 @@ export interface CrudOptions<Asset extends { id: string; name: string; createdAt
   upgradeEmptyByName?: boolean;
 }
 
+/** 同名命中后的锁内结果：upgraded=用新内容升级了既有资产；否则原样返回既有资产 */
+interface NameHit<Asset> {
+  upgraded: boolean;
+  asset: Asset;
+}
+
 /**
  * 生成某类资产的标准 CRUD 子路由：
  * GET /（浅列表 [{id,name}]）、GET /:id、POST /、PATCH /:id、DELETE /:id。
@@ -70,6 +84,8 @@ export function crudRouter<Asset extends { id: string; name: string; createdAt?:
   const patchSchema = createSchema.partial(); // PATCH：顶层字段可选，合并后全量重校验
 
   const fileOf = (id: string): string => join(dirOf(), `${id}.json`);
+  /** 资产级写锁（key 见 asset-files.ts；目录每请求求值，与 dirOf 同步） */
+  const lockOf = (dir: string, id: string) => assetLockKey(libraryDir('.'), dir, id);
 
   /** id 白名单校验：非法即按"不存在"处理（不泄露路径语义） */
   function assertId(raw: unknown): string {
@@ -82,6 +98,7 @@ export function crudRouter<Asset extends { id: string; name: string; createdAt?:
 
   // GET /：浅列表 [{id,name,createdAt}]（列表场景不回传大字段，降低传输量）。
   // createdAt 缺失的旧资产回退文件修改时间（不回写，写入路径会逐步补齐）。
+  // 单个文件损坏只跳过并告警——一个坏文件不让整页列表 500。
   router.get('/', async (_req, res, next) => {
     try {
       const dir = dirOf();
@@ -89,7 +106,10 @@ export function crudRouter<Asset extends { id: string; name: string; createdAt?:
       const assets = await Promise.all(
         files.map(async (name) => {
           const file = join(dir, name);
-          const asset = await readJson<Asset>(file);
+          const asset = await readJson<Asset>(file).catch((err: unknown) => {
+            logger.warn({ err, file }, `${label}列表跳过损坏文件`);
+            return null;
+          });
           if (!asset) return null;
           let createdAt = asset.createdAt;
           if (typeof createdAt !== 'number') {
@@ -132,8 +152,12 @@ export function crudRouter<Asset extends { id: string; name: string; createdAt?:
           const dir = dirOf();
           const files = (await listDir(dir)).filter((f) => f.endsWith('.json'));
           for (const f of files) {
-            const found = await readJson<Asset>(join(dir, f));
-            if (found && found.name === name) {
+            // 锁外快读只用来找候选；真正的判定与写入在该资产的锁内重读后进行
+            const candidate = await readJson<Asset>(join(dir, f)).catch(() => null);
+            if (!candidate || candidate.name !== name) continue;
+            const hit = await withWorkLock(lockOf(dir, candidate.id), async (): Promise<NameHit<Asset> | null> => {
+              const found = await readJson<Asset>(join(dir, f));
+              if (!found || found.name !== name) return null; // 锁外看到后已被改名/删除：当没命中
               // 空卡自愈：既有卡 description 为空而新卡有内容 → 升级覆盖（保留 id/createdAt/origin/bio）
               if (opts.upgradeEmptyByName) {
                 const existing = found as Asset & { card?: { data?: { description?: string } } };
@@ -143,11 +167,13 @@ export function crudRouter<Asset extends { id: string; name: string; createdAt?:
                 if (!oldDesc && newDesc) {
                   const upgraded = { ...found, name, card: incomingCard, updatedAt: Date.now() } as unknown as Asset;
                   await writeJsonAtomic(join(dir, f), upgraded);
-                  res.status(200).json(upgraded);
-                  return;
+                  return { upgraded: true, asset: upgraded };
                 }
               }
-              res.status(200).json(found); // 幂等命中：返回既有资产，不新建
+              return { upgraded: false, asset: found }; // 幂等命中：返回既有资产，不新建
+            });
+            if (hit) {
+              res.status(200).json(hit.asset);
               return;
             }
           }
@@ -162,34 +188,57 @@ export function crudRouter<Asset extends { id: string; name: string; createdAt?:
     }
   });
 
-  // PATCH /:id：顶层浅合并 + 全量重校验（拒绝改 id；不存在的资源 404）
+  // PATCH /:id：锁内重读 → 顶层浅合并 + 全量重校验（拒绝改 id；不存在的资源 404）
   router.patch('/:id', zodBody(patchSchema), async (req, res, next) => {
     try {
       const id = assertId(req.params.id);
-      const file = fileOf(id);
-      const existing = await readJson<Asset>(file);
-      if (!existing) {
-        res.status(404).json({ error: `${label}不存在` });
+      const dir = dirOf();
+      const outcome = await withWorkLock(lockOf(dir, id), async (): Promise<
+        { ok: true; asset: Asset } | { ok: false; error?: HttpError }
+      > => {
+        const existing = await readJson<Asset>(fileOf(id));
+        if (!existing) return { ok: false };
+        const merged = { ...existing, ...(req.body as Partial<Asset>) };
+        const parsed = objectSchema.safeParse(merged);
+        if (!parsed.success) {
+          return { ok: false, error: new HttpError(400, `更新后的${label}不合法：${formatZodError(parsed.error)}`) };
+        }
+        await writeJsonAtomic(fileOf(id), parsed.data as Asset);
+        return { ok: true, asset: parsed.data as Asset };
+      });
+      if (!outcome.ok) {
+        if (outcome.error) next(outcome.error);
+        else res.status(404).json({ error: `${label}不存在` });
         return;
       }
-      const merged = { ...existing, ...(req.body as Partial<Asset>) };
-      const parsed = objectSchema.safeParse(merged);
-      if (!parsed.success) {
-        next(new HttpError(400, `更新后的${label}不合法：${formatZodError(parsed.error)}`));
-        return;
-      }
-      await writeJsonAtomic(file, parsed.data as Asset);
-      res.json(parsed.data);
+      res.json(outcome.asset);
     } catch (err) {
       next(err);
     }
   });
 
-  // DELETE /:id：幂等删除（不存在也返回 204）
+  // DELETE /:id：幂等删除（不存在也返回 204）。锁内：核对引用 → 级联清理附属文件 → 删 JSON
   router.delete('/:id', async (req, res, next) => {
     try {
       const id = assertId(req.params.id);
-      await deleteFile(fileOf(id));
+      const dir = dirOf();
+      const folder = basename(dir) as Folder;
+      await withWorkLock(lockOf(dir, id), async () => {
+        if (await readJson<Asset>(fileOf(id))) {
+          const referencing = await referencingWorks(dirname(dir), folder, id).catch((err: unknown) => {
+            if (err instanceof CorruptWorkError) {
+              // 不静默跳过：跳过会误删仍被这本书引用的资产
+              throw new HttpError(409, `作品「${err.workId}」的数据文件损坏，无法确认是否引用了该${label}；为避免误删仍被使用的${label}，本次未删除，请先修复或删除该作品`);
+            }
+            throw err;
+          });
+          if (referencing.length > 0) {
+            throw new HttpError(409, '仍有作品引用该' + label + '，请先解除绑定再删除');
+          }
+        }
+        await removeCompanions(companionPaths(libraryDir('.'), dir, id));
+        await deleteFile(fileOf(id));
+      });
       res.status(204).end();
     } catch (err) {
       next(err);

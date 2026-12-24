@@ -11,7 +11,7 @@ import { FANDOM_TYPE_LABELS, WRITING_STYLE_LABELS, type NovelSettings } from '@s
 export const STYLE_GUIDE_MAX_CHARS = 800;
 
 /** 人物状态卡注入上限（字符）：AI 抽取自动维护，超长截断兜底 */
-export const CHARACTER_STATE_MAX_CHARS = 800;
+export const CHARACTER_STATE_MAX_CHARS = 2600;
 
 /** 未回收伏笔注入条数上限：全部列出但超 8 条只保留最近的（防堆砌挤占上下文） */
 export const FORESHADOW_INJECT_LIMIT = 8;

@@ -292,7 +292,7 @@ export default function WorkCard({ work, onUpdated, onDeleted, selectable = fals
       {confirmingDelete && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 rounded-xl bg-black/80 p-4 text-center backdrop-blur-sm">
           <p className="text-sm font-medium text-white/90">删除「{work.title}」？</p>
-          <p className="text-xs text-white/50">章节内容将一并删除，不可恢复</p>
+          <p className="text-xs text-white/50">章节随作品移入「任务与费用」中的回收站</p>
           <div className="mt-1 flex gap-3">
             <button
               type="button"

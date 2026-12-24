@@ -1,3 +1,4 @@
+import { recordUsage } from '../../services/usage';
 /**
  * 短剧成品视频回传（共识 D10 / 实施计划 T4.1）：
  * POST /works/:id/duanju/videos（multipart 字段 file + shotId）
@@ -68,6 +69,7 @@ export const uploadDuanjuVideo: RequestHandler = async (req, res, next) => {
         await writeJsonAtomic(duanjuFile(id), cur);
         return cur;
       });
+      await recordUsage({ unit:'video', model:'本地或上传', quantity:1 });
       res.status(201).json({ path, project });
     } catch (err) {
       // P2 修复：归档失败回滚盘文件（百 MB 级视频不留孤儿）

@@ -15,17 +15,24 @@ import { writeJsonAtomic } from '../../storage/store';
 import { assertSafeId, worksDir, wrap } from '../works/works';
 import { duanjuFile, readDuanjuProject } from './project';
 import { assertMergeReady } from './media/assertMergeReady';
+import { mergeFingerprint, type SourcePaths } from './media/fingerprint';
 import { checkSources, timeline } from './media/timeline';
 import { encode } from './media/encode';
 
 const running = new Set<string>();
 
-async function saveResult(id:string, episodeId:string, before:DuanjuProject, path:string) {
+/**
+ * 锁内重读并按素材指纹判定是否接收成片：指纹一致就写回，并把 revision 置为当前值 +1
+ * （无关改动——审片意见、归档图片、只改 revision——不再作废几分钟的合成；换了素材才作废）。
+ */
+async function saveResult(id:string, episodeId:string, paths:SourcePaths, before:string, path:string) {
   return withWorkLock(id, async () => {
     const cur = await readDuanjuProject(id);
     const ep = cur.episodes.find(e=>e.id===episodeId);
-    if (!ep || cur.revision !== before.revision) {
-      throw new HttpError(409,'合成期间项目已更新，请刷新后重新核对。本次未替换原成片。');
+    if (!ep) throw new HttpError(409,'本集已不存在，本次未写入成片。');
+    const shots = cur.shots.filter(s=>s.episodeId===episodeId).sort((a,b)=>a.index-b.index);
+    if (await mergeFingerprint(cur, ep, shots, paths) !== before) {
+      throw new HttpError(409,'合成期间本集素材已变化，请刷新后重新核对。本次未替换原成片。');
     }
     ep.mergedVideo = { path, mergedAt:Date.now() };
     cur.updatedAt = Date.now();
@@ -48,6 +55,7 @@ async function merge(id:string, episodeId:string) {
       .catch(()=>{throw new HttpError(500,`服务器未安装 ${cmd}，请安装完整 FFmpeg 工具集`);});
   }
   const plan = await timeline(project,shots,paths);
+  const fingerprint = await mergeFingerprint(project, episode, shots, paths);
   const folder = join(root,'duanju','videos');
   await checkMediaSpace(folder, Math.max(16, Math.ceil(plan.duration * 1.5)) * 1024 * 1024);
   await checkMediaSpace(tmpdir(),Math.max(1,plan.cues.length) * 1024 * 1024);
@@ -56,7 +64,7 @@ async function merge(id:string, episodeId:string) {
     const path = `duanju/videos/merged-E${episode.index}-${randomUUID()}.mp4`;
     const output = join(root,path);
     const ttsVoiced = await encode(plan,dir,output);
-    const updated = await saveResult(id,episodeId,project,path).catch(async err=>{
+    const updated = await saveResult(id,episodeId,paths,fingerprint,path).catch(async err=>{
       await unlink(output).catch(e=>logger.warn({err:e},'未引用成片清理失败'));
       throw err;
     });

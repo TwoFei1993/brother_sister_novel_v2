@@ -6,9 +6,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { EMPTY_REVIEW_CARDS, newDuanjuProject, type DuanjuProject, type DuanjuPatch } from '@shared/duanju';
+import { EMPTY_REVIEW_CARDS, newDuanjuProject, type DuanjuProject } from '@shared/duanju';
 
-import { useDuanjuStore } from '../../store';
+import { useDuanjuStore, type DuanjuPatchFields } from '../../store';
 import ReviewCards from '../ReviewCards';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -32,10 +32,11 @@ function project(): DuanjuProject {
   };
 }
 
-/** 像真实 store 那样把 PATCH 结果写回（否则第二条处置读到的还是旧原文） */
-const patchMock = vi.fn(async (_workId: string, fields: Partial<Omit<DuanjuPatch, 'revision'>>) => {
+/** 像真实 store 那样把 PATCH 结果写回（否则第二条处置读到的还是旧原文）；fields 可为函数式（store.patch 签名） */
+const patchMock = vi.fn(async (_workId: string, fields: DuanjuPatchFields) => {
   const cur = useDuanjuStore.getState().project!;
-  useDuanjuStore.setState({ project: { ...cur, ...fields, revision: cur.revision + 1 } as DuanjuProject });
+  const resolved = typeof fields === 'function' ? fields(cur) : fields;
+  useDuanjuStore.setState({ project: { ...cur, ...resolved, revision: cur.revision + 1 } as DuanjuProject });
   return true;
 });
 

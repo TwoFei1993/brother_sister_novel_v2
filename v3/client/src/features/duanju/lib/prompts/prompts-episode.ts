@@ -52,6 +52,7 @@ function episodeBlock(ep: DuanjuEpisode, src: EpisodeSource): string {
   return [
     `【本集】第 ${ep.index} 集《${ep.title}》`,
     `本集梗概：${ep.synopsis.trim() || '（无）'}`,
+    src.handoff ? '上一集末镜的地点、人物、道具、站位与动作结果（以剧本为准，转场需有交代）：'+src.handoff : '',
     src.prevTail ? `上一集结尾（开场承接它的状态，不复述）：\n…${src.prevTail}` : '',
     src.nextSynopsis ? `下一集梗概（不要写进去）：${src.nextSynopsis}` : '',
   ]

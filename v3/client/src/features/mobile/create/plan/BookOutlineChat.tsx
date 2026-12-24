@@ -4,18 +4,18 @@
  * - 聊世界观/主角/势力/大纲 → 出策划案卡 → 「一键应用到资料」（写 settings + 建角色卡/世界书并绑定）
  * - 「🗂 历史」抽屉：每次应用的版本快照可回滚（改错了能找回之前的所有版本）
  * - 上下文持久化（localStorage 按 workId），离开页面再回来聊天记录不丢
+ * - 视图件在 ./book-outline-chat/（历史抽屉 / 聊天流 / 策划案卡 / 输入区），本文件只留会话、后台任务与应用的编排
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CircleHelp, History, MessageSquarePlus, Sparkles, Wand2 } from 'lucide-react';
+import { History, MessageSquarePlus, Sparkles } from 'lucide-react';
 
-import { submitTask, waitAndStore, taskPending, peekResult, consumeResult } from '../../../../lib/llmTask';
+import { submitTask, taskPending, peekResult, consumeResult } from '../../../../lib/llmTask';
 import { useSettingsStore } from '../../../../stores/settings';
 import type { Work } from '@shared/work';
 
 import {
   archiveChat,
   bookPlannerMessages,
-  bookPlannerSystem,
   listArchived,
   loadChat,
   loadHistory,
@@ -27,8 +27,13 @@ import {
   type BookTurn,
 } from '../../../planner/book-planner';
 import { parsePlannerReply, type PlannerProposal } from '../../../planner/planner-llm';
-import PlannerQuestions from '../../../planner/PlannerQuestions';
 import { applyProposalToBook, restoreBookSlice, type ApplyStage } from './book-outline-apply';
+import ChatComposer from './book-outline-chat/ChatComposer';
+import ChatTranscript from './book-outline-chat/ChatTranscript';
+import HistoryPanel from './book-outline-chat/HistoryPanel';
+import ProposalCard from './book-outline-chat/ProposalCard';
+import { applyStageText, buildPlannerSystem, strip } from './book-outline-chat/outline-chat-helpers';
+import { createOutlinePollChain } from './book-outline-chat/outline-poll-chain';
 
 interface Props {
   work: Work;
@@ -37,8 +42,6 @@ interface Props {
   /** 应用成功后跳去写正文（宿主切分区；缺省不显示入口） */
   onGoWrite?: () => void;
 }
-
-const strip = (t: string): string => t.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
 export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
   const prefs = useSettingsStore((s) => s.llmPrefs);
@@ -58,6 +61,8 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
 
   // —— 后台任务（切出 App 继续生成）：策划对话在 server 执行，回来消费结果 ——
   const slot = `book-outline-${work.id}`;
+  /** 轮询链（按槽分：防重入 + 卸载即失效，见 ./book-outline-chat/outline-poll-chain） */
+  const chain = useMemo(() => createOutlinePollChain(slot), [slot]);
   /** 最新会话镜像（异步回调防闭包旧值） */
   const latestRef = useRef({ turns, proposal });
   latestRef.current = { turns, proposal };
@@ -69,6 +74,9 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
   /** 应用 AI 回复（防重入；由轮询链/恢复路径调用）。迭代轮「只输出变动部分」协议：
    *  解析时带当前基准（占位回填 + 缺失字段继承基准），无变更时保持原策划案 */
   function applyReplyOnce(raw: string): void {
+    // 无论应用还是被拒，都清掉结果槽：waitAndStore 已把结果写回——不清的话，切分区再切回（重新挂载）
+    // 或第二条轮询链被拒之后，残留结果会被再应用一遍，对话里多出一条重复的 AI 回复
+    consumeResult(slot);
     if (!applyGuardRef.current) return;
     applyGuardRef.current = false;
     const prev = latestRef.current;
@@ -82,25 +90,26 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
     scrollBottom();
   }
 
-  /** 轮询链（页面冻结断点安全：server 任务继续跑，切回时 resume 重启） */
+  /** 轮询链（页面冻结断点安全：server 任务继续跑，切回时 resume 重启；在途时不重入） */
   function resumeOutlineTask(): void {
-    if (!taskPending(slot)) return;
-    setBusy(true);
-    void waitAndStore(slot)
-      .then((raw) => applyReplyOnce(raw))
-      .catch((err) => {
+    const started = chain.resume({
+      onReply: applyReplyOnce,
+      onFail: (err) => {
         setError(err instanceof Error ? err.message : '请求失败，请重试');
         // 失败回滚（巡检语义）：撤掉等待中的用户轮，草稿还原
         const prev = latestRef.current;
         commit({ turns: prev.turns.slice(0, -1), proposal: prev.proposal });
         setInput(lastSentRef.current);
         scrollBottom();
-      })
-      .finally(() => setBusy(false));
+      },
+      onSettled: () => setBusy(false),
+    });
+    if (started) setBusy(true);
   }
 
   // mount / 切回可见：消费已完成结果（上次切出期间完成的）+ 续跑 pending 轮询
   useEffect(() => {
+    chain.revive();
     const done = consumeResult(slot);
     if (done !== null) {
       applyGuardRef.current = true; // 首次恢复强制应用（guard 初始 false 会拦）
@@ -116,9 +125,12 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
       else resumeOutlineTask();
     };
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      chain.dispose(); // 卸载后在途链完成不再应用（结果留在槽里，下次挂载消费）
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [work.id]);
+  }, [work.id, chain]);
 
   function scrollBottom(): void {
     requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }));
@@ -130,17 +142,7 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
     setProposal(next.proposal);
   }
 
-  const system = bookPlannerSystem({
-    title: work.title,
-    genre: work.settings.subGenre || work.settings.genre,
-    settingsBits: [
-      work.settings.subGenre || work.settings.genre,
-      work.settings.coreConflict ? `核心矛盾：${work.settings.coreConflict}` : '',
-      work.settings.backgroundNote ? `背景：${work.settings.backgroundNote.slice(0, 80)}` : '',
-    ].filter(Boolean).join('；'),
-    chapterCount: 0,
-    chapterTail: '',
-  });
+  const system = buildPlannerSystem(work);
 
   async function send(rawText: string): Promise<void> {
     const text = rawText.trim();
@@ -235,8 +237,7 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
     }
   }
 
-  const stageText =
-    aiStage === 'cards' ? '建角色卡…' : aiStage === 'worldbook' ? '建世界书…' : aiStage === 'settings' ? '写入资料…' : '应用中…';
+  const stageText = applyStageText(aiStage);
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="book-outline-chat">
@@ -265,194 +266,25 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
             历史{history.length > 0 ? `(${history.length})` : ''}
           </button>
         </p>
-        {histOpen && (
-          <div className="mt-1.5 rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] p-2" data-testid="book-outline-hist-panel">
-            {/* 会话存档区（🆕 新对话的旧会话，可切换恢复） */}
-            <p className="px-1 text-[11px] font-medium text-[hsl(var(--fg))]">会话存档</p>
-            {archived.length === 0 ? (
-              <p className="px-1 pb-1 text-[11px] text-[hsl(var(--fg-muted))]">暂无——点「新对话」后旧对话自动存到这里</p>
-            ) : (
-              archived
-                .map((a, i) => (
-                  <div key={i} className="flex items-center gap-2 px-1 py-1 text-[11px]">
-                    <span className="min-w-0 flex-1 truncate text-[hsl(var(--fg-muted))]">
-                      {a.turns.filter((t) => t.role === 'user').length} 轮对话
-                      {a.proposal ? ` · 有策划案《${a.proposal.title}》` : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => restoreFromArchive(i)}
-                      data-testid={`arch-restore-${i}`}
-                      className="shrink-0 rounded-md border border-[hsl(var(--border-soft))] px-2 py-0.5 text-[hsl(var(--accent))]"
-                    >
-                      切换到此对话
-                    </button>
-                  </div>
-                ))
-                .reverse()
-            )}
-            {/* 应用记录区（策划案版本快照，可回滚资料） */}
-            <p className="mt-1.5 px-1 text-[11px] font-medium text-[hsl(var(--fg))]">应用记录（资料版本）</p>
-            {history.length === 0 ? (
-              <p className="px-1 text-[11px] text-[hsl(var(--fg-muted))]">还没有应用记录——确认策划案后这里会存档每个版本</p>
-            ) : (
-              history
-                .slice()
-                .reverse()
-                .map((v) => (
-                  <div key={v.at} className="flex items-center gap-2 px-1 py-1 text-[11px]">
-                    <span className="min-w-0 flex-1 truncate text-[hsl(var(--fg-muted))]">
-                      {new Date(v.at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })} ·{' '}
-                      {v.slice.chapterOutlines.length} 章 · {v.proposal.title}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void rollback(v)}
-                      className="shrink-0 rounded-md border border-[hsl(var(--border-soft))] px-2 py-0.5 text-[hsl(var(--accent))]"
-                    >
-                      恢复
-                    </button>
-                  </div>
-                ))
-            )}
-          </div>
-        )}
+        {histOpen && <HistoryPanel archived={archived} history={history} onRestore={restoreFromArchive} onRollback={rollback} />}
       </div>
 
       {/* 聊天流 */}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        <div className="m-pop flex flex-col gap-2">
-          {turns.map((t, i) => (
-            <div key={i} className={`${t.role === 'user' ? 'self-end' : 'self-start'} max-w-[88%]`}>
-              {t.interrupted ? (
-                <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs" data-testid="book-outline-interrupted">
-                  <p className="font-medium text-amber-700 dark:text-amber-400">📋 内容生成中断</p>
-                  <p className="mt-1 text-[11px] text-[hsl(var(--fg-muted))]">发送「继续」从断点接着写。</p>
-                  <details className="mt-1.5">
-                    <summary className="cursor-pointer text-[11px] text-[hsl(var(--fg-muted))]">查看原始内容</summary>
-                    <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded-lg bg-[hsl(var(--bg))] p-2 text-[11px]">{t.text.slice(0, 3000)}</pre>
-                  </details>
-                </div>
-              ) : (
-                <div
-                  className={`whitespace-pre-wrap rounded-2xl px-3 py-2 text-xs leading-5 ${
-                    t.role === 'user' ? 'bg-[hsl(var(--accent))] text-[hsl(var(--accent-fg))]' : 'bg-[hsl(var(--surface))]'
-                  }`}
-                >
-                  {t.text}
-                  {t.questions && t.questions.length > 0 && i === turns.length - 1 && !busy && (
-                    <PlannerQuestions questions={t.questions} busy={busy} onSend={(txt) => void send(txt)} />
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
-          {busy && (
-            <p className="self-start text-xs text-[hsl(var(--fg-muted))]">
-              <CircleHelp className="mr-1 inline h-3.5 w-3.5 animate-pulse" aria-hidden />
-              策划编辑思考中…
-            </p>
-          )}
-          {error && <p className="rounded-lg bg-[hsl(var(--danger))]/10 p-2 text-xs text-[hsl(var(--danger))]">{error}</p>}
-          {appliedMsg && (
-            <div className="space-y-1.5">
-              <p
-                className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2 text-xs text-emerald-600 dark:text-emerald-400"
-                data-testid="book-outline-applied"
-              >
-                {appliedMsg}
-              </p>
-              {onGoWrite && (
-                <button
-                  type="button"
-                  onClick={onGoWrite}
-                  data-testid="book-outline-go-write"
-                  className="h-9 w-full rounded-xl border border-emerald-500/50 bg-emerald-500/10 text-xs font-medium text-emerald-600 dark:text-emerald-400"
-                >
-                  📖 资料已就绪，去写第 1 章 →
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <ChatTranscript
+          turns={turns}
+          busy={busy}
+          error={error}
+          appliedMsg={appliedMsg}
+          onSend={(txt) => void send(txt)}
+          onGoWrite={onGoWrite}
+        />
 
         {/* 策划案卡：确认后一键应用到「资料」 */}
-        {proposal && !busy && (
-          <div className="mt-3 rounded-2xl border-2 border-[hsl(var(--accent))]/50 bg-[hsl(var(--surface))] p-3" data-testid="book-proposal-card">
-            <p className="text-sm font-semibold">策划案：{proposal.title}</p>
-            <p className="mt-0.5 text-[11px] text-[hsl(var(--fg-muted))]">
-              题材：{proposal.genre} · 角色 {proposal.extracted.characters.length} · 势力 {proposal.extracted.factions.length}
-              {(proposal.extracted.items?.length ?? 0) > 0 ? ` · 物品 ${proposal.extracted.items?.length}` : ''} ·{' '}
-              {(proposal.extracted.chapters ?? []).length} 章大纲
-            </p>
-            {/* 自由调整提示（用户反馈：大纲生成后可反复用自己的话沟通调整） */}
-            <p
-              data-testid="book-proposal-adjust-hint"
-              className="mt-2 rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-2.5 py-1.5 text-[11px] leading-4 text-[hsl(var(--fg-muted))]"
-            >
-              💬 满意前可以反复改：直接在下方输入框用自己的话说调整（例：「把第 3 章改成吵架」「加一个信物道具」），我只改对应部分。
-            </p>
-            <details className="mt-2">
-              <summary className="cursor-pointer text-[11px] text-[hsl(var(--fg-muted))]">查看策划案全文</summary>
-              <pre className="mt-1 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg bg-[hsl(var(--bg))] p-2 text-[11px] leading-4">
-                {JSON.stringify({ title: proposal.title, genre: proposal.genre, ...proposal.extracted }, null, 1).slice(0, 4000)}
-              </pre>
-            </details>
-            <button
-              type="button"
-              onClick={() => void apply(proposal)}
-              disabled={applying}
-              data-testid="book-proposal-apply"
-              className="mt-2 h-10 w-full rounded-xl bg-[hsl(var(--accent))] text-sm font-medium text-[hsl(var(--accent-fg))] disabled:opacity-40"
-            >
-              {applying ? stageText : '✅ 确认——一键生成到「资料」（含角色卡/世界书）'}
-            </button>
-          </div>
-        )}
+        {proposal && !busy && <ProposalCard proposal={proposal} applying={applying} stageText={stageText} onApply={apply} />}
       </div>
 
-      {/* 🎯 直接生成（跳过一切提问，AI 替你拍板所有未定项直接出完整策划案） */}
-      {!busy && (
-        <div className="shrink-0 px-4 pb-1">
-          <button
-            type="button"
-            onClick={() => void send('【直接生成】跳过提问，基于我已表达的想法直接拍板所有未定项，输出完整策划案。')}
-            data-testid="book-outline-fast"
-            className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-[hsl(var(--accent))]/40 bg-[hsl(var(--accent))]/5 text-xs text-[hsl(var(--accent))]"
-          >
-            <Wand2 className="h-3.5 w-3.5" aria-hidden />
-            直接生成策划案（不想被提问，AI 替你决定一切）
-          </button>
-        </div>
-      )}
-
-      {/* 输入行（无字数上限：支持直接粘贴整本书大纲/设定长文，可分次补充粘贴） */}
-      <div className="safe-bottom flex shrink-0 gap-2 border-t border-[hsl(var(--border-soft))] px-4 py-2">
-        <textarea
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void send(input);
-            }
-          }}
-          rows={2}
-          placeholder="这本书的任何想法（支持直接粘贴整本书大纲/设定长文，可分次补充）"
-          disabled={busy}
-          data-testid="book-outline-input"
-          className="max-h-32 min-h-[40px] min-w-0 flex-1 resize-y rounded-xl border border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] px-3 py-2 text-sm outline-none focus:border-[hsl(var(--accent))] disabled:opacity-50"
-        />
-        <button
-          type="button"
-          onClick={() => void send(input)}
-          disabled={busy || !input.trim()}
-          data-testid="book-outline-send"
-          className="h-10 shrink-0 rounded-xl bg-[hsl(var(--accent))] px-4 text-sm font-medium text-[hsl(var(--accent-fg))] disabled:opacity-40"
-        >
-          发送
-        </button>
-      </div>
+      <ChatComposer input={input} busy={busy} onInput={setInput} onSend={send} />
     </div>
   );
 }

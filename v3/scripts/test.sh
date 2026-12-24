@@ -10,4 +10,7 @@ source scripts/lib/test-env.sh
 echo "[test] 运行全部子包测试 ..."
 pnpm -r --if-present test
 
+echo "[test] 检查离线评测基线（不调用模型）..."
+bash scripts/checks/evaluation/run-eval.sh --selftest
+bash scripts/checks/evaluation/run-eval.sh
 echo "[test] 全部通过"

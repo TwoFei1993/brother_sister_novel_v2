@@ -14,6 +14,7 @@ import { HttpError, zodBody } from '../../middleware/validate';
 import { readJson } from '../../storage/store';
 import { dataDir } from '../core/paths';
 import { assertSafeId, worksDir, wrap } from '../works/works';
+import { MEDIA_FILE_RE } from './media/safe-path';
 
 const ZHIPU_URL = 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
 const QC_MODEL = 'glm-4.6v'; // 用户资源包适用型号（glm-4v-flash 已 429）
@@ -34,7 +35,10 @@ async function zhipuKey(): Promise<string> {
 }
 
 async function toDataUrl(workId: string, relPath: string): Promise<string> {
+  // 文件名白名单（与 images.ts 的 FILE_RE 同源）：反斜杠、..、非白名单扩展名一律 400——
+  // 原先 split('/').pop() 在 Windows 上对 `..\..\secrets.json` 原样放行并拼进路径
   const name = relPath.split('/').pop() ?? '';
+  if (!MEDIA_FILE_RE.test(name)) throw new HttpError(400, '非法的媒体路径');
   const sub = relPath.includes('/videos/') ? 'videos' : 'images';
   const file = join(worksDir(), workId, 'duanju', sub, name);
   const buf = await readFile(file);

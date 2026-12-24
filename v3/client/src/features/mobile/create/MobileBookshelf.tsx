@@ -1,3 +1,4 @@
+import StudioTools from '../../studio/StudioTools';
 /**
  * 移动创作书架（/m/create）：封面网格书架（微信读书式，反馈③）+ 新建入口
  *
@@ -181,6 +182,7 @@ export default function MobileBookshelf() {
           </button>
         </div>
       </header>
+      {!managing && <StudioTools mobile />}
 
       {works === null && <p className="py-16 text-center text-sm text-[hsl(var(--fg-muted))]">书架加载中…</p>}
       {works?.length === 0 && (

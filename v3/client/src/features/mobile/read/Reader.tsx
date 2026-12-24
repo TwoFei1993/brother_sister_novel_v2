@@ -6,46 +6,30 @@
  * - 进度：章内百分比随滚动实时更新；位置（章节+滚动比例）写 localStorage，进入自动续读并提示
  * - 听书：按作品配音表分声 + 失败自动重试/跳段（toast 提示，不中断）；顶栏随菜单/听书显隐
  * - 保留：划线评论（文本快照锚）、批注列表、按类型总结、跳章上架语义（只渲染上架版本）
+ * - 视图件在 ./reader/（顶栏 / 正文区 / 浮动层），本文件只留状态、听书与评论的编排
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { FileText, List } from 'lucide-react';
 
 import { deleteComment, listComments, upsertComment } from '../../../api/comments';
 import { getWork, listMessages } from '../../../api/works';
 import { useAuthStore } from '../../../stores/auth';
 import { uuid } from '../../../lib/uuid';
 import type { Comment, CommentType } from '@shared/comment';
-import type { Message } from '@shared/message';
 import type { Work } from '@shared/work';
 
-import { cycleSleepTimer, playerSetSpeed, setPlayerErrorSink, sleepRemainMs, useBookPlayer, type PlayerBook } from '../../../lib/tts/tts-player';
+import { playerSetSpeed, setPlayerErrorSink, useBookPlayer, type PlayerBook } from '../../../lib/tts/tts-player';
 import CatalogPanel from './CatalogPanel';
 import CommentSummary from './CommentSummary';
-import { CommentsSection, CommentSheet } from './CommentViews';
+import { CommentsSection, CommentSheet, canRemoveComment } from './CommentViews';
 import ReaderMenu, { loadFont, saveFont, type ReaderFont } from './ReaderMenu';
-import { HighlightedPara } from './ReaderParts';
 import { snapshotQuote } from './reading-pos';
 import { useReaderProgress } from './useReaderProgress';
-
-type ChapterMsg = Message & { chapter: NonNullable<Message['chapter']> };
-
-/** 已上架章节视图：章节元信息 + 上架版本正文 */
-interface PublishedChapter {
-  msg: ChapterMsg;
-  version: { id: string; name: string; content: string };
-  paras: string[];
-}
-
-const COMMENT_TYPES: readonly CommentType[] = ['改错', '添加', '感悟'];
-
-/** 阅读渲染清洗：剥离 markdown 加粗/斜体星号——AI 正文偶带 **裸标记**，
- * 桌面端走 markdown 渲染不裸露，移动端纯文本渲染需在段切分时统一剥离
- * （清洗后的 paras 同时供划线快照与 TTS 朗读，quote 匹配保持一致）。 */
-function stripMarkdownMarks(s: string): string {
-  return s.replace(/\*\*/g, '').replace(/\*/g, '');
-}
-
+import ReaderBody from './reader/ReaderBody';
+import ReaderOverlays from './reader/ReaderOverlays';
+import ReaderTopbar from './reader/ReaderTopbar';
+import { anchorParaElement, hitText, nearestParaIndex, tapEdgeZone } from './reader/reader-dom';
+import { COMMENT_TYPES, collectPublishedChapters, type PublishedChapter } from './reader/reader-model';
 
 export default function Reader() {
   const { id } = useParams<{ id: string }>();
@@ -91,16 +75,7 @@ export default function Reader() {
       .then(([w, page, cs]) => {
         setWork(w);
         setComments(cs);
-        const published: PublishedChapter[] = [];
-        for (const m of page.messages) {
-          const chapter = m.chapter;
-          if (chapter === undefined || chapter.publishedVersionId == null) continue;
-          const version = m.swipes.find((v) => v.id === chapter.publishedVersionId);
-          if (!version) continue;
-          published.push({ msg: m as ChapterMsg, version, paras: version.content.split('\n').filter((p) => p.trim() !== '').map(stripMarkdownMarks) });
-        }
-        published.sort((a, b) => a.msg.chapter.index - b.msg.chapter.index);
-        setChapters(published);
+        setChapters(collectPublishedChapters(page.messages));
       })
       .catch(() => setLoadError(true));
   }, [id]);
@@ -131,20 +106,6 @@ export default function Reader() {
   );
   const activeComments = chapterComments.filter((c) => c.versionId === chapter?.version.id);
 
-  /** 点击点是否落在文字上（caret 命中文本节点）；段落间空白/页边返回 false */
-  function hitText(x: number, y: number): boolean {
-    const d = document as Document & {
-      caretRangeFromPoint?: (x: number, y: number) => Range | null;
-      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node } | null;
-    };
-    if (d.caretRangeFromPoint) {
-      const r = d.caretRangeFromPoint(x, y);
-      return !!r && r.startContainer.nodeType === Node.TEXT_NODE;
-    }
-    const pos = d.caretPositionFromPoint?.(x, y);
-    return !!pos && pos.offsetNode.nodeType === Node.TEXT_NODE;
-  }
-
   /** 点击行为（反馈⑥防误点）：点文字=从该段开始听书；点段落间空白=呼出/收起菜单；区域外保留左右 1/3 翻章 */
   function handleReaderTap(e: React.MouseEvent<HTMLDivElement>): void {
     if (pending) return;
@@ -153,17 +114,7 @@ export default function Reader() {
     const article = articleRef.current;
     if (article && article.contains(e.target as Node)) {
       if (hitText(e.clientX, e.clientY)) {
-        const paras = Array.from(article.querySelectorAll<HTMLElement>('[data-para-index]'));
-        let best = -1;
-        let bestDist = Infinity;
-        for (const el of paras) {
-          const r = el.getBoundingClientRect();
-          const d = Math.abs(e.clientY - (r.top + r.height / 2));
-          if (d < bestDist) {
-            bestDist = d;
-            best = Number(el.dataset.paraIndex);
-          }
-        }
+        const best = nearestParaIndex(article, e.clientY);
         if (best >= 0) {
           void tts.playFrom(best);
           return;
@@ -174,10 +125,8 @@ export default function Reader() {
       return;
     }
     // 非正文区域：左右 1/3 翻章
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    if (x < rect.width / 3) jumpTo(chapterIdx - 1);
-    else if (x > (rect.width * 2) / 3) jumpTo(chapterIdx + 1);
+    const dir = tapEdgeZone(e.currentTarget.getBoundingClientRect(), e.clientX);
+    if (dir !== 0) jumpTo(chapterIdx + dir);
   }
 
   /** 划线提交：在选区所在段落上取快照锚 */
@@ -187,21 +136,18 @@ export default function Reader() {
     if (!sel || sel.isCollapsed || !sel.rangeCount) return;
     const text = sel.toString().trim();
     if (text.length < 2) return;
-    const anchor = sel.anchorNode;
-    const paras = document.querySelectorAll<HTMLElement>('[data-para-index]');
-    for (const el of paras) {
-      if (el.contains(anchor)) {
-        const paraIndex = Number(el.dataset.paraIndex);
-        const paraText = chapter.paras[paraIndex] ?? '';
-        const start = paraText.indexOf(text);
-        setPending({
-          paraIndex,
-          quote: start >= 0 ? snapshotQuote(paraText, start, start + text.length) : text.slice(0, 60),
-          raw: text,
-        });
-        sel.removeAllRanges();
-        return;
-      }
+    const el = anchorParaElement(sel.anchorNode);
+    if (el) {
+      const paraIndex = Number(el.dataset.paraIndex);
+      const paraText = chapter.paras[paraIndex] ?? '';
+      const start = paraText.indexOf(text);
+      setPending({
+        paraIndex,
+        quote: start >= 0 ? snapshotQuote(paraText, start, start + text.length) : text.slice(0, 60),
+        raw: text,
+      });
+      sel.removeAllRanges();
+      return;
     }
     sel.removeAllRanges();
   }
@@ -263,166 +209,53 @@ export default function Reader() {
   return (
     <div className="mx-auto max-w-2xl pb-6" data-testid="reader">
       {/* 顶栏（菜单开启时显示；沉浸阅读时隐藏） */}
-      <header
-        className={`safe-top sticky top-0 z-10 flex items-center gap-2 border-b border-[hsl(var(--border-soft))] bg-[hsl(var(--surface))] px-3 py-2 transition-opacity ${
-          menuOpen || ttsIdx >= 0 ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-        data-testid="reader-topbar"
-      >
-        <button type="button" onClick={() => history.back()} className="text-sm" aria-label="返回书架">
-          ←
-        </button>
-        <h1 className="m-serif min-w-0 flex-1 truncate text-sm font-semibold">{work.title}</h1>
-        <button
-          type="button"
-          onClick={() => setCatalogOpen(true)}
-          data-testid="catalog-open-btn"
-          className="flex h-8 items-center gap-1.5 rounded-lg border border-[hsl(var(--border-soft))] px-2.5 text-xs"
-        >
-          <List className="h-4 w-4" aria-hidden />
-          目录
-        </button>
-        <button
-          type="button"
-          onClick={() => setSummaryOpen(true)}
-          data-testid="summary-open-btn"
-          className="flex h-8 items-center gap-1.5 rounded-lg border border-[hsl(var(--border-soft))] px-2.5 text-xs"
-        >
-          <FileText className="h-4 w-4" aria-hidden />
-          总结{comments.length > 0 && ` (${comments.length})`}
-        </button>
-        <button
-          type="button"
-          onClick={() => void toggleTts()}
-          data-testid="tts-toggle-btn"
-          className="flex h-8 items-center gap-1.5 rounded-lg border border-[hsl(var(--border-soft))] px-2.5 text-xs"
-        >
-          {tts.playing ? '⏸ 暂停' : tts.paused ? '▶ 继续' : ttsIdx >= 0 ? '⏹ 停止' : '🔊 听本章'}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            const min = cycleSleepTimer();
-            window.alert(min > 0 ? `定时停止：${min} 分钟后自动暂停` : '定时停止已关闭');
-          }}
-          data-testid="tts-sleep-btn"
-          title="定时停止：到点自动暂停（循环挡位 15/30/45/60 分钟，关=不定时）"
-          className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs ${
-            sleepRemainMs() !== null
-              ? 'border-[hsl(var(--accent))]/50 text-[hsl(var(--accent))]'
-              : 'border-[hsl(var(--border-soft))] text-[hsl(var(--fg-muted))]'
-          }`}
-        >
-          ⏲{sleepRemainMs() !== null ? `${Math.ceil((sleepRemainMs() ?? 0) / 60000)}分` : '定时'}
-        </button>
-      </header>
+      <ReaderTopbar
+        title={work.title}
+        commentCount={comments.length}
+        menuOpen={menuOpen}
+        ttsIdx={ttsIdx}
+        playing={tts.playing}
+        paused={tts.paused}
+        onOpenCatalog={() => setCatalogOpen(true)}
+        onOpenSummary={() => setSummaryOpen(true)}
+        onToggleTts={() => void toggleTts()}
+      />
 
       {/* 正文（点击分区 + 划线）；章节 chips 仅多章时渲染（单章孤立悬浮无意义） */}
-      <div className="m-reader-body" onMouseUp={handleSelection} onClick={handleReaderTap} data-testid="reader-body">
-        {chapters.length > 1 && (
-        <div className="scrollbar-none flex gap-1.5 overflow-x-auto px-4 pt-3">
-          {chapters.map((c, i) => (
-            <button
-              key={c.msg.id}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                jumpTo(i);
-              }}
-              className={`h-7 shrink-0 rounded-full border px-3 text-xs ${
-                i === chapterIdx
-                  ? 'border-[hsl(var(--accent))] bg-[hsl(var(--accent))]/10 text-[hsl(var(--accent))]'
-                  : 'border-[hsl(var(--border-soft))] text-[hsl(var(--fg-muted))]'
-              }`}
-            >
-              {c.msg.chapter.index}
-            </button>
-          ))}
-        </div>
-        )}
+      <ReaderBody
+        chapters={chapters}
+        chapterIdx={chapterIdx}
+        chapter={chapter}
+        activeComments={activeComments}
+        font={font}
+        articleRef={articleRef}
+        onJump={jumpTo}
+        onTap={handleReaderTap}
+        onSelection={handleSelection}
+      />
 
-        {chapter && (
-          <article
-            className="bg-[hsl(var(--bg))] px-5 pb-6"
-            ref={articleRef}
-            style={{ fontSize: font.size, lineHeight: font.lineHeight }}
-          >
-            <div className="m-reader-ornament pt-6">
-              <span className="m-serif">第 {chapter.msg.chapter.index} 章</span>
-            </div>
-            <h2 className="m-serif py-3 text-center text-xl font-semibold tracking-wide">
-              {chapter.msg.chapter.title || '未命名'}
-            </h2>
-            <div className="m-reader-ornament pb-3">
-              <span>❦</span>
-            </div>
-            {chapter.paras.map((para, i) => (
-              <p key={i} data-para-index={i} className="py-2">
-                <HighlightedPara para={para} comments={activeComments.filter((c) => c.paraIndex === i)} />
-              </p>
-            ))}
-          </article>
-        )}
-      </div>
-
-      {/* 操作引导（首次无记录时） */}
-      {hintOpen && !resumeTip && (
-        <div
-          className="m-fade fixed left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-center text-xs leading-5 text-white"
-          data-testid="reader-hint"
-        >
-          点正文任意位置即从该处开始听书 · 右下角 ☰ 呼出菜单 · 选中文字可划线评论
-        </div>
-      )}
-
-      {/* 右下角浮动菜单按钮（沉浸阅读时菜单/设置的唯一入口） */}
-      <button
-        type="button"
-        onClick={() => setMenuOpen((v) => !v)}
-        data-testid="reader-menu-fab"
-        aria-label={menuOpen ? '关闭菜单' : '打开菜单'}
-        className="fixed bottom-6 right-4 z-50 flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-lg text-white shadow-lg backdrop-blur-sm active:scale-95"
-      >
-        {menuOpen ? '✕' : '☰'}
-      </button>
-
-      {/* 听书提示 toast（合成失败跳段/停止等非阻塞消息） */}
-      {toast && !resumeTip && (
-        <div className="m-fade fixed left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-xs text-white" data-testid="reader-tts-toast">
-          {toast}
-        </div>
-      )}
-
-      {/* 听书进行中/暂停提示（暂停态带彻底停止入口） */}
-      {ttsIdx >= 0 && tts.playing && (
-        <div className="fixed left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-xs text-white" data-testid="tts-playing-tip">
-          🔊 正在朗读第 {ttsIdx + 1}/{chapter?.paras.length ?? 0} 段
-        </div>
-      )}
-      {ttsIdx >= 0 && tts.paused && (
-        <div className="fixed left-1/2 top-16 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/70 px-4 py-1.5 text-xs text-white" data-testid="tts-paused-tip">
-          ⏸ 已暂停 第 {ttsIdx + 1} 段 · 再点该段继续
-          <button
-            type="button"
-            onClick={() => tts.stop()}
-            data-testid="tts-stop-btn"
-            className="rounded-full bg-white/15 px-2 py-0.5 text-[11px]"
-          >
-            ⏹ 停止
-          </button>
-        </div>
-      )}
-
-      {/* 续读提示 */}
-      {resumeTip && (
-        <div className="fixed left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-black/70 px-4 py-1.5 text-xs text-white" data-testid="resume-tip">
-          {resumeTip}
-        </div>
-      )}
+      {/* 操作引导 / 右下角菜单按钮 / 听书 toast 与播放提示 / 续读提示 */}
+      <ReaderOverlays
+        hintOpen={hintOpen}
+        resumeTip={resumeTip}
+        toast={toast}
+        menuOpen={menuOpen}
+        ttsIdx={ttsIdx}
+        playing={tts.playing}
+        paused={tts.paused}
+        paraTotal={chapter?.paras.length ?? 0}
+        onToggleMenu={() => setMenuOpen((v) => !v)}
+        onStop={tts.stop}
+      />
 
       {/* 本章批注 + 划线评论浮层 */}
       {chapter && (
-        <CommentsSection comments={chapterComments} versionId={chapter.version.id} onRemove={(cid) => void removeComment(cid)} />
+        <CommentsSection
+          comments={chapterComments}
+          versionId={chapter.version.id}
+          onRemove={(cid) => void removeComment(cid)}
+          canRemove={(c) => canRemoveComment(c, useAuthStore.getState().user)}
+        />
       )}
       {pending && (
         <CommentSheet

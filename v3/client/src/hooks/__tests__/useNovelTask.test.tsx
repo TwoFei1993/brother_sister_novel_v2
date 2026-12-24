@@ -128,7 +128,8 @@ beforeEach(() => {
   storedVisible = null;
   bufferAtMessagesFetch = null;
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  // 当前打开的书 = w1：终态同步/运行中回填写 store 前校验「当前 store 就是目标书」（切书守卫）
+  useWorkStore.setState({ work: workFixture(), messages: [] });
   useSettingsStore.getState().setLlmPrefs({ source: 'openai', model: 'gpt-4o' });
   stubTaskRoute();
 });
@@ -143,7 +144,7 @@ afterEach(async () => {
   roots.length = 0;
   document.body.innerHTML = '';
   useGenerationStore.setState({ slots: {} });
-  useWorkStore.setState({ messages: [] });
+  useWorkStore.setState({ work: null, messages: [] });
 });
 
 describe('useNovelTask（提交 + 增量轮询 + 回流 + 终态同步）', () => {
@@ -160,7 +161,24 @@ describe('useNovelTask（提交 + 增量轮询 + 回流 + 终态同步）', () =
     expect(slot.error).toEqual({ code: 'GEN_BUSY', message: '该书已有生成任务进行中' });
     expect(slot.streaming).toBe(false);
     expect(calls.filter((c) => c.path.startsWith('/api/llm/tasks/t1'))).toHaveLength(0);
-    expect(localStorage.getItem('novel-gen-w1')).toBeNull(); // 提交失败清恢复锚点
+    expect(localStorage.getItem('novel-gen-w1')).toBeNull(); // 提交失败不动恢复锚点（事前本就没有）
+  });
+
+  it('409 提交失败不清别的任务的恢复锚点（409=该书已有任务在跑，锚点正是它的）', async () => {
+    // 此前：客户端判不可达后锚点保留、用户停止后离开——半成品在、任务仍在服务端跑
+    localStorage.setItem('novel-gen-w1', 't1');
+    useGenerationStore.getState().start('w1', 'm-old', '写到一半');
+    useGenerationStore.getState().fail('w1', null, true); // 用户停止态：恢复循环不接管槽
+    pollScript = [{ status: 'running', progressLen: 3, progressText: '', done: 0, chapterTotal: 1, phase: 'generating', chapterIndex: 1 }];
+    submitStatus = 409;
+    await renderHook();
+    let outcome: Awaited<ReturnType<NonNullable<typeof latest>['submitAndWait']>> | null = null;
+    await act(async () => {
+      outcome = await latest!.submitAndWait({ work: workFixture(), mode: 'chapter', directive: '写下一章' });
+    });
+    expect(outcome!.failed).toBe(true);
+    expect(getGenSlot('w1')?.error).toEqual({ code: 'GEN_BUSY', message: '该书已有生成任务进行中' });
+    expect(localStorage.getItem('novel-gen-w1')).toBe('t1'); // 回页仍可恢复在跑的那个任务
   });
 
   it('增量回流：progressText 依次 appendChunk（打字机序列正确），since 逐拍推进', async () => {

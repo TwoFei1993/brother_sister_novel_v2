@@ -1,3 +1,5 @@
+import {SyncPanel} from '../serial/SyncPanel';
+import QualityPanel from './QualityPanel';
 import { chapterRange } from '@shared/hooks/chapter-length';
 import { useState } from 'react';
 import { apiFetch } from '../../../api/client';
@@ -42,6 +44,10 @@ export default function ChapterReview({ chapter, target, onAppend }: Props) {
   const index = chapter.swipes.reduce((last, v, i) => v.name.startsWith('润色候选') ? i : last, -1);
   const candidate = chapter.swipes[index];
   return <>
+    {version?.revisedFrom&&<SyncPanel source={chapter}/>}
+    <QualityPanel chapter={chapter} target={target}/>
+    {!pending && version?.generator && review?.status!=='accepted' && <button type="button" className="rounded border px-2 py-1 text-xs" disabled={saving} onClick={()=>void accept()}>确认采纳此稿</button>}
+    {!pending && error && <p role="alert">{error}</p>}
     {pending && <details open className="my-2 rounded border border-amber-500/50 p-3 text-sm" data-testid="chapter-pending">
       <summary>第{chapter.chapter?.index}章待核对，已暂停新章</summary>
       <ul className="list-disc pl-5">{review?.issues.map((reason,i)=><li key={i}>{reason}</li>)}</ul>

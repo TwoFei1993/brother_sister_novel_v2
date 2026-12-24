@@ -46,6 +46,8 @@ export interface ChainState {
   chapterText: string;
   /** 末次上游错误（章失败 reason 素材） */
   lastError: string;
+  inputChars?:number;
+  elapsed?:number;
   reviewContext?: string;
   interrupted?: string;
 }

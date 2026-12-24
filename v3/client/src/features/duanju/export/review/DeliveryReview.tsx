@@ -1,3 +1,4 @@
+import { dialogWindows } from '@shared/duanju/dialog';
 import { useState } from 'react';
 import type { DuanjuProject } from '@shared/duanju';
 import { deliveryStamp, scriptIssues, visualIssues } from '@shared/duanju/delivery';
@@ -61,6 +62,17 @@ function Checklist({ project, episodeId, workId, stamp }: Props & { stamp: strin
       return <section key={shot.id} className="mt-4 space-y-1 border-t border-[hsl(var(--border-soft))] pt-3 text-xs leading-5">
         <strong>镜 {shot.index} · {shot.durationSec ?? '未标'} 秒</strong>
         {index > 0 && <p>上一镜结束时　{shots[index-1].endState || shots[index-1].actionEnd}</p>}
+        {index > 0 && <div className="flex gap-2">
+          {[shots[index-1],shot].map((item,i) => {
+            const frame = item.frames?.find(f=>f.index === (i ? 1 : 4));
+            return <figure key={item.id} className="min-w-0 flex-1">
+              <figcaption>{i ? '本镜起幅' : '前镜落幅'} · {item.characterIds.map(id=>project.characters.find(c=>c.id===id)?.name).filter(Boolean).join('、')}</figcaption>
+              {frame ? <img loading="lazy" className="max-h-44 w-full object-contain" alt={i?'本镜首帧':'前镜尾帧'} src={duanjuFileUrl(workId,frame.image.path)}/> : '无独立参考帧，请对照视频'}
+            </figure>;
+          })}
+        </div>}
+        {dialogWindows(shot.dialog,shot.speaker || '',shot.durationSec ?? 5).map(c=>
+          <p key={c.start}>核对口型 {c.start.toFixed(2)}–{c.end.toFixed(2)} 秒 · {c.name || '核对说话人'}　{c.line}</p>)}
         <p>{shot.actionStart} → {shot.actionEnd}</p>
         <p>落幅　{shot.endState || '待补充'}</p>
         <p>{shot.speaker || '对白'}　{shot.dialog || '无'}　声音　{shot.sound || '未标注'}</p>

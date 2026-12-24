@@ -145,10 +145,14 @@ export async function scanAndAssemble(
   expansionGoal?: number,
   persistSummary = true,
 ): Promise<FittedPrompt> {
+  const planText=work.settings.chapterOutlines?.find(c=>c.index===chapterNumber)?.plot;
+  const query=[tail.text,planText].filter(Boolean).join('\n');
   const scan = scanWorldInfo({
+    retrieval:{query:query+'\n'+(messages.at(-1)?.content.slice(-500)??''),
+      budget:Math.max(1200,Math.min(12000,Math.floor((prefs.maxContext??65536)*0.15)))},
     books: assets.worldbooks,
     // 扫描池 = 本轮注入文本（最新，必扫）+ 历史消息（最近的在前，与酒馆扫描深度语义一致）
-    chatTexts: [tail.text, ...[...messages].reverse().map((m) => m.content)].filter(Boolean),
+    chatTexts: [query, ...[...messages].reverse().map((m) => m.content)].filter(Boolean),
     settings: SCAN_SETTINGS,
     macroEnv: env,
   });

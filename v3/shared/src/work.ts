@@ -5,6 +5,7 @@
  * 体系/势力/矛盾/基调/文风/章数/粘贴大纲），新增 authorNote/noteDepth（作者注释深度注入）。
  * Work 为内部格式：strict 严格校验。
  */
+import {policySchema} from './manuscript/policy';
 import { z } from 'zod';
 
 // ---------- 旧站枚举（原样移植，中文字面量直接作值） ----------
@@ -313,6 +314,9 @@ export const NovelSettingsSchema = z.strictObject({
   /** 分卷大纲（卷规划层，与章细纲分层）：生成第 N 章时按 startChapter 定位所属卷注入本卷主线；缺省视为无 */
   volumeOutlines: z.array(VolumeOutlineItemSchema).optional(),
   /** 人物状态卡（自动记忆）：AI 每 N 章抽取的动态事实（位置/伤势/持有物/关系），随【作品设定】注入；作者可编辑=最终事实源 */
+  pinnedState:z.string().optional(),
+  writingPolicy:policySchema.optional(),
+  memoryEveryChapter: z.boolean().optional(),
   characterState: z.string().optional(),
   /** 伏笔登记（自动抽取+人工维护）：plantedAt=埋设章号，resolved=已回收；未回收项注入上下文提醒 */
   foreshadows: z
@@ -321,6 +325,7 @@ export const NovelSettingsSchema = z.strictObject({
         id: z.string(),
         desc: z.string(),
         plantedAt: z.number().int(),
+        dueAt: z.number().int().positive().optional(),
         resolved: z.boolean().optional(),
       }),
     )
@@ -400,7 +405,20 @@ export const AssetBindingSchema = z.strictObject({
 });
 export type AssetBinding = z.infer<typeof AssetBindingSchema>;
 
+import {verifiedSchema} from './manuscript/extraction/schema';
+export const MemorySnapshotSchema = z.strictObject({
+  candidates:z.array(verifiedSchema).max(8).optional(),
+  rebuilt:z.boolean().optional(),
+  chapter: z.number().int().positive(),
+  fingerprint: z.string(),
+  characterState: z.string(),
+  event: z.string(),
+  foreshadows: NovelSettingsSchema.shape.foreshadows,
+});
+export type MemorySnapshot = z.infer<typeof MemorySnapshotSchema>;
+
 export const WorkSchema = z.strictObject({
+  memoryHistory: z.array(MemorySnapshotSchema).max(32).optional(),
   id: z.string().min(1),
   /** 乐观版本号：每次写入 +1，PATCH 不匹配返回 409 */
   revision: z.number().int().nonnegative(),

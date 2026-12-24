@@ -18,7 +18,6 @@ import { OPTION_CLS } from '../../components/ui-select';
 import FieldHint from '../../components/FieldHint';
 import {
     defaultNovelSettings,
-    FANDOM_TYPE_LABELS,
     type FandomType,
     type FormatType,
     type StoryTone,
@@ -29,6 +28,7 @@ import { DEFAULT_TARGET_EPISODES } from '@shared/duanju';
 import type { PresetPromptOverrides } from '@shared/engine/prompt/preset-overrides';
 import { GENRE_OPTIONS, type Genre } from './genres';
 import NewWorkOptions from './NewWorkOptions';
+import FandomFields from './FandomFields';
 import NewWorkPresetGroups from '../workbench/preset/NewWorkPresetGroups';
 import {
   BindingSelector, EMPTY_BINDINGS, EMPTY_OPTIONS,
@@ -36,6 +36,7 @@ import {
 } from './BindingFields';
 
 interface NewWorkDialogProps {
+  initialMode?: WorkMode;
   onClose: () => void;
 }
 
@@ -48,10 +49,10 @@ const MODE_CHOICES: ReadonlyArray<{ value: WorkMode; label: string; hint: string
 /** 短剧画风选项（共识「六、默认值」：默认动漫风，创建后可改） */
 const STYLE_OPTIONS = ['动漫风', '3D 卡通', '写实', '国漫', '水墨'] as const;
 
-export default function NewWorkDialog({ onClose }: NewWorkDialogProps) {
+export default function NewWorkDialog({ onClose, initialMode }: NewWorkDialogProps) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
-  const [mode, setMode] = useState<WorkMode>('novel');
+  const [mode, setMode] = useState<WorkMode>(initialMode ?? 'novel');
   const [genre, setGenre] = useState<Genre>(GENRE_OPTIONS[0].value);
   // 写作风格（M1 Task 4）：随 settings 下发，与设置抽屉 StylePresetSection 的风格选择同枚举
   const [writingStyle, setWritingStyle] = useState<WritingStyle>('default');
@@ -143,7 +144,7 @@ export default function NewWorkDialog({ onClose }: NewWorkDialogProps) {
           worldbookIds: bindings.worldbookIds,
         });
       }
-      navigate(`/work/${work.id}`);
+      navigate((initialMode ? '/m' : '') + '/work/' + work.id);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '创建失败，请重试');
       setSubmitting(false);
@@ -240,55 +241,18 @@ export default function NewWorkDialog({ onClose }: NewWorkDialogProps) {
           />
         )}
 
-        {/* 同人信息（题材=同人衍生时显示；用户需求 2026-11-22：软件理解「同人」） */}
+        {/* 同人信息（题材=同人衍生时显示）：与手机端建书共用 FandomFields */}
         {mode !== 'duanju' && genre === 'fanfic' && (
-          <div className="mb-4 rounded-lg border border-[hsl(var(--border-soft))] p-3" data-testid="new-work-fanfic">
-            <p className="mb-2 text-xs text-[hsl(var(--fg-muted))]">
-              同人创作：原著信息会注入每次生成（忠于原著、禁止 OOC）。详细设定可后续录入世界书/角色卡。
-            </p>
-            <label className="mb-2 block">
-              <span className="mb-1 block text-xs text-[hsl(var(--fg-muted))]">原著名称</span>
-              <input
-                value={fandomSource}
-                onChange={(e) => setFandomSource(e.target.value)}
-                placeholder="如：某小说 / 某影视 / 某动漫"
-                aria-label="原著名称"
-                data-testid="new-work-fandom-source"
-                maxLength={100}
-                className="h-10 w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 text-sm outline-none focus:border-[hsl(var(--accent))]"
-              />
-            </label>
-            <label className="mb-2 block">
-              <span className="mb-1 block text-xs text-[hsl(var(--fg-muted))]">衍生类型</span>
-              <select
-                value={fandomType}
-                onChange={(e) => setFandomType(e.target.value as FandomType | '')}
-                aria-label="衍生类型"
-                data-testid="new-work-fandom-type"
-                className={selectClass}
-              >
-                <option value="">未指定</option>
-                {Object.entries(FANDOM_TYPE_LABELS).map(([v, label]) => (
-                  <option key={v} value={v} className={OPTION_CLS}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-xs text-[hsl(var(--fg-muted))]">同人要点（CP / 时间线 / 注意事项，可留空后补）</span>
-              <textarea
-                value={fandomNotes}
-                onChange={(e) => setFandomNotes(e.target.value)}
-                placeholder="如：兄妹主线不变；时间线承接原作大结局"
-                aria-label="同人要点"
-                data-testid="new-work-fandom-notes"
-                rows={2}
-                maxLength={2000}
-                className="w-full rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-3 py-2 text-sm outline-none placeholder:text-[hsl(var(--fg-muted))] focus:border-[hsl(var(--accent))]"
-              />
-            </label>
-          </div>
+          <FandomFields
+            source={fandomSource}
+            type={fandomType}
+            notes={fandomNotes}
+            onSourceChange={setFandomSource}
+            onTypeChange={setFandomType}
+            onNotesChange={setFandomNotes}
+            selectClass={selectClass}
+            optionClass={OPTION_CLS}
+          />
         )}
 
         {mode === 'duanju' && (

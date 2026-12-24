@@ -34,6 +34,10 @@ interface WorkState {
   prependOlder: (older: Message[]) => void;
   /** 生成入库/本地构造后的同步：同 id 替换，新消息追加尾部 */
   upsertLocal: (message: Message) => void;
+  /** 切书安全的入库：异步流程（润色 / 改名回滚 / 上架同步 / 接着写…）完成时，store 里仍是这本书才写。
+   *  upsertLocal 找不到 id 会追加到末尾——期间切了书，旧书的消息会被追加进新书的列表与上下文。
+   *  返回是否真的写了（false=期间切了书），调用方可据此跳过随后的 UI 动作 */
+  upsertLocalFor: (workId: string, message: Message) => boolean;
   /** 切换某条消息的 swipe 候选：本地即改 + PATCH 持久化（失败回滚） */
   updateSwipe: (messageId: string, swipeId: number) => Promise<void>;
   /** 删除单条消息（D3）：乐观移除 + DELETE 持久化 + 回拉全量 Work 同步 stats；
@@ -59,13 +63,19 @@ function mergeById(base: Message[], incoming: Message[]): Message[] {
   return [...base, ...incoming.filter((m) => !seen.has(m.id))];
 }
 
+/** loadWork 请求序号（模块级，与 duanju store 的 loadSeq 同款）：快速切书时旧响应后到不得覆盖新书 */
+let loadSeq = 0;
+
 export const useWorkStore = create<WorkState>()((set, get) => ({
   ...INITIAL,
 
   loadWork: async (id) => {
+    const seq = ++loadSeq;
     set({ ...INITIAL, loading: true });
     try {
       const [work, page] = await Promise.all([getWork(id), listMessages(id, { tail: TAIL_SIZE })]);
+      // 已被更新的 loadWork 取代（URL 是 B、A 的响应后到）：丢弃，否则后续生成会写到 A
+      if (seq !== loadSeq) return;
       set({
         work,
         messages: page.messages,
@@ -74,6 +84,7 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
         loadError: false,
       });
     } catch {
+      if (seq !== loadSeq) return; // 旧请求的失败不得把新书的成功覆盖成 loadError
       set({ loading: false, loadError: true });
     }
   },
@@ -84,12 +95,15 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
     set({ loadingOlder: true });
     try {
       const page = await listMessages(work.id, { before: messages[0].id, limit: TAIL_SIZE });
+      if (get().work?.id !== work.id) return;
       set((s) => ({
         messages: mergeById(page.messages, s.messages), // 旧窗口在前，新窗口接尾
         hasMore: page.hasMore ?? false,
         loadingOlder: false,
       }));
     } catch {
+      // 期间切了书：迟到的失败不得清掉新书的 loadingOlder（否则新书的翻页可被重复触发）
+      if (get().work?.id !== work.id) return;
       set({ loadingOlder: false }); // 翻页失败静默保留当前窗口，可再次触发
     }
   },
@@ -104,6 +118,12 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
       next[idx] = message;
       return { messages: next };
     }),
+
+  upsertLocalFor: (workId, message) => {
+    if (get().work?.id !== workId) return false; // 期间切了书：旧书的消息不进新书
+    get().upsertLocal(message);
+    return true;
+  },
 
   updateSwipe: async (messageId, swipeId) => {
     const { work, messages } = get();
@@ -125,7 +145,11 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
   },
 
   setWork: (work) => set({ work }),
-  reset: () => set({ ...INITIAL }),
+  // 离开书页 reset 时也作废在途的 loadWork（否则响应回来会把刚离开的书重新装进 store）
+  reset: () => {
+    loadSeq++;
+    set({ ...INITIAL });
+  },
 
   removeMessage: async (messageId) => {
     const { work, messages } = get();
@@ -134,13 +158,17 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
     if (!target) return false;
     // 乐观移除：章节计数（h1）与气泡流立即反映删除
     set((s) => ({ messages: s.messages.filter((m) => m.id !== messageId) }));
+    // 删除期间用户可能已切到另一本书：回拉的 Work / 回插的消息都不得进新书（同 loadOlder 的守卫）
+    const stillSame = (): boolean => get().work?.id === work.id;
     try {
       await deleteMessageApi(work.id, messageId);
       // stats 快照随服务端重算（updateWorkStats），回拉全量保持 h1/书架口径一致
-      set({ work: await getWork(work.id) });
+      const fresh = await getWork(work.id);
+      if (stillSame()) set({ work: fresh });
       return true;
     } catch (err) {
       console.warn('[workStore] 删除消息持久化失败，已回滚', err);
+      if (!stillSame()) return false;
       // 按 createdAt 序回插原位（窗口消息即按时间序），不破坏消息流顺序
       set((s) => {
         const next = [...s.messages];

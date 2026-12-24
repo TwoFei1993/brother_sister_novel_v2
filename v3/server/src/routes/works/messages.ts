@@ -16,10 +16,13 @@ import { Router } from 'express';
 
 import { HttpError, zodBody } from '../../middleware/validate';
 import { withWorkLock } from '../../middleware/writer';
-import { appendLine, readAll, readWindow, rewriteAll } from '../../storage/jsonl';
-import { AcceptChapterSchema, MessageSchema, type Message } from '@shared/message';
+import { appendLine, readAll, readWindow, rewriteAll, sliceWindow } from '../../storage/jsonl';
+import { reviseChapter } from '@shared/hooks/chapter-check';
+import { MAX_SWIPES } from '@shared/hooks/generation-flow';
+import { SyncParagraphSchema, AcceptChapterSchema, MessageSchema, type Message } from '@shared/message';
 import type { WorkStats } from '@shared/work';
 import { assertSafeId, readWork, updateWorkStats, wrap, worksDir } from './works';
+import { isPublished } from './reader-view';
 
 /** 作品消息文件（与 works.ts 同一布局：data/works/<id>/messages.jsonl，§4.1；复用同一解析杜绝 cwd 漂移）。
  *  server 端生成编排（services/novel-gen）读上下文复用同一布局，导出共用。 */
@@ -42,7 +45,9 @@ function parsePositive(raw: unknown, fallback: number): number {
 export const listMessages: RequestHandler = async (req, res) => {
   const id = req.params.id;
   assertSafeId(id);
-  await readWork(id); // 作品不存在 → 404
+  const work = await readWork(id); // 作品不存在 → 404
+  // 读者访问未上架作品 → 404（与作品详情、评论同一口径；原先回 200 空列表，虽不泄露但口径不一）
+  if (req.auth?.role === 'reader' && !isPublished(work)) throw new HttpError(404, '作品不存在');
 
   // 三选一：since 优先 > before > tail（默认）
   const since = req.query.since;
@@ -54,13 +59,16 @@ export const listMessages: RequestHandler = async (req, res) => {
         ? ({ kind: 'before', beforeId: String(before), limit: parsePositive(req.query.limit, 50) } as const)
         : ({ kind: 'tail', n: parsePositive(req.query.tail, 50) } as const);
 
-  const { messages, hasMore } = await readWindow<Message>(messagesFile(id), mode);
-  // P3.1 读者过滤：只回已上架章节的正文消息（含作者指令行一并隐藏——草稿与剧情指令不外泄）
-  const out = req.auth?.role === 'reader' ? messages.filter(readerVisible) : messages;
-  res.json(hasMore === undefined ? { messages: out } : { messages: out, hasMore });
+  // 读者：先在全量里筛出已上架章节，再按窗口切片。反过来的话（先切尾部窗口再筛），上架章之后只要有
+  // 几十条指令 / 草稿 / 候选，默认窗口里就一条正文都不剩——阅读页空白，向上翻页与 hasMore 也跟着失真
+  const isReader = req.auth?.role === 'reader';
+  const page = isReader
+    ? sliceWindow((await readAll<Message>(messagesFile(id))).filter(readerVisible), mode)
+    : await readWindow<Message>(messagesFile(id), mode);
+  res.json(page.hasMore === undefined ? { messages: page.messages } : { messages: page.messages, hasMore: page.hasMore });
 };
 
-/** 读者可见判据：assistant 章节消息且上架指针非空 */
+/** 读者可见判据：assistant 章节消息且上架指针非空（指令、草稿、候选一律不给读者） */
 function readerVisible(m: Message): boolean {
   return m.role === 'assistant' && m.chapter !== undefined && m.chapter.publishedVersionId != null;
 }
@@ -191,6 +199,35 @@ messagesRouter.post('/:mid/accept', zodBody(AcceptChapterSchema), wrap(async (re
     return m;
   });
   res.json(message);
+}));
+messagesRouter.post('/:mid/sync',zodBody(SyncParagraphSchema),wrap(async(req,res)=>{
+  const {id,mid}=req.params;
+  assertSafeId(id);
+  const input=SyncParagraphSchema.parse(req.body);
+  const saved=await withWorkLock(id,async()=>{
+    const work=await readWork(id);
+    const file=messagesFile(id);
+    const all=await readAll<Message>(file);
+    const source=all.find(m=>m.id===input.sourceId);
+    const index=all.findIndex(m=>m.id===mid);
+    const target=all[index];
+    const same=(m:Message,v:typeof input.target)=>m.content===v.content&&
+      m.swipes[m.swipeId]?.id===v.versionId&&m.swipes[m.swipeId]?.content===v.content;
+    if(!source?.chapter||!target?.chapter||source.chapter.index>=target.chapter.index||
+      !same(source,input.source)||!same(target,input.target))
+      throw new HttpError(409,'前文或后文已变动，请刷新后重新核对');
+    const lines=target.content.split('\n');
+    const line=lines[input.line-1];
+    if(!line?.trim()||line.trim()===input.draft.trim())throw new HttpError(400,'请核对修订段落与内容');
+    if(target.swipes.length>=MAX_SWIPES)throw new HttpError(409,'候选已满，请先整理版本');
+    lines[input.line-1]=input.draft+(line.endsWith('\r')?'\r':'');
+    const next=reviseChapter(target,lines.join('\n'),true,work.settings.targetChapterWords??3000);
+    all[index]=next;
+    await rewriteAll(file,all);
+    await updateWorkStats(id,computeStats(all));
+    return next;
+  });
+  res.json(saved);
 }));
 messagesRouter.patch('/:mid', zodBody(MessageSchema), wrap(updateMessage));
 messagesRouter.delete('/:mid', wrap(deleteMessage));

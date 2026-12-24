@@ -74,7 +74,7 @@ describe('POST /api/io/resources/fetch — builtin', () => {
 
     const back = await request(app).get(`/api/characters/${res.body.id}`).set(authed());
     expect(back.status).toBe(200);
-    expect(back.body.avatar).toBe(`/data-assets/characters/${res.body.id}.png`);
+    expect(back.body.avatar).toBe(`/data-assets/${res.body.id}.png`);
     const png = await readFile(join(libraryDir('characters'), `${res.body.id}.png`));
     expect(png.subarray(0, 4).toString('latin1')).toBe('\x89PNG');
   });

@@ -1,3 +1,4 @@
+import { recordUsage } from './usage';
 /**
  * 云端生图代理（Seedream / GLM-Image）——用户决策 2026-11-11：minimax image-01 通道整体移除（效果相对差，
  * 默认生图走本地 ComfyUI，见 client features/duanju/lib/comfy.ts；云端仅作手动切换的降级备选）。
@@ -119,6 +120,7 @@ export async function callImageGeneration(input: GenerateImageInput): Promise<st
       }
       const urls = (json.data ?? []).map((d) => d.url ?? '').filter(Boolean);
       if (urls.length === 0) throw new ImageError('IMG_UPSTREAM', '上游未返回图片');
+      await recordUsage({unit:provider, model:provider, quantity:urls.length});
       return urls;
     } catch (err) {
       if (err instanceof ImageError) throw err; // 业务错误不重试

@@ -19,6 +19,7 @@ import { checkEpisodeStoryboard } from '../lib/storyboard-check';
 import { auditStoryboard } from '@shared/duanju/storyboard-audit';
 import { AuditPanel } from './audit/AuditPanel';
 import { insertDraft } from './audit/insert';
+import BindingRepair from './audit/BindingRepair';
 import ShotCard from './ShotCard';
 import BatchBar from './BatchBar';
 import VideoBatchBar from './VideoBatchBar';
@@ -145,7 +146,7 @@ export default function StoryboardPane({ workId }: { workId: string }) {
 
   return (
     <div className="mx-auto w-full max-w-4xl lg:max-w-6xl px-4 py-4" data-testid="duanju-storyboard">
-      {/* 集选择 + 操作 */}
+      <BindingRepair project={project} workId={workId} disabled={splitting||pipelineRunning}/>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <select
           value={epIndex}

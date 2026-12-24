@@ -62,18 +62,18 @@ export function checkChapter(msg:Message,input:CheckInput):string[]{
 }
 
 /** 已审核的版本留作回退；同一手改草稿再次保存时不重复创建版本。 */
-export function reviseChapter(m:Message,content:string):Message {
+export function reviseChapter(m:Message,content:string,fork=false,target=3000):Message {
   if(content===m.content) return m;
   const base=m.swipes[m.swipeId];
   if(!base) throw new Error('当前版本不存在，请刷新后再编辑');
   const swipes=[...m.swipes];
   let swipeId=m.swipeId;
-  if(base.review && (base.origin!=='手改'||base.review.status!=='pending')){
+  if(fork || (base.review && (base.origin!=='手改'||base.review.status!=='pending'))){
     if(swipes.length>=MAX_SWIPES) throw new Error('候选已满，请先整理版本');
     swipeId=swipes.length;
-    swipes.push(manualVersion(content,manualVersionName(base.name,swipes.map(v=>v.name))));
+    swipes.push({...manualVersion(content,manualVersionName(base.name,swipes.map(v=>v.name))),revisedFrom:base.id});
   }
-  const review=base.review?{...base.review,status:'pending' as const,issues:['正文已有改动，请核对后再继续']}:undefined;
+  const review=base.review||fork?{target,...base.review,status:'pending' as const,issues:['正文已有改动，请核对后再继续']}:undefined;
   swipes[swipeId]={...swipes[swipeId]!,content,review};
   return {...m,content,swipes,swipeId};
 }

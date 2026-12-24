@@ -1,3 +1,8 @@
+import MemorySection from '../../workbench/MemorySection';
+import RepairBindings from '../../studio/RepairBindings';
+import { loadFullBook } from '../../studio/allChapters';
+import AdaptNovel from '../../studio/AdaptNovel';
+import ChatWorkspace from '../../chat/ChatWorkspace';
 /**
  * 移动创作中（/m/work/:id）：正文 / 大纲 / 版本 / 资料 四分区，底部子 tab 切换（共识 D6）
  *
@@ -7,7 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
-import { apiFetch } from '../../../api/client';
+
 import DuanjuWorkbench from '../../duanju/DuanjuWorkbench';
 import WorkTitleInline from '../../../components/WorkTitleInline';
 import { useGenerate } from '../../../hooks/useGenerate';
@@ -36,7 +41,7 @@ const PANES: ReadonlyArray<{ id: PaneId; label: string }> = [
 export default function MobileWork() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { work, messages, loading, loadError, loadWork, upsertLocal, setWork } = useWorkStore();
+  const { work, messages, loading, loadError, loadWork, setWork } = useWorkStore();
   const gen = useGenerate(id);
   const [pane, setPane] = useState<PaneId>('text');
   /** 用户是否主动切过分区（新书自动动线只让位给用户显式操作） */
@@ -48,31 +53,6 @@ export default function MobileWork() {
   /** 当前编辑的章节消息（正文/版本分区共享；null=自动取最后一章） */
   const [chapterId, setChapterId] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
-  const [converting, setConverting] = useState(false);
-
-  /** 小说 → 短剧一键转换（与桌面 WorkPage 同逻辑）：新建短剧作品，剧本=全文并定稿 */
-  async function convertToDuanju(): Promise<void> {
-    if (!work || !id || converting) return;
-    if (
-      !confirm(
-        '将创建一个新的短剧作品（小说本体不动）：剧本正文 = 小说全文并直接定稿，进入后自动 AI 拆解并生成分镜。继续？',
-      )
-    )
-      return;
-    setConverting(true);
-    try {
-      const r = await apiFetch<{ work: { id: string } }>(`/api/works/${id}/convert-to-duanju`, {
-        method: 'POST',
-      });
-      // 一键到底：转换后自动发起 AI 拆解（ScriptPane 读此标志自动跑「拆解→角色→场景→分镜」流水线）
-      sessionStorage.setItem(`duanju-auto-breakdown-${r.work.id}`, '1');
-      navigate(`/m/work/${r.work.id}`);
-    } catch (err) {
-      alert(err instanceof Error ? err.message : '转换失败');
-    } finally {
-      setConverting(false);
-    }
-  }
 
   useEffect(() => {
     if (id) void loadWork(id);
@@ -91,9 +71,25 @@ export default function MobileWork() {
     (m): m is Message & { chapter: NonNullable<Message['chapter']> } => m.chapter !== undefined,
   );
   const current = chapters.find((c) => c.id === chapterId) ?? chapters.at(-1) ?? null;
+  /** 异步流程（润色 / 重roll / 加长 / 接着写 / 章节迭代新版本）完成后的统一入库口：期间切了书就不写——
+   *  这些流程各自只知道自己发起时的 work，统一在这里按当前渲染的书兜底（upsertLocalFor） */
   const done = (msg: Message | null): void => {
-    if (msg) upsertLocal(msg);
+    if (msg && work) useWorkStore.getState().upsertLocalFor(work.id, msg);
   };
+
+  if (!loading && !loadError && work?.mode === 'chat') {
+    return <div className="flex h-full min-h-0 flex-col">
+      <header className="safe-top flex items-center gap-3 p-2">
+        <button className="min-h-10" onClick={() => navigate('/m/create')}>← 书架</button>
+        <strong className="min-w-0 flex-1 truncate">{work.title}</strong>
+        <button className="min-h-10" onClick={() => setPane(pane === 'assets' ? 'text' : 'assets')}>
+          {pane === 'assets' ? '返回对话' : '角色绑定'}
+        </button>
+      </header>
+      {pane === 'assets' ? <div className="overflow-auto p-3"><BindingsPane work={work} onUpdated={setWork}/></div>
+        : <ChatWorkspace work={work}/>}
+    </div>;
+  }
 
   // 短剧模式：整页委托 DuanjuWorkbench（响应式同款，D4 三端一套代码）
   if (!loading && !loadError && work?.mode === 'duanju' && id) {
@@ -127,20 +123,11 @@ export default function MobileWork() {
           <span className="m-serif min-w-0 flex-1 truncate text-[15px] font-semibold">…</span>
         )}
         {work?.mode === 'novel' && chapters.length > 0 && (
-          <button
-            type="button"
-            onClick={() => void convertToDuanju()}
-            disabled={converting}
-            data-testid="mobile-convert-btn"
-            className="h-9 rounded-lg px-2.5 text-xs text-[hsl(var(--accent))] disabled:opacity-40"
-            title="把小说正文一键转为短剧：新建短剧作品（小说本体不动），剧本=全文并定稿"
-          >
-            {converting ? '转换中…' : '🎬 转短剧'}
-          </button>
+          <AdaptNovel id={work.id} chapters={chapters} mobile />
         )}
         <button
           type="button"
-          onClick={() => setPublishOpen(true)}
+          onClick={async () => { if (id && await loadFullBook(id)) setPublishOpen(true); }}
           disabled={chapters.length === 0}
           data-testid="publish-open-btn"
           className="h-9 rounded-lg px-3 text-xs text-[hsl(var(--accent))] disabled:opacity-40"
@@ -199,7 +186,8 @@ export default function MobileWork() {
                 onApplied={setWork}
                 onGoWrite={() => pickPane('text')}
                 onDone={(msg) => {
-                  upsertLocal(msg);
+                  // 章节迭代的新版本：入库失败（期间切书）就不再跳章 / 跳分区
+                  if (!useWorkStore.getState().upsertLocalFor(work.id, msg)) return;
                   setChapterId(msg.id);
                   setPane('versions');
                 }}
@@ -218,6 +206,8 @@ export default function MobileWork() {
             {pane === 'assets' && (
               <>
                 <AssetsPane work={work} nextIndex={chapters.length + 1} onUpdated={setWork} />
+                <MemorySection key={work.id} work={work} onSaved={setWork}/>
+                <RepairBindings work={work} onSaved={setWork} />
                 <BindingsPane work={work} onUpdated={setWork} />
                 {/* 文风与基调：写作风格 / 故事基调 + 主预设绑定（绑定后才出现预设文风/情感基调/附加选项） */}
                 <div className="px-4 pb-1" data-testid="style-pane-wrap">
