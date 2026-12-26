@@ -4,6 +4,7 @@
  */
 import type { Message } from '@shared/message';
 
+import { loadIterChat, saveIterChat } from '../../../../planner/iter-llm';
 import type { IterChapterRef, IterChatLine } from '../../../../planner/iter-llm';
 
 export type ChapterMsg = Message & { chapter: NonNullable<Message['chapter']> };
@@ -48,19 +49,33 @@ export function clearRewriteResult(workId: string, chapterIdx: number): void {
 }
 
 /**
- * 扫描本书遗留的后台重写结果（挂载恢复用）：登记 key 形如 rewriteApplyKey(workId, 章号)，
- * 取到结果的即清掉结果 / 任务 / 登记 key 并回调应用；没有结果的只跳过（登记 key 不动，留待结果到达）。
- * 倒序扫描（边扫边删 key 不影响未访问的下标），回调在扫描中途执行——与拆出前挂载逻辑的顺序一致。
+ * 扫描本书遗留的后台重写（挂载恢复用）：登记 key 形如 rewriteApplyKey(workId, 章号)，
+ * 取到结果的即清掉结果 / 任务 / 登记 key 并回调应用；没有结果的留待轮询链续跑。
+ * 返回仍在途的章号。倒序扫描（边扫边删 key 不影响未访问的下标），回调在扫描中途执行。
  */
-export function consumePendingRewrites(workId: string, apply: (chapterIdx: number, text: string) => void): void {
+export function consumePendingRewrites(workId: string, apply: (chapterIdx: number, text: string) => void): number[] {
+  const pending: number[] = [];
   const prefix = APPLY_PREFIX(workId);
   for (let i = localStorage.length - 1; i >= 0; i -= 1) {
     const k = localStorage.key(i);
     if (!k?.startsWith(prefix)) continue;
     const chapterIdx = Number(k.slice(prefix.length));
     const resultText = localStorage.getItem(`v3-bg-result-${rewriteSlot(workId, chapterIdx)}`);
-    if (!resultText) continue;
+    if (!resultText) {
+      pending.push(chapterIdx);
+      continue;
+    }
     clearRewriteResult(workId, chapterIdx);
     apply(chapterIdx, resultText);
   }
+  return pending;
+}
+
+/**
+ * 已卸载实例的追加（提交请求在途时切走：提交失败了也要留个交代）。以存储里的最新会话为基准追加，
+ * 不碰任何实例的内存状态——此刻挂载着的可能是别的实例，拿旧快照整段落盘会盖掉它之后的对话。
+ */
+export function appendStoredTurns(workId: string, lines: ChatLine[]): void {
+  const stored = loadIterChat(workId);
+  saveIterChat(workId, { ...stored, history: [...stored.history, ...lines] });
 }

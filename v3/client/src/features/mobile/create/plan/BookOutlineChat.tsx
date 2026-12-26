@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { History, MessageSquarePlus, Sparkles } from 'lucide-react';
 
-import { submitTask, taskPending, peekResult, consumeResult } from '../../../../lib/llmTask';
+import { submitTask, consumeResult } from '../../../../lib/llmTask';
 import { useSettingsStore } from '../../../../stores/settings';
 import type { Work } from '@shared/work';
 
@@ -33,7 +33,7 @@ import ChatTranscript from './book-outline-chat/ChatTranscript';
 import HistoryPanel from './book-outline-chat/HistoryPanel';
 import ProposalCard from './book-outline-chat/ProposalCard';
 import { applyStageText, buildPlannerSystem, strip } from './book-outline-chat/outline-chat-helpers';
-import { createOutlinePollChain } from './book-outline-chat/outline-poll-chain';
+import { createOutlinePollChains } from './book-outline-chat/outline-poll-chain';
 
 interface Props {
   work: Work;
@@ -62,23 +62,14 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
   // —— 后台任务（切出 App 继续生成）：策划对话在 server 执行，回来消费结果 ——
   const slot = `book-outline-${work.id}`;
   /** 轮询链（按槽分：防重入 + 卸载即失效，见 ./book-outline-chat/outline-poll-chain） */
-  const chain = useMemo(() => createOutlinePollChain(slot), [slot]);
+  const chain = useMemo(() => createOutlinePollChains(), []);
   /** 最新会话镜像（异步回调防闭包旧值） */
   const latestRef = useRef({ turns, proposal });
   latestRef.current = { turns, proposal };
-  /** 本轮回复是否待应用（防多轮询链解冻后重复消费同一条回复） */
-  const applyGuardRef = useRef(false);
-  /** 等待中的用户输入（失败回滚重填草稿） */
-  const lastSentRef = useRef('');
 
-  /** 应用 AI 回复（防重入；由轮询链/恢复路径调用）。迭代轮「只输出变动部分」协议：
-   *  解析时带当前基准（占位回填 + 缺失字段继承基准），无变更时保持原策划案 */
-  function applyReplyOnce(raw: string): void {
-    // 无论应用还是被拒，都清掉结果槽：waitAndStore 已把结果写回——不清的话，切分区再切回（重新挂载）
-    // 或第二条轮询链被拒之后，残留结果会被再应用一遍，对话里多出一条重复的 AI 回复
-    consumeResult(slot);
-    if (!applyGuardRef.current) return;
-    applyGuardRef.current = false;
+  /** 应用 AI 回复。只由「消费到结果」的路径调用（consumeAndApply）：同一条回复只被消费一次，也就只应用一次。
+   *  迭代轮「只输出变动部分」协议：解析时带当前基准（占位回填 + 缺失字段继承基准），无变更时保持原策划案 */
+  function applyReply(raw: string): void {
     const prev = latestRef.current;
     const parsed = parsePlannerReply(strip(raw), prev.proposal);
     if (!parsed) {
@@ -90,16 +81,26 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
     scrollBottom();
   }
 
-  /** 轮询链（页面冻结断点安全：server 任务继续跑，切回时 resume 重启；在途时不重入） */
+  /** 消费结果槽里的回复并应用；没有结果（任务还没完成）什么都不做 */
+  function consumeAndApply(): void {
+    const done = consumeResult(slot);
+    if (done !== null) applyReply(done);
+  }
+
+  /** 接上 / 起轮询链（页面冻结断点安全：server 任务继续跑，切回时 resume 重启；同一槽只有一条链）。
+   *  链完成时由它回调 consumeAndApply——结果已写进结果槽 */
   function resumeOutlineTask(): void {
-    const started = chain.resume({
-      onReply: applyReplyOnce,
+    const started = chain.resume(slot, {
+      onPending: () => setBusy(true),
+      onReply: () => consumeAndApply(),
       onFail: (err) => {
         setError(err instanceof Error ? err.message : '请求失败，请重试');
-        // 失败回滚（巡检语义）：撤掉等待中的用户轮，草稿还原
+        // 失败回滚（巡检语义）：撤掉等待中的用户轮，草稿还原。草稿取被撤掉的那一轮——链可能是别的实例
+        // 起的（提交请求在途时切走），本实例内存里没有那条输入
         const prev = latestRef.current;
+        const waiting = prev.turns.at(-1);
         commit({ turns: prev.turns.slice(0, -1), proposal: prev.proposal });
-        setInput(lastSentRef.current);
+        setInput(waiting?.text ?? '');
         scrollBottom();
       },
       onSettled: () => setBusy(false),
@@ -107,22 +108,15 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
     if (started) setBusy(true);
   }
 
-  // mount / 切回可见：消费已完成结果（上次切出期间完成的）+ 续跑 pending 轮询
+  // mount / 切回可见：消费已完成结果（上次切出期间完成的）+ 接上 pending 任务的轮询链
   useEffect(() => {
     chain.revive();
-    const done = consumeResult(slot);
-    if (done !== null) {
-      applyGuardRef.current = true; // 首次恢复强制应用（guard 初始 false 会拦）
-      applyReplyOnce(done);
-    } else {
-      applyGuardRef.current = peekResult(slot) !== null || taskPending(slot);
-    }
+    consumeAndApply();
     resumeOutlineTask();
     const onVis = (): void => {
       if (document.visibilityState !== 'visible') return;
-      const d = consumeResult(slot);
-      if (d !== null) applyReplyOnce(d);
-      else resumeOutlineTask();
+      consumeAndApply();
+      resumeOutlineTask();
     };
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -173,8 +167,6 @@ export default function BookOutlineChat({ work, onApplied, onGoWrite }: Props) {
       scrollBottom();
       return;
     }
-    applyGuardRef.current = true;
-    lastSentRef.current = text;
     resumeOutlineTask();
   }
 

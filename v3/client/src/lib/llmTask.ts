@@ -87,7 +87,12 @@ export async function submitTask(slot: string, body: BgTaskBody): Promise<void> 
 
 /** 任务当前状态（pending 文件存在即 running 语义） */
 export function taskPending(slot: string): boolean {
-  return Boolean(localStorage.getItem(CFG.taskKey(slot)));
+  return pendingTaskId(slot) !== null;
+}
+
+/** 槽里进行中的任务 id；没有则 null。同一槽先后两个任务靠它区分 */
+export function pendingTaskId(slot: string): string | null {
+  return localStorage.getItem(CFG.taskKey(slot));
 }
 
 /** 读结果（不消费）——done 落盘的全文 */
@@ -117,9 +122,12 @@ export async function waitAndStore(slot: string, onElapsed?: (sec: number) => vo
   const taskId = localStorage.getItem(CFG.taskKey(slot));
   if (!taskId) throw new Error('无进行中的后台任务');
   const t0 = Date.now();
+  /** 槽里还是这条链在等的任务，才动它的标记与结果槽。提交请求在途时切走，新旧两个实例可能先后往同一槽
+   *  提交——旧任务的链完成时若照常落盘，会清掉新任务的标记、把旧回复写进新任务的结果槽 */
+  const owns = (): boolean => localStorage.getItem(CFG.taskKey(slot)) === taskId;
   /** 超时退出：清 pending 标记并抛错（成功/失败路径共用） */
   const timeout = (): never => {
-    localStorage.removeItem(CFG.taskKey(slot));
+    if (owns()) localStorage.removeItem(CFG.taskKey(slot));
     throw new Error('超时（20 分钟未完成）');
   };
   for (;;) {
@@ -135,16 +143,18 @@ export async function waitAndStore(slot: string, onElapsed?: (sec: number) => vo
       continue;
     }
     if (j.status === 'done') {
-      localStorage.setItem(CFG.resultKey(slot), j.text ?? '');
-      localStorage.removeItem(CFG.taskKey(slot));
+      if (owns()) {
+        localStorage.setItem(CFG.resultKey(slot), j.text ?? '');
+        localStorage.removeItem(CFG.taskKey(slot));
+      }
       return j.text ?? '';
     }
     if (j.status === 'failed') {
-      localStorage.removeItem(CFG.taskKey(slot));
+      if (owns()) localStorage.removeItem(CFG.taskKey(slot));
       throw new Error(j.error ?? '生成失败');
     }
     if (j.status === 'lost' || j.status === 'expired') {
-      localStorage.removeItem(CFG.taskKey(slot));
+      if (owns()) localStorage.removeItem(CFG.taskKey(slot));
       throw new Error(j.error ?? '任务丢失，请重新提交');
     }
     if (Date.now() - t0 > TASK_TIMEOUT_MS) timeout();

@@ -92,3 +92,30 @@ describe('waitAndStore 总时长有界', () => {
     expect(calls).toBe(at); // 已退出
   });
 });
+
+describe('waitAndStore 只动自己那个任务的槽', () => {
+  it('槽里已换了新任务：旧任务的链不覆盖结果槽、不清掉新任务的标记（结果仍返回给调用方）', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem('v3-bg-task-slotB', 'old');
+    stub(200, { status: 'done', text: '旧任务的回复' });
+    const p = waitAndStore('slotB');
+    // 同一槽里已经是另一个任务（提交请求在途时切走，新旧两个实例先后提交）
+    localStorage.setItem('v3-bg-task-slotB', 'new');
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(p).resolves.toBe('旧任务的回复');
+    expect(localStorage.getItem('v3-bg-task-slotB')).toBe('new'); // 修复前：被旧链清掉
+    expect(localStorage.getItem('v3-bg-result-slotB')).toBeNull(); // 修复前：被旧链写成旧回复
+  });
+
+  it('旧任务失败：同样不清新任务的标记', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem('v3-bg-task-slotB', 'old');
+    stub(200, { status: 'failed', error: '模型报错' });
+    const p = waitAndStore('slotB');
+    p.catch(() => undefined); // 拒绝发生在推进定时器时，断言在那之后才挂——先接住，免得成为未处理的拒绝
+    localStorage.setItem('v3-bg-task-slotB', 'new');
+    await vi.advanceTimersByTimeAsync(3000);
+    await expect(p).rejects.toThrow('模型报错');
+    expect(localStorage.getItem('v3-bg-task-slotB')).toBe('new');
+  });
+});

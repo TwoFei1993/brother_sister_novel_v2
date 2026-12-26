@@ -231,4 +231,38 @@ describe('BookOutlineChat 后台结果不重复应用', () => {
     expect(localStorage.getItem(RESULT_KEY)).toBeNull();
     await second.unmount();
   });
+
+  it('提交请求在途时切走：回来后回复照常出现，且只应用一次', async () => {
+    vi.useFakeTimers();
+    let releasePost: (r: Response) => void = () => undefined;
+    const fetchMock = vi.fn(
+      async (_url: string, init?: RequestInit) =>
+        init?.method === 'POST' ? new Promise<Response>((resolve) => { releasePost = resolve; }) : jsonResponse({ status: 'done', text: REPLY }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = await mount();
+    const opening = loadChat('w1').turns.length;
+    await send(first.container, '我想写一个修仙故事');
+    expect(localStorage.getItem(TASK_KEY)).toBeNull(); // 提交还没返回
+    await first.unmount(); // 提交在途时切走
+
+    const second = await mount(); // 切回来：此刻槽里还没有任务
+    await act(async () => {
+      releasePost(jsonResponse({ taskId: 't-inflight' })); // 旧实例的提交这才返回
+    });
+    expect(localStorage.getItem(TASK_KEY)).toBe('t-inflight');
+    expect(second.container.querySelector<HTMLButtonElement>('[data-testid="book-outline-send"]')?.disabled).toBe(true); // 得知有链在途
+
+    await tickPoll();
+    expect(loadChat('w1').turns.map((t) => t.role)).toEqual(['assistant', 'user', 'assistant']); // 修复前：回复被拒，对话停在用户提问
+    expect(second.container.textContent).toContain(REPLY_TEXT);
+    expect(loadChat('w1').turns.filter((t) => t.text === REPLY_TEXT)).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method !== 'POST')).toHaveLength(1);
+    expect(localStorage.getItem(RESULT_KEY)).toBeNull();
+
+    await second.unmount();
+    const third = await mount();
+    expect(loadChat('w1').turns.filter((t) => t.text === REPLY_TEXT)).toHaveLength(1);
+  });
 });
