@@ -42,3 +42,18 @@ it('开启模型复核时允许同义改写，不仅因章纲原词未命中就�
  expect(calls).toHaveLength(2);
  expect((await readMessages())[0]!.content).toBe(original);
 });
+it('严格复核允许独立的重复证据和单处残句共存，修订只接收已定位原句',async()=>{
+ await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
+ const passage='钟声响起，旅客散去。';
+ await seedMessages([chapterMsg('first',1,passage)]);
+ const original=passage+text(1880)+'旧门忽然。';
+ const verdict={...pass,continuity:false,issues:[
+   {scope:'repeat',issue:'与前章重复',evidence:passage,prior:passage,fix:'调整起笔'},
+   {scope:'single',issue:'句尾截断',evidence:'旧门忽然。',fix:'补齐动作'},
+ ]};
+ mockUpstream([ans(original),{json:JSON.stringify(verdict)},{json:text(1900)},{json:JSON.stringify(pass)}]);
+ const r=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+ expect(r.done).toBe(1);
+ expect((await readMessages())[1]!.swipes[0]!.content).toBe(original);
+ expect(JSON.stringify(calls[2]!.messages)).toContain('补齐动作');
+});

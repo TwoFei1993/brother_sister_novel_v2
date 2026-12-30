@@ -27,9 +27,12 @@ export const ReviewEvidenceSchema = z.strictObject({
       evidence:z.string().trim().min(1).max(500),
       fix:z.string().trim().min(1).max(500),
       prior:z.string().trim().max(500).nullish(),
+      scope:z.enum(['single','conflict','repeat']).optional(),
     }),
   ])).max(10),
 });
+
+export type ReviewIssue=Exclude<z.infer<typeof ReviewEvidenceSchema>['issues'][number],string>;
 
 export const ChapterVerdictSchema=ReviewEvidenceSchema.transform(v=>({...v,
   issues:v.issues.map(a=>typeof a==='string'?a:a.issue+'。证据：'+a.evidence+(a.prior?'。对照：'+a.prior:'')+'。修法：'+a.fix),
