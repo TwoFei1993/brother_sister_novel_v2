@@ -1,3 +1,4 @@
+import {textProblems} from './quality/text';
 import {bodyLength} from '../hooks/novel-review';
 import {chapterRange} from '../hooks/chapter-length';
 
@@ -29,7 +30,7 @@ export function repeatParagraphs(text:string,chapter:number,seen=new Map<string,
 
 /** 只提示可以明确定位的输出残片。留白、短对白和省略号不作截断处理。 */
 export function draftProblems(text:string):string[]{
-  const issues:string[]=[];
+  const issues=textProblems(text);
   const end=text.trimEnd().slice(-200);
   if(/(?:[「“『][他她我你它]|(?:坠向|摔向|冲向|伸向|望向|奔向|扑向|递给|交给|推向|朝着|对着)|[」”』][\u4e00-\u9fff])。$/.test(end)
     || /(?:^|\n)\s*#{1,6}[。.]?$/.test(end)){
@@ -46,4 +47,4 @@ export function draftProblems(text:string):string[]{
     issues.push('疑似输出指令或版本标签混入正文');
   return issues;
 }
-export const continuityGuide='逐场核对时间差、人数、台阶编号与行进方向、物件的取得交接和人物知情范围。发生变化要写清过渡动作。不要混入写作指令、版本标签或无关外语。控制篇幅，预留末段，写完句子并闭合引号，悬念也须完整落句。';
+export const continuityGuide='姓名沿用人物表及章纲，未命名的配角先用身份称呼。检查代词指向和性别，不虚构知情人或传话人。事件后第二天按事件日期加两天，次日加一天。慢钟加、快钟减，独立时标不重复校正。逐场核对时间差、人数、台阶编号与行进方向、物件的取得交接和人物知情范围。发生变化要写清过渡动作。不要混入写作指令、版本标签或无关外语。控制篇幅，预留末段，写完句子并闭合引号，悬念也须完整落句。';

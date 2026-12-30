@@ -1,3 +1,4 @@
+import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
 import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {instructions} from '@shared/manuscript/policy';
@@ -70,7 +71,7 @@ export async function runOnce(
       work.settings.targetChapterWords===4000){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排四个连续场景，各约950字，不标场次。完成即停，无需用满输出上限。';
+      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排四个连续场景，各约900字，第三场结束前留出约900字完成结果，不重复复述线索，不标场次。完成即停，无需用满输出上限。';
     if(last?.role==='user')last.content+='\n【执行本章】'+focus;
   }
   if (prefs.semanticReview && !st.reviewContext) {
@@ -81,6 +82,7 @@ export async function runOnce(
     st.reviewContext=JSON.stringify({
       world:fitted.reviewWorld,author:settings.authorNote,background:settings.backgroundNote,pinned:settings.pinnedState,
       cast,
+      naming:settings.writingPolicy?.strict?roleNames(plan?.plot??'',settings.chapterOutlines??[]):undefined,
       state:settings.characterState,style:settings.writingPolicy?.style,
       policy:instructions(settings.writingPolicy,chapterNumber,plan?.plot??'',previous.map(m=>({chapter:m.chapter!.index,text:m.content}))),
       previous:previous.slice(-2).map(m=>({chapter:m.chapter!.index,content:m.content})),
@@ -99,7 +101,7 @@ export async function runOnce(
     fitted.messages=[
       {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuityGuide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
       {role:'user',content:'本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-        '\n严格落实指定行动者、动作与结果，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，分四个自然场景各约950字，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
+        '\n严格落实指定行动者、动作与结果，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，分四个自然场景各约900字，第三场结束前留出约900字完成结果，不重复复述线索，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
     ];
   }
   if(reviewOnly)return opts.swipeTarget??null;

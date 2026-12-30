@@ -85,10 +85,12 @@ export async function site({dir,temp,workId,config,prefs,rows,outlines}:Fixture)
      const retry=messages.some(pending);
      let latest=messages.at(-1);
      const attempts=retries.get(messages.length)??0;
-     const reroll=retry && attempts===3;
+     const errors=latest?.swipes[latest.swipeId]?.review?.issues??[];
+     const evidenceFailed=errors.some(v=>v.includes('模型复核未完成')&&/引文|审核字段不符合约定/.test(v));
+     const reroll=retry && (attempts===3||attempts===1&&evidenceFailed);
      if(retry&&!reroll&&latest&&latest.swipes.length>latest.swipeId+1){
        const version=latest.swipes.at(-1)!;
-       if(version.review?.status==='pending'&&version.revisedFrom){
+       if(version.review?.status==='pending'&&version.revisedFrom&&!version.review.issues.some(i=>i.startsWith('修订改变')||i.startsWith('修订疑似'))){
          const {patchMessage}=await import('../../../client/src/api/works');
          await patchMessage(workId,{...latest,swipeId:latest.swipes.length-1,content:version.content});
          messages=await rows();
@@ -121,7 +123,7 @@ export async function site({dir,temp,workId,config,prefs,rows,outlines}:Fixture)
        }
        if(task.status==='done'&&!task.warning&&!messages.some(pending))break;
        if(task.status==='failed' && task.error?.includes('已保留草稿并暂停') &&
-          !/已中断|额度|超时|密钥|限流/.test(task.error)&&(!task.error.includes('复核未完成')||attempts===0) && messages.some(pending)){
+          !/已中断|额度|超时|密钥|限流/.test(task.error)&&(!task.error.includes('复核未完成')||/引文|审核字段不符合约定/.test(task.error)||(retries.get(messages.length)??0)===0) && messages.some(pending)){
           console.log('停链原因',task.error.slice(0,120));
           break;
        }

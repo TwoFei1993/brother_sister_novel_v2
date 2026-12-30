@@ -1,3 +1,4 @@
+import {adaptationProblems} from '@shared/continuity/quality/adaptation';
 import {WRITING_MODEL} from '@shared/llm/source';
 /**
  * 单集剧本生成（设计共识 2026-11-26 第 3.3 节）：组装提示词 → 后台任务 → 清洗与校验。
@@ -74,5 +75,12 @@ export async function generateEpisodeScript(
   const text = cleanEpisodeScript(await runBgTask(episodeTaskBody(project, ep, prefs, opts), opts));
   const problem = validateEpisodeScript(text,opts.kind!=='rewrite' && episodeGenMode(project,ep)==='adapt');
   if (problem) throw new EpisodeValidationError(problem);
+  if(opts.kind!=='rewrite'){
+    const src=assembleEpisodeSource(project,ep);
+    if(src.mode==='adapt'&&src.source?.text){
+      const issues=adaptationProblems(text,src.source.text,ep.synopsis);
+      if(issues.length)throw new EpisodeValidationError(issues.join('；'));
+    }
+  }
   return text;
 }

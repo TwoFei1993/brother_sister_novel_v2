@@ -1,3 +1,4 @@
+import {adaptationHints,fidelityGuide} from '@shared/continuity/quality/adaptation';
 /**
  * 分集剧本三种模式的提示词组装与产出校验（设计共识 2026-11-26 第 3.3 节）：
  * - buildAdaptMessages：从原文切片改编
@@ -79,6 +80,7 @@ export function buildAdaptMessages(project: DuanjuProject, ep: DuanjuEpisode, sr
         : '（没有可用的原文——按本集梗概写，不自行发明主线之外的事件）',
       '保留原文证据的确定程度。不得把模糊年份、估计时间写成明确日期，也不可把听说、推测写成亲见或定论。分清下令者与执行者，不交换人名、时间、物证归属。',
       '【原文结束】本集必须覆盖：'+ep.synopsis,
+      fidelityGuide,...adaptationHints(src.source?.text??'',ep.synopsis),
       (src.source?.text.match(/^第[一二三四五六七八九十百零〇两\d]+章/gm)?.length===3?'本集三章，按顺序各占三场。':'')+
       '本次写9场，每场总计约110字。每场只写一段约65字的可拍动作，配两句各12–18字的短对白，整集台词约300字，禁止长篇解释。对白用角色名加中文冒号。不要将动作拼进人名。',
       `请输出第 ${ep.index} 集完整剧本。第一行从“场1 内·地点·日”或相应外景夜景格式开始。只写8–12场，800–1500字。禁止复制上集末尾。每场用一行动作和至少一句对白推进，动作不读成台词。最后一场写完立即停止。${ep.index===project.targetEpisodes?FINAL_EPISODE:''}`,

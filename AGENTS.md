@@ -132,3 +132,8 @@
 - 已有 143 章记录仅在本地用 bash v3/scripts/checks/website/replay.sh 回放。日志和原文摘录禁止入库。缺少原文时不推断未命中的句子已恢复。
 
 - 复核引文允许回填漏抄的引号与加粗标记，仅用于唯一、连续的长引文。跨章问题对照必须来自早期正文。不要把相似段落当作自动修订证据。
+
+## 2026-12-31 生成修订与改编离线回归
+
+- 真实样本只读检查走 `bash v3/scripts/checks/website/regression.sh`，报告另存至 v3/logs/生成修订离线回归.md。模拟流程走 `bash v3/scripts/checks/serial-live/run.sh simulate`。区别见 v3/docs/运维/网站连写与改编复验.md。
+- 共享检查位于 shared/src/continuity/quality。修订需检查原始基稿，不得用修法代替对照证据。代词等疑点交给语义复核。短剧按原文改编的检查共用 pipeline/episodeGen.ts。

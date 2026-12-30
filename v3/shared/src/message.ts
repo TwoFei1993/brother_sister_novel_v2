@@ -25,7 +25,7 @@ export const ReviewEvidenceSchema = z.strictObject({
     z.strictObject({
       issue:z.string().trim().min(1).max(500),
       evidence:z.string().trim().min(1).max(500),
-      fix:z.string().trim().min(1).max(500),
+      fix:z.string().trim().min(1).max(500).default('仅依据已核实的引文作最小修正，不得新增事实'),
       prior:z.string().trim().max(500).nullish(),
       scope:z.enum(['single','conflict','repeat']).optional(),
     }),

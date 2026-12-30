@@ -1,0 +1,93 @@
+import {numberOf} from './text';
+
+type Person={name:string;state:string};
+const value=/[零〇两一二三四五六七八九十百千万\d]+(?:月[零〇两一二三四五六七八九十\d]+日|点(?:整|[零〇两一二三四五六七八九十\d]+分)|元|分钟|秒)/g;
+const key=(s:string)=>s.replace(/点整/g,'点零分').replace(/[零〇两一二三四五六七八九十百千万\d]+/g,x=>String(numberOf(x)));
+
+/** 只有相同上下文内的单值替换才构成风险，删除整段、同值换写不算。 */
+export function revisionRisks(before:string,after:string,names:string[],reasons:string[]=[]){
+ const issues=new Set<string>();
+ const supported=(old:string,next:string)=>reasons.some(reason=>{
+   const [proof,prior]=reason.split('。修法：')[0]!.split('。对照：');
+   return proof?.split('。证据：')[1]?.includes(old)&&prior?.includes(next);
+ });
+ const old=[...before.matchAll(value)],now=[...after.matchAll(value)];
+ const has=(items:RegExpMatchArray[],s:string)=>items.some(m=>key(m[0])===key(s));
+ for(const m of old){
+   if(has(now,m[0]))continue;
+   const prefix=before.slice(Math.max(0,m.index-6),m.index).split(/[，。！？\n]/).at(-1)!;
+   if(prefix.length<2)continue;
+   const matches=now.filter(n=>after.slice(0,n.index).endsWith(prefix)&&n[0].at(-1)===m[0].at(-1));
+   const n=matches[0];
+   if(matches.length===1&&n&&!has(old,n[0])&&!supported(m[0],n[0]))issues.add('修订改变数值「'+prefix+m[0]+'」→「'+prefix+n[0]+'」，无明确依据须恢复');
+ }
+ for(const name of new Set(names)){
+   if(name.length<2||!before.includes(name))continue;
+   for(const m of before.matchAll(/[\u4e00-\u9fff]+/g)){
+     const at=m[0].indexOf(name);
+     if(at<0)continue;
+     const suffix=m[0].slice(at+name.length,at+name.length+4);
+     if(suffix.length<2)continue;
+     const start=name.slice(0,-1);
+     const pos=after.indexOf(suffix);
+     const changed=after.slice(pos-name.length,pos);
+     if(pos>=name.length&&changed.startsWith(start)&&changed!==name&&!before.includes(changed)&&!names.includes(changed)&&!supported(name,changed))
+       issues.add('修订疑似误改姓名「'+name+'」→「'+changed+'」，请恢复原名');
+   }
+ }
+ return [...issues].slice(0,6);
+}
+
+/** 疑点仅交给模型结合对话和上下文核实，不能单凭词面要求改稿。 */
+export function missingIds(text:string,plot:string){
+ return (plot.match(/[〇零一二三四五六七八九\d]{3,}(?=号|车牌|面包车|车号|编号)/g)??[])
+   .filter(id=>!key(text).includes(key(id)));
+}
+
+/** 仅从后续章纲取与本章身份相连的姓名，不能提前写出事件。 */
+export function roleNames(plot:string,plans:readonly {plot:string}[]){
+ const found=new Map<string,Set<string>>();
+ for(const role of plot.match(/(?:老|小|前任|新任)?(?:[\u4e00-\u9fff]主|司机|医生|律师|船长|经理|队长|厂长|店长|教授|主任)(?=答应|表示|决定|将|[，。])/g)??[]){
+   const names=new Set<string>();
+   for(const p of plans){
+     const name=p.plot.split(role)[1]?.match(/^([\u4e00-\u9fff]{2,3}?)(?=将|把|向|[，。])/u)?.[1];
+     if(name&&!/^(?:答应|表示|决定|随后|已经|没有|当时|提出)/.test(name))names.add(name);
+   }
+   if(names.size===1)found.set(role,names);
+ }
+ return [...found].map(([role,names])=>role+'如需具名，核对章纲姓名：'+[...names][0]);
+}
+
+export function reviewHints(text:string,plot:string,people:Person[],pinned='',knownNames=people.map(p=>p.name)){
+ const hints:string[]=[];
+ for(const id of missingIds(text,plot)){
+   hints.push('核对章纲指定编号是否遗漏：'+id);
+ }
+ if(/命令|指示/.test(plot)){
+   const relay=text.match(/[^。，“”\n]{1,10}(?:照着通知|代为传达|转达命令)[^。，”\n]{0,12}/);
+   if(relay)hints.push('核对新增传令人的知情来源、责任及后续交代：'+relay[0]);
+ }
+ const lines=text.split(/\n+/);
+ for(const {name,state} of people){
+   const gender=state.match(/(?:^|[，、；])([男女])性?(?:[，、；。]|$)/)?.[1];
+   if(name.length===2&&plot.includes(name)){
+     const variants=lines.filter(s=>/^(?:..)(?:的|没有|说|把|在|将|走|站|抬|转|从|向|对)/.test(s)).map(s=>s.slice(0,2)).filter(n=>n[0]===name[0]&&n!==name&&/^[\u4e00-\u9fff]{2}$/.test(n)&&!knownNames.includes(n)&&!plot.includes(n));
+     const other=variants.find(n=>variants.filter(v=>v===n).length>=2);
+     if(other)hints.push('核对姓名是否误写：'+name+'与'+other+'，先排除不同人物');
+   }
+   if(!gender)continue;
+   const wrong=gender==='女'?'他':'她';
+   const line=lines.find((s,i)=>s.startsWith(name)&&s.slice(name.length,80).split(/[：“”]/)[0]!.includes('，'+wrong)
+      ||s.includes(name+'为什么')&&lines[i+1]?.includes(wrong+'的动机'));
+   if(line)hints.push('核实'+name+'（'+gender+'）的指代，先排除其他主语：'+line.slice(0,90));
+ }
+ const event=pinned.match(/([一二三四五六七八九十\d]+月[一二三四五六七八九十\d]+日)[^。]{0,24}事故/);
+ const note=text.match(/日期(?:是|为)([一二三四五六七八九十\d]+月[一二三四五六七八九十\d]+日)/);
+ if(event&&note&&/事故后的?第二天/.test(text)){
+   const [month,day]=key(event[1]!).split(/[月日]/);
+   if(Number(day)<=26&&key(note[1]!)!==month+'月'+(Number(day)+2)+'日')
+     hints.push('事故日'+event[1]+'，事故后第二天按加两日核算；确认「'+note[0]+'」是否同一事件，勿混算首日');
+ }
+ if(/结论撤销.{0,16}责任撤销/.test(text))hints.push('区分被撤销的原结论与新复核结论，检查归档措辞');
+ return [...new Set(hints)].slice(0,8);
+}
