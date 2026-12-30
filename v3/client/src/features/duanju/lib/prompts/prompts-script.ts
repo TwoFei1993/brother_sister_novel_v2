@@ -20,7 +20,7 @@ const TAG_RULES = `
 /** 剧本生成系统词：竖屏短剧规格（资料第 1-2 课的形态要求） */
 const SCRIPT_SYSTEM = `你是资深竖屏短剧编剧。你写的剧本符合以下规格：
 - 每集 60-120 秒，约 8-12 个镜头
-- 开头 3 秒强钩子，结尾留悬念钩子
+- 开头 3 秒强钩子，普通集结尾留悬念，计划最后一集交代结局
 - 台词口语化、短句、情绪浓度高
 - 动作描写全部可视化（可拍成画面），不写心理独白
 - 以「镜头」为最小单位组织：场景、人物、动作、台词分明${TAG_RULES}`;
@@ -57,7 +57,7 @@ export function buildScriptGenMessages(input: ScriptGenInput): GenerateMessage[]
     { role: 'system', content: SCRIPT_SYSTEM },
     {
       role: 'user',
-      content: `${user}\n\n故事想法可能是完整故事、故事梗概或剧情片段——把它**改编**成短剧剧情（不要逐字搬用原文；素材覆盖不到的地方合理扩充配角冲突与细节）。请依次输出 ${list} 的完整剧本：每集先写一行集标题（形如「第${start}集 集名」），随后每行一个镜头，形如「场景｜人物｜动作｜台词」；每集开头 3 秒强钩子、结尾留悬念钩子衔接下一集。`,
+      content: `${user}\n\n故事想法可能是完整故事、故事梗概或剧情片段——把它**改编**成短剧剧情（不要逐字搬用原文；素材覆盖不到的地方合理扩充配角冲突与细节）。请依次输出 ${list} 的完整剧本：每集先写一行集标题（形如「第${start}集 集名」），随后每行一个镜头，形如「场景｜人物｜动作｜台词」；每集开头 3 秒强钩子、全剧第 ${input.targetEpisodes} 集须收束主线，其余集留下悬念。`,
     },
   ];
 }
@@ -77,7 +77,7 @@ const BREAKDOWN_SYSTEM = `你是竖屏短剧的制片策划兼编剧。用户给
   "emotionPoints": ["情绪点1"],
   "visualActions": ["把心理描写转成的可见动作"],
   "riskReplacements": [{"original": "高风险表达", "replacement": "中性可视化描述"}],
-  "episodes": [{"index": 1, "title": "集名", "synopsis": "本集梗概（150字内，依次写：进入状态 → 本集目标 → 转折 → 结果 → 结尾钩子）", "sourceStart": "本集对应原文的第一句（逐字抄录，20字内；本集为全新创作时写空字符串）", "sourceEnd": "本集对应原文的最后一句（逐字抄录，20字内；本集为全新创作时写空字符串）"}]
+  "episodes": [{"index": 1, "title": "集名", "synopsis": "本集梗概（150字内，依次写：进入状态 → 本集目标 → 转折 → 结果 → 结尾钩子（最后一集交代结局））", "sourceStart": "本集对应原文的第一句（逐字抄录，20字内；本集为全新创作时写空字符串）", "sourceEnd": "本集对应原文的最后一句（逐字抄录，20字内；本集为全新创作时写空字符串）"}]
 }
 要求：episodes 集数等于目标集数（不足时基于原故事合理扩充新冲突与新支线，风格与人物保持一致）；按顺序推进，每集剧情不重叠、相邻集衔接；每集都必须基于整段故事改编创作，而不是复述原文片段；riskReplacements 只挑真正有平台审核风险的表达（暴力直写/血腥细节/敏感词），没有则空数组；visualActions 把剧本里的心理独白转成可拍摄的动作。
 原文位置：sourceStart 与 sourceEnd 是原文锚点（程序按它们截取本集对应的原文参考段），对应不上原文的集写空字符串。`;
@@ -131,7 +131,7 @@ export function mergeEpisodes(
 export function buildBreakdownMessages(scriptText: string, targetEpisodes: number): GenerateMessage[] {
   return [
     { role: 'system', content: BREAKDOWN_SYSTEM },
-    { role: 'user', content: `目标集数：${targetEpisodes} 集\n\n【改编要求】下面的文字是一段故事素材（可能是完整故事、梗概或片段）。请把它改编扩充成 ${targetEpisodes} 集竖屏短剧：保留人物与核心冲突，但每集的情节要有新的发展与钩子，素材不够的地方合理扩充（加配角冲突、支线、细节），不要照搬原文切分。\n\n故事素材：\n${scriptText}` },
+    { role: 'user', content: `目标集数：${targetEpisodes} 集\n\n【改编要求】下面的文字是一段故事素材（可能是完整故事、梗概或片段）。请把它改编扩充成 ${targetEpisodes} 集竖屏短剧：保留人物与核心冲突，但每集的情节要有新的发展，普通集留钩子，第 ${targetEpisodes} 集收束主线并回收伏笔，素材不够的地方合理扩充（加配角冲突、支线、细节），不要照搬原文切分。\n\n故事素材：\n${scriptText}` },
   ];
 }
 

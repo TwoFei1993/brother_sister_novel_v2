@@ -3,6 +3,14 @@ import {calls,chapterMsg,mkWork,mockUpstream,PREFS,readMessages,seedMessages,see
 import {rebuild} from '../routes/works/rebuild';
 import {readWork} from '../routes/works/works';
 
+it('重建不能写入格式正确但被上游标为截断的记忆',async()=>{
+  await seedMessages([chapterMsg('m',1,'船靠岸。')]);
+  const plan=await rebuild(WID,{});
+  mockUpstream([{json:JSON.stringify({characterState:'船靠岸',foreshadows:[]}),finish:'length'}]);
+  await expect(rebuild(WID,{stamp:plan.stamp,chapter:1,revision:plan.revision,...PREFS})).rejects.toThrow('截断');
+  expect((await readWork(WID)).memoryHistory??[]).toHaveLength(0);
+});
+
 it('重建逐章覆盖中段，保留人工设定，拒绝过期请求和跳章',async()=>{
   const w=mkWork();
   w.settings.characterState='手动';

@@ -112,7 +112,9 @@ export default function NewWorkOptions({
             </option>
           ))}
         </select>
-        {tpl && (
+        {!tpl || format==='novel_fanqie' || format==='novel_qidian' ? (
+          <span className="mt-1 block text-[11px] text-[hsl(var(--fg-muted))]" data-testid="new-work-format-hint">标准小说每章 3000–5000 字，目标 4000 字</span>
+        ) : (
           <span className="mt-1 block text-[11px] text-[hsl(var(--fg-muted))]" data-testid="new-work-format-hint">
             每章约 {tpl.chapterWords} 字{tpl.chapters > 0 ? ` · 建议 ${tpl.chapters} 章/集完结` : ' · 连载不设限'}
           </span>

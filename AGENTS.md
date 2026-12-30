@@ -99,3 +99,25 @@
 新图谱检索与增量体检见 v3/shared/src/manuscript/graph/flow。graphBudget 默认 1500，仅限制图谱估算量。性能复验用 bash v3/scripts/test-pkg.sh shared graph-scale，内存紧张时用 BUILD_SERIAL=1 bash v3/scripts/build.sh。
 
 - 2026-12-24 剧情知识候选由 writingPolicy.graphExtract 控制，默认关闭。生成与重建共用 steps/knowledge.ts，核验证据和合并见 shared/src/manuscript/extraction。两端共用 serial/graph/KnowledgeInbox，采纳走 graph-decision 校验版本。操作与离线复验见 v3/docs/运维/全书剧情知识图谱.md。
+
+## 三十章与十集实测（2026-12-29）
+
+- 小说到计划末章、短剧到目标末集时自动改用收束提示。短剧按原文改编时从场 1 起连续编号，8–12 场，每场有对白，800–1500 字。续写和局部重写沿用原格式。两端共用 pipeline/episodeGen.ts。
+- MiniMax-M4 用 Claude 兼容协议，记忆抽取和重建用流式读取。明确的套餐用尽与暂时限流分开处理。世界书注入、快照有效性和知识候选采纳要分别验证，不能按 HTTP 200 判断。
+- 本地隔离稿、章纲、报告与原始版本在 v3/logs/serial-live，不入库。离线重验用 bash v3/scripts/checks/serial-live/run.sh report，要求测试库、逐集稿与原稿齐全。preview 只验证完整三章组的切片。--online 需要用户授权，会调用真实接口。不要将公开仓库当作品备份。
+
+## 2026-12-29 默认模型与标准章
+
+- 桌面和手机共用设置 v6。小说正文、修订和短剧剧本默认 MiniMax-M3.1-Flash，小说语义初审与复审默认智谱 glm-5.3-flash。旧版 Claude 通道 M4 迁移为 Flash，显式关闭复核继续生效。短剧保留剧本规则校验。
+- 标准小说、番茄连载与起点连载新书目标每章 4000 字。该目标按 3000–5000 字含边界验收，其他目标仍按 80%–140%。短篇与剧本按各自模板初始化。离线回归见 novel-defaults 与 novel-completion。
+
+## 2026-12-30 分组生成与独立验收
+
+- MiniMax-M3.1-Flash 与 M4 一样要求自适应思考，显式禁用会报 400。小说分段通过 draftBudget 按剩余篇幅预留输出，作者上限优先。
+- 新稿目录为 v3/logs/serial-live/flash。分组测试稿使用独立章纲生成和人工校订，区别于网站连续生成。离线运行 bash v3/scripts/checks/serial-live/run.sh deliver 复核 30 章、10 集及逐集原文切片，保留原稿和分组复核记录。
+- Coding Plan 只在官方支持的编程工具中独立复核合成测试样本。网站自动审核走标准 API。不得将套餐密钥写入项目或以编程工具充当网站后端。
+
+## 网站自动修订与跨章复验
+
+- 操作见 v3/docs/运维/网站连写与改编复验.md。小说复核使用原章节、版本和正文校验，严格模式最多两轮修订并复审。作者明确提供的字面订正按章生效。早期时刻原文引证只用于模型复核，避免因出现相同时间直接误判。
+- 网站测试书在 v3/logs/serial-live/website-final，单独使用 MiniMax 审核，不修改站点默认值。离线模拟和成品复验分别走 bash v3/scripts/checks/serial-live/run.sh simulate 和 website-report。勿并发操作同一测试库，真实生成只在明确授权后运行。

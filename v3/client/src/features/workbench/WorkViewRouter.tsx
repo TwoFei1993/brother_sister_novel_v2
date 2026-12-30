@@ -1,3 +1,4 @@
+import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {scan} from '@shared/manuscript/inspect';
 import { needsReview } from '@shared/hooks/chapter-check';
 /**
@@ -73,7 +74,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
   const drift=useMemo(()=>{
     const rows=messages.filter(m=>m.chapter).slice(-6).map(m=>({chapter:m.chapter!.index,text:m.content}));
     if(rows.length<6)return;
-    const alerts=scan(rows,work.settings.targetChapterWords??3000);
+    const alerts=scan(rows,work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS);
     return alerts.find(a=>a.kind!=='篇幅')??alerts.at(-1);
   },[messages,work.settings.targetChapterWords]);
   const pendingChapter = chapters.find(needsReview);
@@ -116,7 +117,7 @@ export default function WorkViewRouter({ work, currentView, gen, hasMore, loadin
   return (
     <>
       {lastChapter && !gen.streaming && (
-        <ChapterReview chapter={pendingChapter??lastChapter} target={work.settings?.targetChapterWords} onAppend={() => void handleExtendChapter('append',pendingChapter??lastChapter)} />
+        <ChapterReview onReview={()=>void handleExtendChapter('review',pendingChapter??lastChapter)} chapter={pendingChapter??lastChapter} target={work.settings?.targetChapterWords} onAppend={() => void handleExtendChapter('append',pendingChapter??lastChapter)} />
       )}
       {/* 上下文截断提示（生成完成入库后由 useGenerate 记录；⚠ 手动可关） */}
       {gen.lastTruncated && (

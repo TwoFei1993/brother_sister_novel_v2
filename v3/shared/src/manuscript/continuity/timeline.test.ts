@@ -1,3 +1,6 @@
+import {correctFacts,blankPolicy,policySchema,instructions} from '../policy';
+import {mindAudit} from '../graph/mind';
+import {trimRevision,applyRevision,numbered} from './revision';
 import {it,expect} from 'vitest';
 import {audit,linked} from './timeline';
 import {impacts} from '../editing/impact';
@@ -102,4 +105,46 @@ it('手工设定和同章后填项有效，不向前套用未来身份',()=>{
  const list=audit([row(1,'林川说。'),row(3,'林川推门。'),row(4,'林川是大夫。')],
  [{...secret,name:'林川',from:3,state:'活着'},{...secret,name:'林川',from:3,state:'已死亡；身份：捕快'}]);
  expect(list.map(i=>i.kind)).toEqual(['生死矛盾','身份矛盾']);
+});
+it('只是描述状态，不把副词拼进人物姓名',()=>{
+ expect(audit([row(1,'机芯只是停摆。'),row(3,'机芯只是完整地停在原处。')])).toEqual([]);
+});
+it('处所和非人物数量陈述不作身份变化',()=>{
+ expect(audit([row(1,'里面是一台录音机。'),row(2,'里面是一只机械钟。')])).toEqual([]);
+});
+it('局部修订按原行号应用，忽略空行，不能重复修改或越界',()=>{
+ const raw='他抬起头。\n\n屋里无人。\n她向他招手。';
+ expect(numbered(raw)).toContain('[2] 屋里无人。');
+ const patch=(indices:number[])=>applyRevision(raw,JSON.stringify({edits:indices.map(line=>({line,text:'她在屋里。'}))}));
+ expect(patch([2])).toBe(raw.replace('屋里无人。','她在屋里。'));
+ for(const indices of [[1,1],[4],[5],[]])expect(()=>patch(indices)).toThrow();
+});
+it('两人各自使用普通手机不算转手，明确给出的物品仍检查',()=>{
+ expect(audit([row(1,'林川握着手机。'),row(2,'沈青拿出手机。')])).toEqual([]);
+ expect(audit([row(1,'林川把手机交给沈青。'),row(2,'林川拿出手机。')])[0]?.kind).toBe('物品归属');
+});
+it('事实规则只在章节区间命中，按长词优先替换一次，不猜人名且不递归',()=>{
+ const rule={from:3,until:5,forbid:'甲.乙',replacement:'丙',reason:'原文登记为丙'};
+ const p=policySchema.parse({...blankPolicy,factRules:[rule,{...rule,forbid:'甲',replacement:'丙'},{...rule,forbid:'丙',replacement:'丁'}]});
+ expect(correctFacts(p,2,'甲.乙')).toBe('甲.乙');
+ expect(correctFacts(p,3,'甲.乙和甲乙')).toBe('丙和丙乙');
+ expect(correctFacts(p,6,'甲.乙')).toBe('甲.乙');
+ expect(instructions(p,2)).not.toContain('原文登记为丙');
+ expect(instructions(p,4)).toContain('原文登记为丙');
+ expect(mindAudit(p,[row(4,'开头。\n甲.乙')])[0]).toMatchObject({chapter:4,line:2,kind:'事实约束'});
+ expect(policySchema.safeParse({...p,factRules:[{...rule,until:1}]}).success).toBe(false);
+});
+it('并列描述的“一个是”不是身份变化',()=>{
+ expect(audit([row(1,'一个是铅封旧伤，一个是封头崩角。')])).toEqual([]);
+});
+it('精简只删模型选中的中间段，保留开头和结尾，不低于下限',()=>{
+ const text='开头。\n次要细节。\n重要情节。\n结尾。';
+ expect(trimRevision(text,'{"remove":[1,4,2,3]}',10,12)).toBe('开头。\n\n重要情节。\n结尾。');
+ expect(trimRevision(text,'{"remove":[1,4,2,3]}',13,14)).toBe(text);
+});
+it('替换结果保留原禁用串时不自动反复追加',()=>{
+ const p={...blankPolicy,factRules:[{from:1,forbid:'值班室。',replacement:'值班室。事后归还。',reason:'借用'}]};
+ const original='收到寄存的铜哨。'.repeat(5)+'值班室。';
+ expect(correctFacts(p,1,original)).toBe(original);
+ expect(mindAudit(p,[row(1,original)])[0]?.kind).toBe('事实约束');
 });

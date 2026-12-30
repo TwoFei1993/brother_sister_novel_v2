@@ -60,11 +60,12 @@ export const novelChapterSchema = z.object({
   kind: z.literal('novel-chapter'),
   workId: z.string().min(1),
   prefs: prefsSchema,
-  mode: z.enum(['chapter', 'swipe', 'continue', 'append', 'expand']).default('chapter'),
+  mode: z.enum(['chapter', 'swipe', 'continue', 'append', 'expand', 'review']).default('chapter'),
   directive: z.string().default(''),
   chapters: z.number().int().min(1).max(50).default(1),
   outline: z.boolean().default(false), // true=第 2..N 章用大纲链
   targetId: z.string().optional(), // swipe/append/expand 目标消息 id
+  versionId: z.string().min(1).optional(),
   partial: z.string().optional(), // continue 半成品基底
   /** 批量发起的期望并发（1-4，书架弹窗透传）：全局「意图」非任务属性——handler 应用到
    *  novelQueue.setDesiredParallel（最近一次设置生效，调高主动放行），不落盘任务文件 */
@@ -219,6 +220,7 @@ export async function executeNovelChapter(task: TaskFile): Promise<void> {
       chapters: task.chapters ?? 1,
       outline: task.outline ?? false,
       ...(task.targetId ? { targetId: task.targetId } : {}),
+      ...(task.versionId ? { versionId: task.versionId } : {}),
       ...(task.partial ? { partial: task.partial } : {}),
       isCancelled: makeCancelChecker(task.id, task.workId, t0 + TASK_TIMEOUT_BASE_MS + CHAPTER_TASK_TIMEOUT_MS * (task.chapters ?? 1)),
       onProgress: sink.onProgress,

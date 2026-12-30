@@ -82,6 +82,7 @@ export interface TaskFile {
   chapters?: number;
   outline?: boolean;
   targetId?: string;
+  versionId?: string;
   partial?: string;
   cancelRequested?: boolean; // 取消标志：段间/章间生效（当前段跑完即停）
   progress?: TaskProgress; // 执行期增量；终态置 undefined
@@ -116,6 +117,7 @@ llmTasksRouter.post(
             chapters: body.chapters,
             outline: body.outline,
             targetId: body.targetId,
+            versionId: body.versionId,
             partial: body.partial,
           }
         : {

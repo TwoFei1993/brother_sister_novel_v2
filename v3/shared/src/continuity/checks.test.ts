@@ -1,3 +1,4 @@
+import {timeEvidence,reusedPassage} from './checks';
 import { BASE,makeBook } from '../engine/__tests__/worldbook-fixtures';
 import { scanWorldInfo } from '../engine/worldbook/scan';
 import { mergeForeshadows } from '../engine/prompt/novel/memory-extract';
@@ -77,4 +78,24 @@ it('世界书超预算项目从正文和命中清单同步移除，禁用条目�
   const scan=scanWorldInfo({books,chatTexts:['钥匙'],settings:BASE,retrieval:{query:'钥匙',budget:4}});
   expect(scan.before).toEqual(['常驻','铜锁']);
   expect(scan.activatedIds).toEqual(['world:1','world:2']);
+});
+it('任意起点连续照搬160字也能定位，159字和未来章节不误报',()=>{
+ const copy=Array.from({length:160},(_,i)=>i%20===0?'。':String.fromCharCode(0x4e00+i)).join('');
+ const rows=[{chapter:{index:2},content:'曾经'+copy+'旧事'}];
+ for(const n of [1,42,79,80,81]){
+   expect(reusedPassage('雨'.repeat(n)+copy+'风',3,rows)).toBe(2);
+ }
+ expect(reusedPassage('风'+copy.slice(1)+'雪',3,rows)).toBeUndefined();
+ expect(reusedPassage(copy,1,rows)).toBeUndefined();
+});
+it('跨章取回正文中部的时刻证据，只读当前版本，不误取未来和无关时刻',()=>{
+  const rows=[
+    {chapter:{index:2},content:'餐厅九点半开门。\n船钟两点零七分敲响，钟远随即预警。\n'+body.repeat(10)},
+    {chapter:{index:4},content:'船钟三点敲响。'},
+    {chapter:{index:5},content:'船钟四点敲响。'},
+  ];
+  const text='钟远听见船钟在两点零六分敲响。';
+  expect(timeEvidence(text,4,rows)).toEqual(['第2章第2行：船钟两点零七分敲响，钟远随即预警。']);
+  rows[0]!.content='毫不相干。';
+  expect(timeEvidence(text,4,rows)).toEqual([]);
 });

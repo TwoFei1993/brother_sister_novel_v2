@@ -1,4 +1,4 @@
-import { chapterRange } from './chapter-length';
+import { chapterRange, DEFAULT_TARGET_CHAPTER_WORDS } from './chapter-length';
 import { manualVersion, manualVersionName, type Message } from '../message';
 import { MAX_SWIPES } from './generation-flow';
 import { bodyLength } from './novel-review';
@@ -58,11 +58,13 @@ export function checkChapter(msg:Message,input:CheckInput):string[]{
   }
   if(/^(?:#{1,6}\s+|第[一二三四五六七八九十百千零〇两\d]+章[ \t])|<\/?(?:think|thinking|status|new_assets)\b/im.test(text))
     issues.push('正文夹带标题或模型标记');
+  if(/^（新角色[：、].*新势力.*新世界观设定.*）[。]?\s*$/m.test(text))
+    issues.push('正文夹带模型的设定提取说明，请移除后核对');
   return [...new Set(issues)].slice(0,10);
 }
 
 /** 已审核的版本留作回退；同一手改草稿再次保存时不重复创建版本。 */
-export function reviseChapter(m:Message,content:string,fork=false,target=3000):Message {
+export function reviseChapter(m:Message,content:string,fork=false,target=DEFAULT_TARGET_CHAPTER_WORDS):Message {
   if(content===m.content) return m;
   const base=m.swipes[m.swipeId];
   if(!base) throw new Error('当前版本不存在，请刷新后再编辑');

@@ -169,7 +169,7 @@ export default function WorkSettingsSheet({ work, onClose, onSaved }: WorkSettin
                 data-testid="chapter-words"
                 className="h-9 w-24 rounded-lg border border-[hsl(var(--border-soft))] bg-[hsl(var(--bg))] px-2 text-sm outline-none focus:border-[hsl(var(--accent))]"
               />
-              <span className="text-xs text-[hsl(var(--fg-muted))]">字（默认 3000）</span>
+                <span className="text-xs text-[hsl(var(--fg-muted))]">字（默认 4000，标准章 3000–5000 字）</span>
             </div>
             <div className="mt-2 flex items-center gap-3">
               <label htmlFor="chapter-count" className="w-24 shrink-0 text-sm">

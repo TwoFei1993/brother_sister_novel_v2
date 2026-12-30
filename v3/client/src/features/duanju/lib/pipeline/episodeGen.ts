@@ -1,3 +1,4 @@
+import {WRITING_MODEL} from '@shared/llm/source';
 /**
  * 单集剧本生成（设计共识 2026-11-26 第 3.3 节）：组装提示词 → 后台任务 → 清洗与校验。
  * 手动入口（剧本 tab 的改编 / 续写 / 重写）与流水线共用；结果先进草稿还是直接落库由调用方决定。
@@ -22,6 +23,7 @@ export interface LlmPrefsLite {
 /** rewrite=按作者意见重写现有剧本；缺省=按本集来源自动选择改编或续写 */
 export interface EpisodeGenOptions extends PollOptions {
   kind?: 'rewrite';
+  correction?: string;
   /** 重写时的修改意见 */
   directive?: string;
   /** 断点里的在途任务：先查它的状态，不盲目重提 */
@@ -43,6 +45,10 @@ export function episodeTaskBody(project: DuanjuProject, ep: DuanjuEpisode, prefs
   } else {
     const src = assembleEpisodeSource(project, ep);
     messages = src.mode === 'continue' ? buildContinueMessages(project, ep, src) : buildAdaptMessages(project, ep, src);
+    if(opts.correction && src.mode==='adapt'){
+      const last=messages.at(-1)!;
+      last.content+='\n上次输出未通过检查：'+opts.correction+'。请依据本集原文重新输出完整剧本，不写说明。';
+    }
     action = src.mode === 'continue' ? '续写剧本' : '改编剧本';
   }
   return {
@@ -50,12 +56,15 @@ export function episodeTaskBody(project: DuanjuProject, ep: DuanjuEpisode, prefs
     model: prefs.model,
     messages,
     thinking: false,
-    params: { max_tokens: 32000 },
+    params: action==='改编剧本' && prefs.source==='claude' && prefs.model===WRITING_MODEL
+      ? {max_tokens:4800,temperature:0.65} : { max_tokens: 32000 },
     label: `${action}·第${ep.index}集`,
   };
 }
 
 /** 生成某一集的剧本，返回清洗后的正文；模型没给出可用剧本时抛人话错误 */
+export class EpisodeValidationError extends Error {}
+
 export async function generateEpisodeScript(
   project: DuanjuProject,
   ep: DuanjuEpisode,
@@ -63,7 +72,7 @@ export async function generateEpisodeScript(
   opts: EpisodeGenOptions = {},
 ): Promise<string> {
   const text = cleanEpisodeScript(await runBgTask(episodeTaskBody(project, ep, prefs, opts), opts));
-  const problem = validateEpisodeScript(text);
-  if (problem) throw new Error(problem);
+  const problem = validateEpisodeScript(text,opts.kind!=='rewrite' && episodeGenMode(project,ep)==='adapt');
+  if (problem) throw new EpisodeValidationError(problem);
   return text;
 }

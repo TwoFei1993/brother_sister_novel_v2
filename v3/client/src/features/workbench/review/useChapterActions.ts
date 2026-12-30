@@ -8,7 +8,7 @@ import { saveRevision } from './ChapterSelection';
 
 export function useChapterActions(work:Work,gen:UseGenerateResult,lastChapter:Message|null){
   const messages=useWorkStore(s=>s.messages);
-  const upsertLocal=useWorkStore(s=>s.upsertLocal);
+  const upsertLocal=(m:Message)=>useWorkStore.getState().upsertLocalFor(work.id,m);
   // ---------- novel 生成动作（CommandBar） ----------
 
   async function handleGenerate(directive: string): Promise<void> {
@@ -43,11 +43,11 @@ export function useChapterActions(work:Work,gen:UseGenerateResult,lastChapter:Me
   }
 
   /** 本章加长/续写（用户需求）：对最后一章 append（续写新剧情）或 expand（扩写加厚），新内容为其新候选 */
-  async function handleExtendChapter(mode: 'append' | 'expand', selected=lastChapter): Promise<void> {
+  async function handleExtendChapter(mode: 'append' | 'expand' | 'review', selected=lastChapter): Promise<void> {
     if (gen.streaming || !selected) return;
     const msg = await gen.extendChapter(work, useWorkStore.getState().messages, selected, mode);
     if (msg) upsertLocal(msg);
-    else alert(`${mode === 'append' ? '续写' : '加长'}未产出有效内容（模型可能过载），请重试`);
+    else alert(`${mode === 'append' ? '续写' : mode==='review'?'复核':'加长'}未产出有效内容（模型可能过载），请重试`);
   }
 
   // ---------- A 对话流视图（DialogView）动作 ----------

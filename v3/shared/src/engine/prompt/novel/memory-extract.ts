@@ -37,9 +37,13 @@ export function hashId(text: string): string {
   return Math.abs(h).toString(36);
 }
 
-export const MEMORY_EXTRACT_SYSTEM = `你是小说连载的连续性编辑。按时间顺序阅读所给章节，严格输出 JSON。
-{"characterState":"保留未变化的旧事实并更新每人位置、生死伤势、能力限制、物品得失、关系、已知秘密与未知信息，不超过600字","event":"用章号、故事时间、事件和后果概括本阶段关键转折，150字内","foreshadows":[{"desc":"新埋的未回收伏笔"}]}
+export function memorySystem(graphExtract: boolean): string {
+  const hints = graphExtract ? '[]' : '[{"desc":"新埋的未回收伏笔"}]';
+  return `你是小说连载的连续性编辑。按时间顺序阅读所给章节，严格输出 JSON。
+{"characterState":"保留未变化的旧事实并更新每人位置、生死伤势、能力限制、物品得失、关系、已知秘密与未知信息，不超过600字","event":"用章号、故事时间、事件和后果概括本阶段关键转折，150字内","foreshadows":${hints}}
 只采信正文明确事实。死亡、转交、消耗、受伤等状态必须延续至有明确改变。不要把猜测和未来计划写成既成事实。无新增伏笔给空数组。`;
+}
+export const MEMORY_EXTRACT_SYSTEM = memorySystem(false);
 
 /** 剥掉推理模型的思考段：里面的示例 JSON、没闭合的花括号都会干扰定位真正的结果 */
 function stripThinking(raw: string): string {

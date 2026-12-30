@@ -56,6 +56,15 @@ export function mindAudit(p:Policy,rows:BookRow[]):Finding[]{
     if(!facts.has(k.fact))facts.set(k.fact,Infinity);
     known.set(name,facts);
   }
+  for(const rule of p.factRules??[]){
+    for(const row of rows){
+      if(row.chapter<rule.from || (rule.until && row.chapter>rule.until))continue;
+      const at=row.text.indexOf(rule.forbid);
+      if(at<0)continue;
+      const line=row.text.slice(0,at).split('\n').length;
+      issues.push({kind:'事实约束',chapter:row.chapter,line,detail:'第'+line+'行出现「'+rule.forbid+'」，'+rule.reason});
+    }
+  }
   if(!known.size)return issues;
   for(const {chapter,text} of rows){
     if(!/知道|得知|知晓|说出/.test(text))continue;

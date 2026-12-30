@@ -1,4 +1,7 @@
+import {blankPolicy} from '@shared/manuscript/policy';
 import { usageSummary } from '../services/usage';
+import {writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
 import { chapterMsg, seedMessages } from './novel-fixture';
 import { reviseChapter, needsReview } from '@shared/hooks/chapter-check';
 import request from 'supertest';
@@ -42,6 +45,12 @@ it('按纲生成同时检查禁令、无对白和标题偏离',async()=>{
   expect(r.failed).toContain('对白');
   expect(r.failed).toContain('渡口送别');
 });
+it('跨数章复制连续短对白，即使换行变化也要暂停',async()=>{
+  const reused=Array.from({length:24},(_,i)=>'“我查过第'+i+'页。”\n“那再往后翻。”').join('\n');
+  await seedMessages([chapterMsg('first',1,'开头。'+reused+'结尾。'),chapterMsg('other',8,'天亮了。')]);
+  mockUpstream([ans('风声。'+reused.replace(/\n/g,'\n\n')+text(1650))]);
+  expect((await runOrchestrate({})).failed).toContain('第1章');
+});
 it('字数自指错误和重复段落应指出具体问题',async()=>{
   const para='黑色轿车停在城门口，夜风拂过车窗，守卫从车夫的手里接过那封火漆还没有完全凝固的密信。';
   mockUpstream([ans('标签只有四个字：春季图书目录。\n'+para+'\n'+text(1850)+'\n'+para)]);
@@ -58,6 +67,51 @@ it('严格复核遇到审核失败必须保稿暂停',async()=>{
 });
 const pass={plot:true,characters:true,continuity:true,instructions:true,issues:[]};
 const fail={...pass,continuity:false,issues:['前章已交出信，本章仍持有']};
+it('标准章两段 MiniMax 正文、智谱审核、MiniMax 改稿、智谱复审，改稿来源正确',async()=>{
+  await seedWork(mkWork({targetChapterWords:4000}));
+  await writeFile(join(process.env.DATA_DIR!,'secrets.json'),JSON.stringify({
+    claude:{apiKey:'mock-writer'},zhipu:{apiKey:'mock-review'}
+  }));
+  const writer='MiniMax-M3.1-Flash';
+  const models:string[]=[];
+  const revised='已送出信件。'+text(3994);
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body)) as {model:string;stream?:boolean};
+    models.push(body.model);
+    if(String(url).includes('bigmodel.cn')){
+      const content=JSON.stringify(models.length===3?fail:pass);
+      return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
+    }
+    if(!body.stream)return Response.json({content:[{type:'text',text:revised}],stop_reason:'end_turn'});
+    const part=models.length===1?text(2400):'渡口归来。'+text(4000).slice(2400);
+    const events=[
+      {type:'content_block_delta',delta:{type:'text_delta',text:part}},
+      {type:'message_delta',delta:{stop_reason:'end_turn'}},{type:'message_stop'}
+    ];
+    return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  const result=await runOrchestrate({prefs:{source:'claude',model:writer,semanticReview:true}});
+  expect(result.failed).toBeUndefined();
+  expect(models).toEqual([writer,writer,'glm-5.3-flash',writer,'glm-5.3-flash']);
+  const [chapter]=await readMessages();
+  expect(chapter.content).toBe(revised);
+  expect(chapter.swipes[chapter.swipeId].generator).toBe('claude/'+writer);
+});
+it('润色达到输出上限时不新增残缺候选，正常原稿仍记为通过',async()=>{
+  mockUpstream([ans(text(1900)),{json:text(1901),finish:'max_tokens'}]);
+  const result=await runOrchestrate({prefs:{...PREFS,polishModel:'polish'}});
+  expect(result.done).toBe(1);
+  expect(calls).toHaveLength(2);
+  expect((await readMessages())[0].swipes).toHaveLength(1);
+});
+it('修订稿字数达标但上游明确截断，原章待核且不提交二次复审',async()=>{
+  const original=text(1900);
+  mockUpstream([ans(original),{json:JSON.stringify(fail)},{json:text(1901),finish:'length'},{json:JSON.stringify(pass)}]);
+  const result=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(result.done).toBe(0);
+  expect((await readMessages())[0].content).toBe(original);
+  expect(calls).toHaveLength(3);
+});
 it('剧情复核发现矛盾，修订后经第二次审核通过才计数，原稿保留',async()=>{
   const original=text(1900);
   const revised='旧信已经交出。'+text(1900);
@@ -71,6 +125,8 @@ it('剧情复核发现矛盾，修订后经第二次审核通过才计数，原�
   ]);
   expect(m.swipes.map(v=>v.content)).toEqual([original,revised]);
   expect(m.swipes.map(v=>v.review?.status)).toEqual(['pending','model']);
+  expect(calls.map(c=>c.model)).toEqual(['m3','glm-5.3-flash','m3','glm-5.3-flash']);
+  expect(vi.mocked(fetch).mock.calls.map(([url])=>String(url).includes('bigmodel.cn'))).toEqual([false,true,false,true]);
   expect(calls).toHaveLength(4);
 });
 it('复审不通过时停在原稿，不连写也不反复调用',async()=>{
@@ -186,4 +242,58 @@ it('逾期堆积不挤掉本章到期的伏笔，未埋设和已回收内容不�
   expect(prompt).toContain('当章谜底');
   expect(prompt).toContain('本章计划回收');
   expect(prompt).not.toMatch(/尚未埋下|早已回收/);
+});
+it('严格连写把正常停笔的短章补齐，修订引入的跨章冲突也要再次修复',async()=>{
+  await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
+  await seedMessages([chapterMsg('first',1,'陶青去世。')]);
+  mockUpstream([ans(text(1400)),{json:JSON.stringify(pass)},{json:'陶青推门。'+text(1900)},{json:'钟岚推门。'+text(1900)},{json:JSON.stringify(pass)}]);
+  const r=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(r.failed).toBeUndefined();
+  const m=(await readMessages())[1];
+  expect(m.swipes.map(v=>v.review?.status)).toEqual(['pending','pending','model']);
+  expect(m.swipes[1].review?.issues.join()).toContain('陶青去世');
+  expect(m.content).toContain('钟岚推门');
+  expect(calls).toHaveLength(5);
+});
+it('不开模型时严格连写也阻止无依据取回旧物',async()=>{
+  await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
+  await seedMessages([chapterMsg('first',1,'钟衡把铜哨交给钟岚。')]);
+  mockUpstream([ans('钟衡拿出铜哨。'+text(1900))]);
+  const r=await runOrchestrate({chapters:2});
+  expect(r.failed).toContain('物品归属');
+  expect(calls).toHaveLength(1);
+});
+it('严格复核同时检查触顶长稿的剧情，只采纳完整压缩并复审通过的新版本',async()=>{
+  await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
+  mockUpstream([{sse:{text:text(2900),finish:'length'}},{json:JSON.stringify(fail)},
+    {json:text(1900)+'\n<new_assets></new_assets>'},{json:JSON.stringify(pass)}]);
+  const r=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(r.failed).toBeUndefined();
+  const [m]=await readMessages();
+  expect(m.swipes[0].review?.issues.join()).toContain('前章已交出信');
+  expect(m.content).toBe(text(1900));
+  expect(m.swipes[1].review?.status).toBe('model');
+  expect(calls).toHaveLength(4);
+});
+it('审核材料不携带初稿输出指令，保留作者要求、人物设定与前文原句',async()=>{
+  await seedWork(mkWork({authorNote:'细写动作',pinnedState:'旧钟慢七分钟'}));
+  await seedMessages([chapterMsg('old',1,'两人来到码头。')]);
+  mockUpstream([ans(text(1900)),{json:JSON.stringify(pass)}]);
+  const r=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(r.done).toBe(1);
+  const inputs=JSON.stringify(calls[1].messages);
+  for(const term of ['细写动作','旧钟慢七分钟','两人来到码头。'])expect(inputs).toContain(term);
+  expect(inputs).not.toContain('new_assets');
+});
+it('现稿复核拒绝过期请求，并拦截与固定设定和后续章纲冲突的缺件',async()=>{
+  await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true},pinnedState:'机芯始终完整保留',
+    chapterOutlines:[{index:17,title:'发条',plot:'钟衡检查旧钟机芯。'}]}));
+  const old=chapterMsg('first',1,'钟壳内部没有机芯，只有纸。'+text(1900));
+  await seedMessages([old]);
+  mockUpstream([{json:'钟背夹层里放着纸。'+text(1900)},{json:JSON.stringify(pass)}]);
+  const task={mode:'review' as const,prefs:{...PREFS,semanticReview:true},targetId:old.id,partial:old.content,versionId:old.swipes[0].id};
+  expect((await runOrchestrate({...task,versionId:'stale'})).done).toBe(0);
+  expect((await runOrchestrate(task)).done).toBe(1);
+  expect((await readMessages())[0].swipes[0].review?.issues.join()).toContain('第17章');
+  expect(calls).toHaveLength(2);
 });

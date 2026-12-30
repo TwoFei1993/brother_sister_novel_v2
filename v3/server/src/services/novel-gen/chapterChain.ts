@@ -1,4 +1,5 @@
-import { chapterRange } from '@shared/hooks/chapter-length';
+import {chapterRange,DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
+import {flashWriter} from '../llm/budget';
 /**
  * server 端单章生成链（M2 Task 3.2；移植源 client useGenerate.ts 的 generateChapter
  * :376-535 与 continueTruncated :297-354，D5 逐点对齐不允许语义漂移）。
@@ -107,7 +108,7 @@ export async function continueTruncated(
   runOpts: (partial: string) => RunOpts,
 ): Promise<Message | null> {
   let msg = first;
-  const targetWords = st.work.settings.targetChapterWords ?? 3000;
+  const targetWords = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   for (let rounds = 0; rounds < MAX_TRUNCATE_ROUNDS && msg; rounds += 1) {
     if (st.isCancelled()) break; // 段间取消（client 由 abort 实现，server 读任务文件标志）
     if (!looksTruncated(st.finish, msg.content, targetWords)) break;
@@ -141,9 +142,11 @@ export async function continueTruncated(
 export async function generateOneChapter(st: ChainState, directive: string): Promise<ChapterOutcome> {
   // 重试复用同一 targetId：入库按 messageId 幂等 upsert，重试结果覆盖首次无效行
   const targetId = randomUUID();
-  const tw = st.work.settings.targetChapterWords ?? 3000;
-  const parts = Math.max(1, Math.ceil(tw / SEGMENT_WORDS));
-  const thinkingOn = st.prefs.thinking !== false;
+  const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
+  const single=tw===4000 && flashWriter(st.prefs) && st.prefs.semanticReview &&
+    st.work.settings.writingPolicy?.strict && st.prefs.thinking===false && (st.prefs.maxTokens??8192)>=8192;
+  const parts = single?1:Math.max(1, Math.ceil(tw / SEGMENT_WORDS));
+  const thinkingOn = st.prefs.thinking ?? !flashWriter(st.prefs);
   // 段预算 = 段目标字数直算（+600 旧 buffer 移除——「写满预算」型模型下 buffer 就是超写额度）
   const segmentBudget = calcOutputBudget(SEGMENT_WORDS, thinkingOn, 1);
   st.interrupted = undefined;

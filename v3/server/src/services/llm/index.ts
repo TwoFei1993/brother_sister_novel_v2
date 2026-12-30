@@ -14,6 +14,7 @@ import { readJson } from '../../storage/store';
 import {
   buildUpstreamRequest,
   extractFullText,
+  extractFullFinish,
   extractStreamDelta,
   sseDataLines,
   type SecretsFull,
@@ -34,6 +35,7 @@ export class LlmError extends Error {
   constructor(
     public readonly code: LlmErrorCode,
     message: string,
+      public readonly quotaExhausted = false,
   ) {
     super(message);
     this.name = 'LlmError';
@@ -105,7 +107,12 @@ export function translateUpstreamError(status: number, bodyText: string): LlmErr
     return new LlmError('LLM_UPSTREAM', `【max_tokens 超限】上游拒绝该输出预算：${bodyText.slice(0, 200)}`);
   }
   if (status === 401 || status === 403) return new LlmError('LLM_AUTH', `密钥无效或无访问权限（上游 ${status}）`);
-  if (status === 429) return new LlmError('LLM_QUOTA', '上游额度不足或触发限流（429），请稍后再试');
+  if (status === 429) {
+    if (/已达到\s*Token Plan\s*用量上限|余额不足或无可用资源包|insufficient_quota/i.test(bodyText)) {
+      return new LlmError('LLM_QUOTA', '上游套餐额度已用完或余额不足（429），请检查用量或切换模型', true);
+    }
+    return new LlmError('LLM_QUOTA', '上游额度不足或触发限流（429），请稍后再试');
+  }
   if (status >= 500) return new LlmError('LLM_NET', `上游服务异常（${status}），请稍后再试`);
   return new LlmError('LLM_UPSTREAM', `上游请求失败（${status}）：${bodyText.slice(0, 200)}`);
 }
@@ -186,7 +193,8 @@ async function* generateEvents(input: GenerateInput): AsyncGenerator<StreamEvent
 
     if (!input.stream) {
       const json = (await res.json()) as Record<string, unknown>;
-      yield { kind: 'text', text: extractFullText(input.source, json), raw: null };
+      const finish = extractFullFinish(input.source, json);
+      yield { kind: 'text', text: extractFullText(input.source, json), ...(finish ? { finish } : {}), raw: null };
       emitted = true;
       yield { kind: 'done' };
       return;

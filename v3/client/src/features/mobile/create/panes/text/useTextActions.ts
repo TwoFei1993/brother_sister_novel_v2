@@ -77,10 +77,10 @@ export function useTextActions({work,current,gen,onPick,onDone}:TextProps){
 
   /** 本章加长/续写（mode=append|expand 任务）：对当前章 append（续写新剧情）/ expand（扩写加厚）；
    *  失败原因经槽 error 提示条展示（任务层统一失败面） */
-  async function extend(mode: 'append' | 'expand'): Promise<void> {
+  async function extend(mode: 'append' | 'expand' | 'review'): Promise<void> {
     if (!current || myStreaming || otherStreaming) return;
     const msg = await gen.extendChapter(work, useWorkStore.getState().messages, current, mode);
-    if (msg) onDone(msg);
+    if (msg && useWorkStore.getState().upsertLocalFor(work.id,msg)) onDone(msg);
   }
 
   /** 章节改名（用户需求）：PATCH 消息整行（chapter.title），失败回滚并抛错给行内编辑提示 */

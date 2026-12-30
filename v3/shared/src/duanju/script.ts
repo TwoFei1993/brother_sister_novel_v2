@@ -65,6 +65,8 @@ export const PipelineCheckpointSchema = z.strictObject({
   cursor: z.number().int().positive(),
   /** 在途后台任务 id：续跑先查它的状态——已完成直接取结果，运行中接着轮询，失败或丢失才重提 */
   taskId: z.string().optional(),
+  /** 新断点同时记录分集身份，旧断点只按集号匹配。 */
+  episodeId: z.string().optional(),
   failed: z.array(PipelineFailureSchema),
   paused: z.boolean().optional(),
   /** 只写剧本、不拆镜头（剧本 tab 的「一键改编全部未写集」）。写进断点：被动中断后续跑照旧只写剧本 */

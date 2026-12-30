@@ -153,7 +153,7 @@ describe('WorkSettingsSheet 绑定编辑', () => {
 });
 
 describe('WorkSettingsSheet 生成目标（每章字数/目标章节数）', () => {
-  it('初值来自作品设置（缺省字数回退 3000），保存 PATCH 携两字段', async () => {
+  it('初值来自作品设置，保存 PATCH 携两字段', async () => {
     const base = workFixture(['b1']);
     base.settings = { ...base.settings, targetChapterWords: 5000, desiredChapterCount: 12 };
     const c = await mountSheet(base);
@@ -175,7 +175,7 @@ describe('WorkSettingsSheet 生成目标（每章字数/目标章节数）', () 
     );
   });
 
-  it('字数输入空串/非法值保存时兜底回退默认 3000', async () => {
+  it('字数输入空串/非法值保存时兜底回退默认 4000', async () => {
     const c = await mountSheet(workFixture(['b1']));
     await setInput(q(c, 'chapter-words') as HTMLInputElement, '');
     await act(async () => {
@@ -185,7 +185,7 @@ describe('WorkSettingsSheet 生成目标（每章字数/目标章节数）', () 
     expect(updateWorkMock).toHaveBeenCalledWith(
       'w1',
       expect.objectContaining({
-        settings: expect.objectContaining({ targetChapterWords: 3000 }),
+        settings: expect.objectContaining({ targetChapterWords: 4000 }),
       }),
     );
   });

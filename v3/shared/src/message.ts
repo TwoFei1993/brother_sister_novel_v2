@@ -20,7 +20,14 @@ export const AcceptChapterSchema = z.strictObject({versionId:z.string().min(1), 
 
 export const ChapterVerdictSchema = z.strictObject({
   plot: z.boolean(), continuity: z.boolean(), characters: z.boolean(), instructions: z.boolean(),
-  issues: z.array(z.string().trim().min(1).max(500)).max(10),
+  issues: z.array(z.union([
+    z.string().trim().min(1).max(500),
+    z.strictObject({
+      issue:z.string().trim().min(1).max(500),
+      evidence:z.string().trim().min(1).max(500),
+      fix:z.string().trim().min(1).max(500),
+    }).transform(v=>v.issue+'。证据：'+v.evidence+'。修法：'+v.fix),
+  ])).max(10),
 });
 
 export const SyncParagraphSchema=z.strictObject({

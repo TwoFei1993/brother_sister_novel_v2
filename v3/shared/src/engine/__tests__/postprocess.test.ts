@@ -15,6 +15,19 @@ import {
   sanitizeOutput,
 } from '../prompt/postprocess';
 
+it('小说入库清掉独占末行的空角色标记，保留正文中的同名对话', () => {
+  const story = '灯灭了。\n小说家：我知道。\n他走了。';
+  for (const suffix of ['小说家:', '小说家：。','（新角色：沈遥。新势力：无。新世界观设定：无。）。',
+    '（写作要求之外的一项辅助任务：重复说明\n没有新内容就输出 （空块）。除该块外不要输出任何解释。）。']) {
+    expect(postprocessMessage(story + '\n\n' + suffix, { stripChatter: true }).content).toBe(story);
+  }
+});
+
+it('中文章号由入库序号统一显示，不重复保留在标题里', () => {
+  expect(parseChapterTitle('# 第一章 停在两点\n钟停了。').title).toBe('停在两点');
+  expect(parseChapterTitle('# 第二十一章：错位\n钟响了。').title).toBe('错位');
+});
+
 /** 正则脚本快捷构造：ai_output（placement 2）双 false = 全时轨道 */
 function makeScript(overrides: Partial<TavernRegexScript> = {}): TavernRegexScript {
   return {

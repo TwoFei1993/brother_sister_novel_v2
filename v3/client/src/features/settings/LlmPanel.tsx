@@ -62,7 +62,7 @@ export function SourcePicker() {
           <input type="checkbox" data-testid="semantic-review" checked={!!semanticReview}
             onChange={e=>setLlmPrefs({semanticReview:e.target.checked})} />
           <span>小说剧情与人物复核
-            <small className="block">使用当前模型核对前文和设定。发现问题时尝试修订一次并复审，保留原稿。每章最多额外发起三次模型请求，可能计费。</small>
+            <small className="block">小说和短剧默认用 MiniMax-M3.1-Flash。小说默认由智谱 glm-5.3-flash 审核，需要智谱密钥和可用额度。保留原稿，由写作模型修订后复审。普通模式最多修订一次，严格模式最多两次，每章分别最多额外调用三次、五次，可能计费。</small>
           </span>
         </label>
       </fieldset>

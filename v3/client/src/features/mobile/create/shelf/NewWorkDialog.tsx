@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { createWork } from '../../../../api/works';
 import { listCharacters, listWorldbooks, listPresets } from '../../../../api/library';
 import { attributeAssets } from '../../../misc/wizard/importAll';
-import { defaultNovelSettings, type FormatType, type FandomType, type StoryTone, type WritingStyle } from '@shared/work';
+import { defaultNovelSettings, initialChapterWords, type FormatType, type FandomType, type StoryTone, type WritingStyle } from '@shared/work';
 import { DEFAULT_TARGET_EPISODES } from '@shared/duanju';
 import type { PresetPromptOverrides } from '@shared/engine/prompt/preset-overrides';
 import { GENRE_OPTIONS, type Genre } from '../../../bookshelf/genres';
@@ -83,6 +83,7 @@ export default function NewWorkDialog({ onClose, onCreated }: { onClose: () => v
                 genre,
                 writingStyle,
                 format,
+                targetChapterWords: initialChapterWords(format),
                 storyTones: tones,
                 customStoryTone: customTone.trim(),
                 // 建书时勾过的预设条目随书下发；没动过则不写，保留资料页 AI 预选的触发条件

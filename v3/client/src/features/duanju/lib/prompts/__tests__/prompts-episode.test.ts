@@ -89,6 +89,16 @@ describe('改编：从原文切片', () => {
   });
 });
 
+it('计划最后一集的改编、续写和重写都收束主线', () => {
+  const ep=episode(12);
+  const p=project({episodes:[ep]});
+  const src=assembleEpisodeSource(p,ep);
+  for(const messages of [buildAdaptMessages(p,ep,src),buildContinueMessages(p,ep,src),buildRewriteMessages(p,ep,'剧本','修改')]){
+    expect(messages[0]!.content).toContain('收束主线');
+    expect(messages[0]!.content).not.toContain('结尾停在悬念钩子上');
+  }
+});
+
 describe('续写：按梗概', () => {
   const p = project({
     script: { source: 'pasted', text: '第 1 集的剧本正文', confirmed: true, scope: 'episode1', updatedAt: 1 },
@@ -109,6 +119,17 @@ describe('续写：按梗概', () => {
     expect(user).toContain('【前文格式范例】');
     expect(user).toContain('第 1 集的剧本正文'); // 第 1 集没有另存剧本：格式范例也取自原文
     expect(user).not.toContain('【本集对应原文】');
+  });
+
+  it('乱序保存时仍按集号选最近两集和格式范例，不改动原数组', () => {
+    const ep = episode(4);
+    const shuffled = project({ ...p, episodes: [
+      p.episodes[2]!, episode(2, { script:'第二集正文' }), ep, p.episodes[0]!,
+    ] });
+    const user = userOf(buildContinueMessages(shuffled, ep, assembleEpisodeSource(shuffled, ep)));
+    expect(user).toContain('【最近剧本（全文）】\n第 2 集');
+    expect(user).toContain('【前文格式范例】（排版与写法照此）\n第三集正文开头');
+    expect(shuffled.episodes.map(e => e.index)).toEqual([3,2,4,1]);
   });
 
   it('最近两集全文 + 更早各集只带结尾', () => {
@@ -140,9 +161,22 @@ describe('产出清洗与校验', () => {
     expect(cleanEpisodeScript('以下是第 2 集剧本：\n场1 外·山道·日\n正文')).toBe('场1 外·山道·日\n正文');
   });
 
+  it('原文改编拦截沿用上集编号、缺对白、超场次和篇幅异常',()=>{
+    const scenes=Array.from({length:8},(_,i)=>'场'+(i+1)+' 内·小屋·日\n'+'雨'.repeat(90)+'\n阿南：走吧，再不出发就要错过最后一班船了，你去把车开过来。');
+    const valid=scenes.join('\n');
+    expect(validateEpisodeScript(valid,true)).toBeNull();
+    expect(validateEpisodeScript(valid.replaceAll(/阿南：.+/g,'阿南：走。'),true)).toContain('秒');
+    expect(validateEpisodeScript(valid.replaceAll('阿南：','动作：'),true)).toContain('对白');
+    expect(validateEpisodeScript(valid+'[/SFX][SFX]',true)).toContain('配对');
+    expect(validateEpisodeScript(valid.replace('场1','场7'),true)).toContain('编号');
+    expect(validateEpisodeScript(valid.replace('阿南：走吧，再不出发就要错过最后一班船了，你去把车开过来。',''),true)).toContain('对白');
+    expect(validateEpisodeScript(valid+'\n'+valid,true)).toContain('场次');
+    expect(validateEpisodeScript(valid.replaceAll('雨'.repeat(90),'雨'.repeat(40)),true)).toContain('800');
+  });
   it('空 / 过短 → 人话原因；正常 → null', () => {
     expect(validateEpisodeScript('  \n ')).toBe('模型没有输出剧本');
     expect(validateEpisodeScript('短'.repeat(199))).toContain('剧本过短');
+    expect(validateEpisodeScript('场一' + ' \n'.repeat(120) + '结束')).toContain('剧本过短');
     expect(validateEpisodeScript('字'.repeat(200))).toBeNull();
   });
 });

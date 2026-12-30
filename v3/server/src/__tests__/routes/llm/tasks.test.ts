@@ -50,7 +50,7 @@ const createBody = {
 };
 
 /** mock 上游：OpenAI 兼容流式 SSE（execute 已改 stream:true——增量帧保活，长任务不撞空闲超时） */
-function mockUpstream(text: string, status = 200): ReturnType<typeof vi.fn> {
+function mockUpstream(text: string, status = 200, finish = 'stop'): ReturnType<typeof vi.fn> {
   if (status !== 200) {
     return vi.fn().mockResolvedValue(
       new Response('upstream error', { status, headers: { 'Content-Type': 'text/plain' } }),
@@ -58,7 +58,7 @@ function mockUpstream(text: string, status = 200): ReturnType<typeof vi.fn> {
   }
   const frames = [
     `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`,
-    `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`,
+    `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: finish }] })}\n\n`,
     'data: [DONE]\n\n',
   ];
   const stream = new ReadableStream({
@@ -88,6 +88,17 @@ afterEach(async () => {
 });
 
 describe('LLM 后台任务', () => {
+  it('分集剧本达到输出上限，保留部分文本但不能交给后续拆镜', async () => {
+    const text = '场一 内景。\n小明：船已经到岸了。\n'.repeat(20);
+    vi.stubGlobal('fetch', mockUpstream(text, 200, 'length'));
+    const api = authed(testApp());
+    const sub = await api.post('/api/llm/tasks').send({...createBody, label:'续写剧本·第2集'});
+    expect(sub.status).toBe(202);
+    await vi.waitFor(async () => {
+      const res = await api.get(`/api/llm/tasks/${sub.body.taskId}`);
+      expect(res.body).toMatchObject({status:'failed', text:text.trim(), error:expect.stringContaining('截断')});
+    }, {timeout:3000});
+  });
   it('提交 202 + 轮询 running → done（结果永久保留 draft，幂等可重取）', async () => {
     vi.stubGlobal('fetch', mockUpstream('拆解结果全文。'));
     const app = testApp();

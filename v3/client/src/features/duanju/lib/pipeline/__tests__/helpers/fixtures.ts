@@ -17,7 +17,9 @@ export const shotLabel = (n: number): string => `流水线·拆镜头第${n}集`
 
 /** 一集合格的剧本正文（≥200 字，带集号便于断言来源） */
 export function scriptText(n: number): string {
-  return `场1 内·地点${n}·日\n${`这是第${n}集的正文。`.repeat(30)}`;
+  return Array.from({length:8},(_,i)=>
+    `场${i+1} 内·地点${n}·日\n${`这是第${n}集的正文。`.repeat(11)}\n小明：我在家门口等你等了一个小时。第${n}集第${i+1}场到此结束。`
+  ).join('\n\n');
 }
 
 export const CHARACTERS_JSON = JSON.stringify([
@@ -43,7 +45,12 @@ export function happyPathReplies(episodes: number): Array<[string, TaskReplyLike
   for (let n = 1; n <= episodes; n += 1) {
     out.push([adaptLabel(n), { status: 'done', text: scriptText(n) }]);
     out.push([continueLabel(n), { status: 'done', text: scriptText(n) }]);
-    out.push([shotLabel(n), { status: 'done', text: SHOTS_JSON }]);
+    const shots=Array.from({length:8},(_,i)=>({
+      shotSize:'中景',scriptScene:i+1,actionStart:'走近',actionEnd:'停住',durationSec:10,
+      endState:'站在门口',gridParts:['走近','伸手','敲门','站定'],
+      speaker:'小明',dialog:'我在家门口等你等了一个小时。第'+n+'集第'+(i+1)+'场到此结束。',characters:['小明'],scene:'家门口'
+    }));
+    out.push([shotLabel(n), { status: 'done', text: JSON.stringify(shots) }]);
   }
   return out;
 }

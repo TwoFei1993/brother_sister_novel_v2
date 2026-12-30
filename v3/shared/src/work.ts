@@ -6,6 +6,8 @@
  * Work 为内部格式：strict 严格校验。
  */
 import {policySchema} from './manuscript/policy';
+import { DEFAULT_TARGET_CHAPTER_WORDS } from './hooks/chapter-length';
+export { DEFAULT_TARGET_CHAPTER_WORDS };
 import { z } from 'zod';
 
 // ---------- 旧站枚举（原样移植，中文字面量直接作值） ----------
@@ -71,21 +73,21 @@ export const FORMAT_PRESETS: Partial<Record<FormatType, FormatPreset>> = {
   },
   novel_fanqie: {
     label: '番茄小说',
-    chapterWords: 2200,
+    chapterWords: DEFAULT_TARGET_CHAPTER_WORDS,
     chapters: 0, // 连载不设限
-    structureNote: '番茄连载体：单章 2000-2500 字自成一个小高潮；每 10 章一个大情节段落；黄金三章原则（前三章定生死）',
+    structureNote: '番茄连载体：单章自成一个小高潮；每 10 章一个大情节段落；黄金三章原则（前三章定生死）',
     formatNote:
-      '番茄体：快节奏强钩子——每章开头承接上章钩子、结尾必留新钩；对话占比高、句子短；' +
+      '番茄体：快节奏强钩子——开头承接上章，连载中留新钩，计划末章收束；对话占比高、句子短；' +
       '信息密度优先，删一切慢热铺垫；升级/打脸/收获等爽点节奏稳定供应',
   },
   novel_qidian: {
     label: '起点小说',
-    chapterWords: 3600,
+    chapterWords: DEFAULT_TARGET_CHAPTER_WORDS,
     chapters: 0,
-    structureNote: '起点连载体：单章 3000-4000 字；前三章完成世界观铺陈与主角金手指亮相；升级体系清晰、每个大情节段有明确成长',
+    structureNote: '起点连载体：前三章完成世界观铺陈与主角金手指亮相；升级体系清晰、每个大情节段有明确成长',
     formatNote:
       '起点体：爽点前置、渐进化升级——主角每次行动都有目标与收获；铺垫扎实、世界观细节随剧情自然展开；' +
-      '对话与叙述均衡；章末留期待感但不必强反转',
+      '对话与叙述均衡；连载中章末留期待感但不必强反转，计划末章收束',
   },
   script_hongguo: {
     label: '红果短剧剧本',
@@ -213,8 +215,9 @@ export const CHAT_REPLY_LENGTH_RANGE: Record<ChatReplyLength, { min: number; max
   long: { min: 800, max: 1500 },
 };
 
-/** novel 模式每章目标字数缺省值（缺省视为 3000；兜底主提示词与末尾写作要求共用） */
-export const DEFAULT_TARGET_CHAPTER_WORDS = 3000;
+export function initialChapterWords(format: FormatType): number {
+  return formatPresetOf(format)?.chapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
+}
 
 /** 章节大纲条目（一键导入大纲，Word 实测反馈）：生成第 N 章时按 index 匹配注入本章要点 */
 export const ChapterOutlineItemSchema = z.object({
@@ -291,7 +294,7 @@ export const NovelSettingsSchema = z.strictObject({
   summaryUpTo: z.number().int().nonnegative().optional(),
   /** chat 模式回复长度档位（短/中/长，缺省视为 medium）；novel 模式不消费此字段 */
   chatReplyLength: ChatReplyLengthSchema.optional(),
-  /** novel 模式每章目标字数（缺省视为 3000；兜底主提示词与末尾写作要求注入共用） */
+  /** 小说标准章目标 4000 字，明确设置的其他目标继续生效。 */
   targetChapterWords: z.number().int().positive().optional(),
   /** 文风画像（文风复刻）：参考文字提炼的纯写法指令，非空时以最高优先级注入设定块 */
   styleGuide: z.string().optional(),

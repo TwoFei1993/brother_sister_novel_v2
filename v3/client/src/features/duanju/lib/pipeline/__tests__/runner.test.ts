@@ -87,7 +87,7 @@ describe('完整流水线：角色 → 场景 → 分集剧本 → 拆镜头', (
       '场1 内·地点2·日',
       '场1 内·地点3·日',
     ]);
-    expect(p.episodes.map((e) => p.shots.filter((s) => s.episodeId === e.id).length)).toEqual([1, 1, 1]);
+    expect(p.episodes.map((e) => p.shots.filter((s) => s.episodeId === e.id).length)).toEqual([8, 8, 8]);
     // 集的其余字段不丢（锚点）
     expect(p.episodes[1]).toMatchObject({ sourceStart: '第 2 章', sourceEnd: '小明到了。', title: '标题2' });
     expect(readCheckpoint(WORK)).toBeNull();
@@ -105,7 +105,9 @@ describe('完整流水线：角色 → 场景 → 分集剧本 → 拆镜头', (
     expect(user).toContain('下一集梗概（不要写进去）：第3集梗概');
     expect(user).toContain('- 小明：黑发少年，蓝衣'); // 角色档案在剧本步骤之前已入库
     // 上一集结尾作为第 3 集的开场承接（第 2 集写入后立刻能读到）
-    expect(userOf(adaptLabel(3))).toContain('上一集结尾（开场承接它的状态，不复述）：\n…场1 内·地点2·日');
+    expect(userOf(adaptLabel(3))).toContain('上一集结尾（开场承接它的状态，不复述）：');
+    expect(userOf(adaptLabel(3))).toContain('小明：我在家门口等你等了一个小时。第2集第8场到此结束。');
+    expect(userOf(adaptLabel(3))).not.toContain('场8 内·地点2·日');
     const shot = userOf(shotLabel(2));
     expect(shot).toContain('这是第2集的正文。');
     expect(shot).not.toContain('这是第1集的正文。');
@@ -176,6 +178,7 @@ describe('单集失败不中断', () => {
     const out = await startPipeline(WORK);
     expect(out?.failed[0]).toMatchObject({ step: 'script', index: 3 });
     expect(out?.failed[0]!.reason).toContain('剧本过短');
+    expect(userOf(adaptLabel(3),2)).toContain('上次输出未通过检查：剧本过短');
     expect(backend.project.episodes[2]!.script).toBeUndefined();
   });
 
@@ -192,7 +195,7 @@ describe('单集失败不中断', () => {
     backend.setReplies(shotLabel(2), [{ status: 'failed', error: '上游 500' }]);
     const out = await startPipeline(WORK);
     expect(out?.failed).toEqual([{ step: 'storyboard', index: 2, reason: '上游 500' }]);
-    expect(backend.project.shots.map((s) => s.episodeId)).toEqual(['ep-1', 'ep-3']);
+    expect(backend.project.shots.map((s) => s.episodeId)).toEqual([...Array(8).fill('ep-1'),...Array(8).fill('ep-3')]);
   });
 });
 

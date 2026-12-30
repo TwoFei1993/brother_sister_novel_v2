@@ -63,7 +63,7 @@ export function readAnchor(workId: string): NovelTaskAnchor | null {
 }
 
 function isNovelTaskMode(value: unknown): value is NovelTaskMode {
-  return value === 'chapter' || value === 'swipe' || value === 'continue' || value === 'append' || value === 'expand';
+  return value === 'chapter' || value === 'swipe' || value === 'continue' || value === 'append' || value === 'expand' || value === 'review';
 }
 
 /** 锚点写入通知（恢复 effect 订阅）：POST 在途时离开再回来，回页那一刻锚点还没出现——
@@ -110,6 +110,7 @@ export interface NovelTaskRunInput {
   /** swipe/append/expand 目标消息 id（chapter 模式不传；Chunk 5 起重roll/加长任务消费） */
   targetId?: string;
   /** continue 半成品基底（Chunk 5 起断流续写任务消费） */
+  versionId?: string;
   partial?: string;
   /** 批量进度回调（轮询 done 计数驱动 setBatch） */
   onProgress?: (p: { done: number; chapterTotal: number; phase: NovelTaskProgressPayload['phase'] }) => void;
@@ -133,6 +134,7 @@ export function buildSubmitBody(input: NovelTaskRunInput, prefs: LlmPrefs): Nove
     chapters: input.chapters ?? 1,
     ...(input.outline !== undefined ? { outline: input.outline } : {}),
     ...(input.targetId ? { targetId: input.targetId } : {}),
+    ...(input.versionId ? {versionId:input.versionId} : {}),
     ...(input.partial ? { partial: input.partial } : {}),
   };
 }

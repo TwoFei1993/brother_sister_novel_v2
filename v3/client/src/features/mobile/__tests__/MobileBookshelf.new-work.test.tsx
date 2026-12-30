@@ -147,6 +147,7 @@ describe('手机端新建作品：写作风格与内容形态', () => {
     const input = createWorkMock.mock.calls[0]![0];
     expect(input.settings?.writingStyle).toBe('fanqie');
     expect(input.settings?.format).toBe('script_hongguo');
+    expect(input.settings?.targetChapterWords).toBe(500);
     expect(input.settings?.genre).toBe(input.genre); // 此前手机端不传 settings，题材恒为默认「穿越」
     expect(input.mode).toBe('novel');
   });
@@ -158,6 +159,7 @@ describe('手机端新建作品：写作风格与内容形态', () => {
     const input = createWorkMock.mock.calls[0]![0];
     expect(input.settings?.writingStyle).toBe('default');
     expect(input.settings?.format).toBe('default');
+    expect(input.settings?.targetChapterWords).toBe(4000);
   });
 
   it('选「红果短剧剧本」后显示体量提示', async () => {

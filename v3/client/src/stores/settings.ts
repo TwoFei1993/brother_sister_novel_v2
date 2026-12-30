@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { ZHIPU_DEFAULT_MODEL, type LlmSource } from '@shared/llm/source';
+import { WRITING_MODEL, ZHIPU_DEFAULT_MODEL, type LlmSource } from '@shared/llm/source';
 export type { LlmSource } from '@shared/llm/source';
 
 /** 用户 LLM 偏好：仅非敏感项，持久化 localStorage */
@@ -53,7 +53,8 @@ export interface ConfigDto {
  *  （三者正是为此设计的长程记忆机制）；桌面「模型与预算」面板可改，更大值供长篇连贯性优先场景 */
 const DEFAULT_PREFS: LlmPrefs = {
   source: 'claude',
-  model: 'MiniMax-M4',
+  model: WRITING_MODEL,
+  semanticReview: true,
   maxContext: 65536,
   maxTokens: 8192,
   temperature: 0.8,
@@ -94,18 +95,18 @@ export const useSettingsStore = create<SettingsState>()(
         // 独立持久化各通道上次使用的模型，不传入生成请求。
         const modelsBySource = { ...state.modelsBySource, [previous.source]: previous.model };
         next.model = patch.model ?? modelsBySource[next.source] ??
-          (next.source === 'zhipu' ? ZHIPU_DEFAULT_MODEL : '');
+          (next.source === 'zhipu' ? ZHIPU_DEFAULT_MODEL : next.source === 'claude' ? WRITING_MODEL : '');
         return { llmPrefs: next, modelsBySource };
       }),
       setUiTheme: (uiTheme) => set({ uiTheme }),
     }),
     {
       name: 'v3-llm-prefs',
-      version: 5,
+      version: 6,
       migrate: (persisted: unknown, version: number): PersistedSettings => {
         const prev =
           typeof persisted === 'object' && persisted !== null
-            ? (persisted as { llmPrefs?: LlmPrefs })
+            ? (persisted as Partial<PersistedSettings>)
             : {};
         // 0→1 丢弃旧偏好换新默认通道；1→2 新增 uiTheme；2→3 为缺失的预算字段补默认值
         // （保留用户已显式设置的字段，仅补缺——修复旧浏览器预算过小导致续写截断前文）
@@ -118,10 +119,12 @@ export const useSettingsStore = create<SettingsState>()(
         if (llmPrefs.maxContext === 1000000) llmPrefs.maxContext = DEFAULT_PREFS.maxContext;
         // 4→5 生图强制本地 ComfyUI（用户决策：不用 minimax 生图）——旧存储的 minimax 通道迁移为 comfy
         if (llmPrefs.imageProvider === 'minimax') llmPrefs.imageProvider = 'comfy';
-        // 2026-12-08 全线切 MiniMax-M4：旧默认 M3.1-Flash 升级为 M4（仅当用户从未主动改过模型——
-        // 仍等于旧默认值；显式选过 M2/M3/其他模型的一律保留）
-        if (llmPrefs.model === 'MiniMax-M3.1-Flash') llmPrefs.model = DEFAULT_PREFS.model;
-        return { llmPrefs, uiTheme: null };
+        const modelsBySource={...prev.modelsBySource};
+        if(version<6){
+          if(llmPrefs.source==='claude' && llmPrefs.model==='MiniMax-M4')llmPrefs.model=WRITING_MODEL;
+          if(modelsBySource.claude==='MiniMax-M4')modelsBySource.claude=WRITING_MODEL;
+        }
+        return { llmPrefs, modelsBySource, uiTheme: prev.uiTheme ?? null };
       },
       storage: createJSONStorage(() => localStorage),
       // 只持久化偏好；config 属会话态，每次登录重新拉取

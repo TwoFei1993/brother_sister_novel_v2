@@ -9,6 +9,12 @@ import { randomUUIDSafe, type Message } from '@shared/message';
 
 import { isTruncatedText } from '../../lib/truncation';
 
+/** Gemini 返回大写 MAX_TOKENS，兼容通道也可能使用小写。 */
+export function hitOutputLimit(finish: string | null | undefined): boolean {
+  const reason = finish?.toLowerCase();
+  return reason === 'length' || reason === 'max_tokens';
+}
+
 /**
  * 截断判据（续写触发的单一真相）：
  * 1) finish_reason='length'/'max_tokens' —— 上游明示腰斩，决定性；
@@ -18,8 +24,8 @@ import { isTruncatedText } from '../../lib/truncation';
  * finish='stop' 时尊重模型（可能作者指令就是短章），不做字数推断。
  */
 export function looksTruncated(finish: string | null, content: string, targetWords: number): boolean {
-  if (finish === 'length' || finish === 'max_tokens') return true;
-  if (finish === 'stop') return false;
+  if (hitOutputLimit(finish)) return true;
+  if (finish?.toLowerCase() === 'stop') return false;
   if (isTruncatedText(content)) return true;
   return typeof content === 'string' && content.length > 0 && content.length < targetWords * 0.7;
 }

@@ -1,13 +1,35 @@
-import { expect,it } from 'vitest';
+import { expect,it,vi } from 'vitest';
+import {collectWithDefense} from '../services/llm/defense';
 import { calls, chapterMsg, mkWork, mockUpstream, PREFS, readMessages, runOrchestrate, seedMessages, seedWork, WID } from './novel-fixture';
 import { fingerprints, memoryView, recentText } from '../services/novel-gen/steps/history';
 import { extractAndStoreMemoryServer } from '../services/novel-gen/finalize';
 import { readWork } from '../routes/works/works';
 import { usageSummary } from '../services/usage';
 
+it('额度不足耗尽最后一次重试后立即返回，不再安排空等待',async()=>{
+  process.env.LLM_TASK_RETRY_DELAYS_MS='1,2';
+  mockUpstream([{status:429},{status:429},{status:429}]);
+  const log=vi.spyOn(console,'log');
+  try{
+    const result=await collectWithDefense({...PREFS,messages:[{role:'user',content:'试写'}],maxTokens:1024});
+    expect(result.lastErr).toContain('429');
+    expect(calls).toHaveLength(3);
+    expect(log.mock.calls.filter(([s])=>String(s).includes('后重试'))).toHaveLength(2);
+  }finally{log.mockRestore()}
+});
+
 function extract(index:number){
   return {json:JSON.stringify({characterState:'人物状态'+index,event:'事件'+index,foreshadows:[]})};
 }
+
+it('记忆响应即使能解析，明确截断也不推进快照',async()=>{
+  await seedWork(mkWork({memoryEveryChapter:true}));
+  await seedMessages([chapterMsg('first',1,'船靠岸了。')]);
+  mockUpstream([{...extract(1),finish:'MAX_TOKENS'}]);
+  await extractAndStoreMemoryServer(WID,'船靠岸了。',1,PREFS);
+  expect(calls).toHaveLength(1);
+  expect((await readWork(WID)).memoryHistory??[]).toHaveLength(0);
+});
 const marker=(n:number)=>'渡口标记【'+n+'】';
 function body(n:number){
   return marker(n)+Array.from({length:1890},(_,i)=>i%17===0?'，':String.fromCharCode(0x4e00+n*7+i)).join('')+'。';

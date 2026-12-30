@@ -6,6 +6,25 @@ function overlap(a:Set<string>,b:Set<string>){
   for(const word of a) if(b.has(word)) hits++;
   return hits/Math.max(1,a.size,b.size);
 }
+/** 跨章复制常包含许多短对白。去掉换行，按重叠窗口定位连续照搬的长片段。 */
+export function reusedPassage(text:string,index:number,rows:Row[]){
+  const body=clean(text);
+  if(body.length<160)return;
+  // 每个连续 160 字的片段至少含一个按 80 字对齐的完整锚点。
+  for(const row of rows){
+    if(!row.chapter||row.chapter.index>=index)continue;
+    const previous=clean(row.content);
+    if(previous.length<160)continue;
+    for(let pos=0;pos+80<=body.length;pos+=80){
+      const anchor=body.slice(pos,pos+80);
+      if(!previous.includes(anchor))continue;
+      for(let start=Math.max(0,pos-79);start<=Math.min(pos,body.length-160);start++){
+        const part=body.slice(start,start+160);
+        if(/[。！？!?].*[。！？!?]/.test(part)&&new Set(part).size>=16&&previous.includes(part))return row.chapter.index;
+      }
+    }
+  }
+}
 export function diagnose(text:string,index:number,rows:Row[]){
   const earlier=rows.filter(m=>m.chapter && m.chapter.index<index).sort((a,b)=>a.chapter!.index-b.chapter!.index);
   const body=clean(text);
@@ -84,4 +103,27 @@ export function chronology(text:string,index:number,rows:Row[]){
   const last=dates(previous.content).at(-1);
   const first=dates(text)[0];
   return first && last && first<last?'日期可能倒退（'+last+' → '+first+'），请核对倒叙或时间线':'';
+}
+/** 时刻可能藏在早期正文中部。仅作为复核引文，不把类似时间直接判为矛盾。 */
+export function timeEvidence(text:string,index:number,rows:Row[]){
+  const clock=/(?:[零〇一二两三四五六七八九十百\d]+(?:点|时|分|秒)|\d{1,2}[:：]\d{2})/;
+  const query=text.split('\n').filter(line=>clock.test(line)).join('\n');
+  if(!query)return [];
+  const keys=grams(query);
+  const hits:{score:number;quote:string}[]=[];
+  for(const row of rows){
+    if(!row.chapter||row.chapter.index>=index)continue;
+    const n=row.chapter.index;
+    let best=0,quote='';
+    row.content.split('\n').forEach((line,i)=>{
+      const pos=line.search(clock);
+      if(pos<0)return;
+      const excerpt=line.slice(Math.max(0,pos-70),pos+120);
+      let score=0;
+      for(const key of grams(excerpt))if(keys.has(key))score++;
+      if(score>best){best=score;quote='第'+n+'章第'+(i+1)+'行：'+excerpt}
+    });
+    if(best)hits.push({score:best,quote});
+  }
+  return hits.sort((a,b)=>b.score-a.score).slice(0,8).map(h=>h.quote);
 }

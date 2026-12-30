@@ -68,7 +68,7 @@ export function TextPane(props:TextProps) {
             </button>
           </div>
           {!editing && !myStreaming && !polishing && (
-            <ChapterReview chapter={current} target={work.settings?.targetChapterWords} onAppend={() => void extend('append')} />
+            <ChapterReview onReview={()=>void extend('review')} chapter={current} target={work.settings?.targetChapterWords} onAppend={() => void extend('append')} />
           )}
           {!editing && !myStreaming && (
             <div className="mt-2 flex gap-2">

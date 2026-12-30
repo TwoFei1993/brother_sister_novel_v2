@@ -13,6 +13,9 @@ const from=z.number().int().positive();
 export const policySchema=z.strictObject({
   review:z.string().trim().max(200),memory:z.string().trim().max(200),
   strict:z.boolean(),limit:z.number().int().min(0).max(50),
+  factRules:z.array(z.strictObject({
+    from,until:from.optional(),forbid:name,replacement:z.string().trim().max(80).regex(/^[^\r\n]*$/).optional(),reason:z.string().trim().min(1).max(180).regex(/^[^\r\n]+$/)
+  }).refine(v=>v.until===undefined||v.until>=v.from)).max(40).optional(),
   graphExtract:z.boolean().optional(),
   graphBudget:z.number().int().min(1000).max(2000).optional(),
   style:z.string().max(2000),
@@ -40,6 +43,19 @@ export function dialogue(p:Policy|undefined,n:number){
 }
 export function instructions(p:Policy|undefined,n:number,focus='',rows:readonly BookRow[]=[]){
   if(!p)return '';
-  return [chapterPrompt(p,n,focus,rows),p.style&&'【作者文风参考，仅模仿节奏与表达，不沿用情节】'+p.style]
+  const facts=p.factRules?.filter(f=>f.from<=n&&(!f.until||n<=f.until)).map(f=>'事实约束：'+f.reason+'，禁止出现「'+f.forbid+'」').join('\n');
+  return [facts,chapterPrompt(p,n,focus,rows),p.style&&'【作者文风参考，仅模仿节奏与表达，不沿用情节】'+p.style]
     .filter(Boolean).join('\n');
+}
+
+/** 仅执行作者明示的字面替换，按原文一次匹配，不递归展开。 */
+export function correctFacts(p:Policy|undefined,n:number,text:string){
+  const rules=p?.factRules?.filter(r=>r.replacement&&!r.replacement.includes(r.forbid)&&r.from<=n&&(!r.until||n<=r.until)&&text.includes(r.forbid));
+  if(!rules?.length)return text;
+  const map=new Map(rules.map(r=>[r.forbid,r.replacement!]));
+  if(map.size!==rules.length)return text;
+  const keys=[...map.keys()].sort((a,b)=>b.length-a.length);
+  const matcher=new RegExp(keys.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'gu');
+  const next=text.replace(matcher,key=>map.get(key)!);
+  return next.length<=text.length*1.4?next:text;
 }

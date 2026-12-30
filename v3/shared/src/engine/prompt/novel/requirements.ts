@@ -87,7 +87,8 @@ export const WRITING_STYLE_GUIDE: Partial<Record<WritingStyle, string>> = {
  * 文风：内置风格查 WRITING_STYLE_GUIDE；自定义文风原文以「全文每一句都须遵循」的强度透传。
  * 无任何基调与文风 → 空串（不注入，保持旧行为）。
  */
-export function buildStyleExecution(bits: StyleBits): string {
+export function buildStyleExecution(bits: StyleBits, finale = false): string {
+  const guideFor = (guide:string) => finale ? guide.replace(/[，；]章末(?:钩子指向|抛出|威胁|局面|悬念).*$/, '，章末兑现前文铺垫') : guide;
   const lines: string[] = [];
   // 主预设文风提权（用户需求：「写作风格」= 预设自带文风）：A/B 实测文风块在提示词靠前位置时
   // 三种文风产出同一腔调，故把所选文风正文提到本区最前，并声明它高于其他写作纪律
@@ -100,11 +101,11 @@ export function buildStyleExecution(bits: StyleBits): string {
   }
   for (const tone of bits.tones) {
     const guide = TONE_GUIDE[tone] ?? '本章所有场景、对话与心理描写的情绪质感必须全程服从该基调';
-    lines.push(`- 基调「${tone}」：${guide}`);
+    lines.push(`- 基调「${tone}」：${guideFor(guide)}`);
   }
   const styleGuide = bits.writingStyle ? WRITING_STYLE_GUIDE[bits.writingStyle] : undefined;
   if (bits.writingStyle && styleGuide) {
-    lines.push(`- 文风「${WRITING_STYLE_LABELS[bits.writingStyle]}」（全文执行）：${styleGuide}`);
+    lines.push(`- 文风「${WRITING_STYLE_LABELS[bits.writingStyle]}」（全文执行）：${guideFor(styleGuide)}`);
   } else if (bits.style.trim()) {
     lines.push(`- 文风规范（全文每一句都须遵循）：${bits.style.trim()}`);
   }
@@ -146,6 +147,8 @@ export function buildNovelMainPrompt(targetWords: number): TavernPrompt {
   };
 }
 
+const ending = '本章为计划终章，收束主线，回收关键伏笔，交代人物去向，不另起悬念。';
+
 /** 末尾写作要求块：基调文风执行（可选）+ 首行章标题 + 字数下限 + 输出纪律 + 反退化纪律
  *  （泄露形态对照实测：对 System 寒暄 / 确认语 / 思考流 / 选项；退化形态对照深度测试：短语重复循环 / 开头句式跨章复用。
  *  首行标题为用户反馈⑧：正文开头即章节名，ReadingView 经 parseChapterTitle 剥离后仍以标题 heading 展示。
@@ -160,15 +163,14 @@ export function buildChapterRequirement(
 ): string {
   // 全书创作目标（借鉴成熟写作软件：目标章数驱动节奏）——接近尾声时提示收束伏笔，
   // 超出目标不再硬刹车（作者加章是常态，只提示不强制）
-  const goal =
+  const finale = progress && progress.total > 0 && progress.chapter === progress.total;
+  const goal = finale ? '' :
     progress && progress.total > 0
       ? progress.chapter >= Math.ceil(progress.total * 0.85)
         ? `\n- 全书节奏：本书规划约 ${progress.total} 章，当前第 ${progress.chapter} 章已进入尾声阶段——本章与后续章节注意逐步回收已埋伏笔、收敛支线，向结局推进（不强行完结，自然收束）\n`
         : `\n- 全书节奏：本书规划约 ${progress.total} 章，当前写至第 ${progress.chapter} 章——本章按正常节奏推进主线，可在合适处埋设后续章节的伏笔\n`
       : '';
-  const styleHead = styleBits ? buildStyleExecution(styleBits) : '';
-  // 分段模式：字数行与章末纪律按段改写（用户需求：单段太长 → 主动分段，段间自动续写拼接）；
-  // 首段必须先完成交代（用户实测：分段首段直切场景导致整章缺人物/背景铺垫）
+  const styleHead = styleBits ? buildStyleExecution(styleBits, finale) : '';
   const segmentExplain =
     segment && segment.part === 1 && segment.parts > 1
       ? '- 分段首段纪律：本段先完成本章的场景、人物与当前处境的交代（谁、在哪、为何在此），再推进主线剧情——禁止一上来就直切冲突细节\n'
@@ -179,8 +181,9 @@ export function buildChapterRequirement(
           ? '本段不是最后一段：不要收尾、不要结局感，剧情停在推进中（后续由系统自动续写）'
           : '本段是最后一段：写完剩余剧情后自然收束本章'
       }\n`
-    : `- 【字数纪律（硬性要求）】本章正文 ${targetWords} 字左右（${chapterRange(targetWords).description}），不含标题与元信息——写完本章剧情要点后**立即收尾成章**；接近 ${chapterRange(targetWords).max} 字时必须收束当前场景进入章末，禁止超出，也禁止为凑字数拖沓注水或重复描写\n`;
-  const chapterEndDiscipline = segment
+    : `- 【字数纪律（硬性要求）】本章正文 ${targetWords} 字左右（${chapterRange(targetWords).description}），不含标题与元信息——写完本章剧情要点后**立即收尾成章**；按开场约15%、核心行动约65%、收尾约20%分配篇幅。标点与对话均计字，写到目标的八成就开始收尾，不得把上限当目标，禁止超出，也禁止为凑字数拖沓注水或重复描写\n`;
+  const chapterEndDiscipline = finale && (!segment || segment.part === segment.parts)
+    ? ending + '\n' : segment
     ? segment.part < segment.parts
       ? '  ③本段结尾停在场景推进中即可，不需要章末悬念钩子（后续段由系统自动续写拼接）\n'
       : '  ③本段是本章收尾：章末必须留至少一个未解决的悬念、新麻烦或未完成的行动，驱动读者进入下一章\n'
@@ -199,7 +202,7 @@ export function buildChapterRequirement(
     VIEW_RHYTHM_LINE + '\n' +
     '- 长篇连载纪律（最重要）：本书是连载长篇，每一章只是全书的一段，不是独立小故事——\n' +
     '  ①开篇必须自然承接上一章结尾的场景、悬念或未解决事件（人物状态/时间线/地点与前章连续，读者连读各章必须顺畅）；\n' +
-    '  ②禁止在本章内把主线冲突完全解决或写出大结局式收尾——上一章埋的线本章只推进不一步了结；\n' +
+    (finale ? '' : '  ②禁止在本章内把主线冲突完全解决或写出大结局式收尾——上一章埋的线本章只推进不一步了结；\n') +
     chapterEndDiscipline +
     '- 反重复纪律：每写一段剧情必须向前推进，禁止用重复的描写、比喻或句式填充字数；' +
     '同一短语若已写过两次，绝对不要写第三次\n' +
@@ -224,11 +227,13 @@ export function buildContinueRequirement(
   final = true,
   remaining?: number,
   format?: FormatType,
+  finale = false,
 ): string {
+  const close = finale ? ending : '章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章';
   const stopLine = final
     ? remaining !== undefined
-      ? `- 【字数纪律（硬性要求）】补写约 ${remaining} 字后**立即收束本章**（含前面已写部分本章总计约 ${targetWords} 字，${chapterRange(targetWords).description}）——写完当前场景的收尾句就停，禁止为凑长度继续铺开新剧情；章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章\n`
-      : `- 【字数纪律（硬性要求）】写约 ${targetWords} 字（${chapterRange(targetWords).description}）后**立即收束本章**，禁止超出；章末留一个未解决的悬念或未完成的行动，驱动读者进入下一章\n`
+      ? `- 【字数纪律（硬性要求）】补写约 ${remaining} 字后**立即收束本章**（含前面已写部分本章总计约 ${targetWords} 字，${chapterRange(targetWords).description}）——写完当前场景的收尾句就停，禁止为凑长度继续铺开新剧情；${close}\n`
+      : `- 【字数纪律（硬性要求）】写约 ${targetWords} 字（${chapterRange(targetWords).description}）后**立即收束本章**，禁止超出；${close}\n`
     : `- 直接从剧情的当前时刻继续推进，本段写约 ${targetWords} 字——写满后在**最近的段落末尾**自然停笔（本章由系统分段拼接，后续还会继续写；不要收尾、不要结局感）\n`;
   const formatHead = buildFormatBlock(format);
   return (
@@ -287,6 +292,7 @@ export function pickChapterRequirement(opts: {
       seg ? seg.part >= seg.parts : true,
       seg && seg.part < seg.parts ? undefined : opts.continueRemaining,
       opts.format,
+      !!opts.progress && opts.progress.total > 0 && opts.progress.chapter === opts.progress.total,
     );
   }
   if (opts.expandChapter) return buildExpandRequirement(opts.targetWords, opts.format);

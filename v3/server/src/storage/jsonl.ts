@@ -1,3 +1,4 @@
+import {retryBusyWrite} from './store';
 // messages.jsonl 读写策略（设计 §4.5/§4.6）：
 // 追加 = 行级 append（调用方须持 per-work 锁）；编辑/删除中间行 = 整文件 tmp+rename 重写；
 // 读取支持尾部窗口（tail）、游标分页（before）、增量同步（since）三种窗口。
@@ -156,5 +157,5 @@ export async function rewriteAll<T extends HasId>(file: string, objs: T[]): Prom
   const tmp = `${file}.tmp`;
   const body = objs.map((o) => JSON.stringify(o)).join('\n');
   await writeFile(tmp, objs.length > 0 ? `${body}\n` : '', 'utf8');
-  await rename(tmp, file);
+  await retryBusyWrite(()=>rename(tmp, file));
 }

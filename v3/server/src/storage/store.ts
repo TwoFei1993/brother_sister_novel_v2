@@ -59,9 +59,13 @@ export async function deleteFile(file: string): Promise<void> {
  * 进度节流写与旧 llm 任务终态写共用同一实现）。
  */
 export async function writeJsonAtomicRetry(file: string, data: unknown): Promise<void> {
+  return retryBusyWrite(()=>writeJsonAtomic(file,data));
+}
+
+export async function retryBusyWrite(operation:()=>Promise<void>):Promise<void>{
   for (let i = 0; i < 3; i += 1) {
     try {
-      await writeJsonAtomic(file, data);
+      await operation();
       return;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';

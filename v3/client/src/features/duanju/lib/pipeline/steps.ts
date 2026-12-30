@@ -18,7 +18,7 @@ import { buildSceneExtractMessages, parseSceneExtract } from '../sceneExtract';
 import { buildStoryboardMessages, parseStoryboard } from '../prompts/prompts-storyboard';
 import { runBgTask } from './bgTask';
 import { writeCheckpoint } from './checkpoint';
-import { episodeGenMode, generateEpisodeScript } from './episodeGen';
+import { EpisodeValidationError, episodeGenMode, generateEpisodeScript } from './episodeGen';
 import { mergeExtractedCharacters, mergeExtractedScenes, withEpisodeScript } from './merge';
 import { assembleEpisodeSource, effectiveEpisodeScript, hasEpisodeScript } from './source';
 import { STEP_LABELS, usePipelineStore, type PipelineRun } from './stores';
@@ -46,7 +46,18 @@ export function setRun(workId: string, patch: Partial<PipelineRun>): void {
 /** 更新断点并落盘（时间戳取当前） */
 export function save(ctx: RunCtx, patch: Partial<PipelineCheckpoint>): void {
   Object.assign(ctx.cp, patch, { updatedAt: Date.now() });
+  if (!ctx.cp.taskId) delete ctx.cp.episodeId;
   writeCheckpoint(ctx.cp);
+}
+
+function remainingEpisodes({ project, cp }: RunCtx): DuanjuEpisode[] {
+  return project.episodes.filter(e => e.index >= cp.cursor).sort((a, b) => a.index - b.index);
+}
+
+function enterEpisode(ctx: RunCtx, ep: DuanjuEpisode): void {
+  const { cursor, episodeId, taskId } = ctx.cp;
+  const matches = cursor === ep.index && (episodeId === undefined || ep.id === episodeId);
+  save(ctx, {cursor: ep.index, taskId: matches ? taskId : undefined, episodeId: ep.id});
 }
 
 // ---------- 作品读写 ----------
@@ -129,6 +140,7 @@ export async function extractStep(ctx: RunCtx, kind: 'character' | 'scene'): Pro
  */
 async function writeOneEpisode(ctx: RunCtx, ep: DuanjuEpisode, mode: 'adapt' | 'continue'): Promise<'stop' | string | null> {
   if (!ep.synopsis.trim()) return '没有本集梗概';
+  let correction: string | undefined;
   let reason = '模型没有输出剧本';
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (ctx.stop) return attempt === 0 ? 'stop' : reason;
@@ -137,14 +149,15 @@ async function writeOneEpisode(ctx: RunCtx, ep: DuanjuEpisode, mode: 'adapt' | '
     let text: string | null = null;
     try {
       text = await generateEpisodeScript(ctx.project, ep, ctx.prefs, {
-        existingTaskId,
+        existingTaskId, correction,
         onSubmitted: (taskId) => {
           gotTask = true;
-          save(ctx, { taskId });
+          save(ctx, { taskId, episodeId: ep.id });
         },
       });
     } catch (err) {
       if (!gotTask) throw err;
+      correction=err instanceof EpisodeValidationError?err.message:undefined;
       reason = err instanceof Error ? err.message : '生成失败';
       continue;
     }
@@ -162,16 +175,14 @@ async function writeOneEpisode(ctx: RunCtx, ep: DuanjuEpisode, mode: 'adapt' | '
 /** 已有剧本的集跳过；「只有第 1 集」作品的第 1 集原文即剧本，跳过 */
 export async function scriptStep(ctx: RunCtx): Promise<StepResult> {
   const { workId } = ctx;
-  const start = Math.max(0, ctx.project.episodes.findIndex((e) => e.index >= ctx.cp.cursor));
-  const targets = ctx.project.episodes.slice(start);
+  const targets = remainingEpisodes(ctx);
   for (const target of targets) {
     if (ctx.stop) return 'stop';
     await refreshProject(ctx);
     const ep = ctx.project.episodes.find((e) => e.id === target.id);
     if (!ep) continue; // 运行期间这一集被删了
     const mode = episodeGenMode(ctx.project, ep);
-    // 这里不清 taskId：断点里记着的在途任务属于游标指向的这一集，留给它首次尝试时复用
-    save(ctx, { cursor: ep.index });
+    enterEpisode(ctx, ep);
     setRun(workId, {
       step: 'script',
       episodeIndex: ep.index,
@@ -193,15 +204,14 @@ export async function scriptStep(ctx: RunCtx): Promise<StepResult> {
 /** 已有镜头的集跳过；没有分集剧本的集不拆（不再即兴拆） */
 export async function storyboardStep(ctx: RunCtx): Promise<StepResult> {
   const { workId } = ctx;
-  const start = Math.max(0, ctx.project.episodes.findIndex((e) => e.index >= ctx.cp.cursor));
-  const targets = ctx.project.episodes.slice(start);
+  const targets = remainingEpisodes(ctx);
   const mechanisms = await loadMechanisms();
   for (const target of targets) {
     if (ctx.stop) return 'stop';
     await refreshProject(ctx);
     const ep = ctx.project.episodes.find((e) => e.id === target.id);
     if (!ep) continue;
-    save(ctx, { cursor: ep.index }); // 同上：留给本集首次尝试复用在途任务
+    enterEpisode(ctx, ep);
     setRun(workId, { step: 'storyboard', episodeIndex: ep.index, label: `拆镜头·第 ${ep.index} 集《${ep.title}》` });
     const fail = (message: string): void => {
       ctx.cp.failed = [...ctx.cp.failed, { step: 'storyboard', index: ep.index, reason: message }];
@@ -229,7 +239,7 @@ export async function storyboardStep(ctx: RunCtx): Promise<StepResult> {
             existingTaskId: ctx.cp.taskId,
             onSubmitted: (taskId) => {
               gotTask = true;
-              save(ctx, { taskId });
+              save(ctx, { taskId, episodeId: ep.id });
             },
           },
         );
@@ -250,7 +260,13 @@ export async function storyboardStep(ctx: RunCtx): Promise<StepResult> {
         // 保存失败抛到外层：断点里的任务号指向已完成的任务，重试时直接取回这批镜头
         ctx.project = await mutateProject(workId, (cur) => {
           if (cur.shots.some((s) => s.episodeId === ep.id)) return null; // 运行期间用户已给这一集加了镜头：不覆盖
-          return { shots: [...cur.shots.filter((s) => s.episodeId !== ep.id), ...list] };
+          const latest = cur.episodes.find(e => e.id === ep.id);
+          if (!latest) return null;
+          if (effectiveEpisodeScript(cur, latest) !== script) {
+            fail('剧本已修改，请按新稿重新拆镜头');
+            return null;
+          }
+          return { shots: [...cur.shots, ...list] };
         });
       }
     }
@@ -264,8 +280,6 @@ export async function storyboardStep(ctx: RunCtx): Promise<StepResult> {
   }
   return 'next';
 }
-
-// ---------- 叙事机制库 ----------
 
 interface Mechanism {
   id: string;

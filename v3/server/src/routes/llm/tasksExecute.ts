@@ -5,6 +5,7 @@
  * （M2 Task 3.2：novel 章节编排共用同一实现；本文件只保留任务语义的起始预算与终态写盘）。
  */
 import { join } from 'node:path';
+import { hitOutputLimit } from '@shared/hooks/generation-flow';
 
 import { readJson, writeJsonAtomicRetry } from '../../storage/store';
 import { collectWithDefense } from '../../services/llm/defense';
@@ -24,7 +25,10 @@ export async function execute(task: TaskFile, source: 'openai' | 'claude' | 'gem
     params: { ...baseParams, thinking: task.thinking },
     maxTokens: initialMaxTokens,
   });
-  const { text, lastErr } = r;
+  const text = r.text.trim();
+  const error = !text
+    ? `${r.lastErr || '模型无输出（预算加倍后仍空）'}（主通道+灾备通道均无产出）`
+    : hitOutputLimit(r.finish) ? '模型达到输出上限，正文被截断。请缩短生成范围后重试。' : undefined;
 
   // 写前合并磁盘最新态（终态写硬约束）：终态写不得回滚执行期间并发落盘的其他字段
   // （典型：cancel 置位的 cancelRequested）。磁盘读不到（损坏/被清）时以内存 task 打底。
@@ -33,9 +37,9 @@ export async function execute(task: TaskFile, source: 'openai' | 'claude' | 'gem
     const disk = await readJson<TaskFile>(taskFileOf(task.id)).catch(() => null);
     const next: TaskFile = {
       ...(disk ?? task),
-      status: text.trim() ? 'done' : 'failed',
-      text: text.trim() || undefined,
-      error: text.trim() ? undefined : `${lastErr || '模型无输出（预算加倍后仍空）'}（主通道+灾备通道均无产出）`,
+      status: error ? 'failed' : 'done',
+      text: text || undefined,
+      error,
       elapsedMs: Date.now() - t0,
       messages: undefined,
       params: undefined,

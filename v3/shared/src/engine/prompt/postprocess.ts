@@ -73,7 +73,7 @@ export function parseChapterTitle(
   const matched = TITLE_LINE_RE.exec(probe);
   if (matched) {
     // 「第N章 xxx」→ 只留 xxx（章号前缀剥离；无前缀的纯标题原样保留）
-    const stripped = matched[1].trim().replace(/^第\s*\d+\s*章[：:·\s]*/, '').trim();
+    const stripped = matched[1].trim().replace(/^第\s*[\d零〇一二三四五六七八九十百千万两]+\s*章[：:·\s]*/, '').trim();
     return {
       title: stripped || `第${chapterIndex + 1}章`,
       content: probe.slice(matched[0].length).replace(/^\s+/, ''),
@@ -186,7 +186,12 @@ export function postprocessMessage(raw: string, opts: PostprocessOpts = {}): Pos
   );
   // 句号收尾规范化（联测反馈）：正文非空且结尾不是收尾标点（句号/问叹号/引号/括号/省略号）时补句号。
   // 豁免：重复循环崩溃文本不补——裸尾（无标点结尾）是「截断续写接管」链式补救的判定信号，补了会吞掉该链路
-  const trimmed = chapterContent.trimEnd();
+  const trimmed = (opts.stripChatter
+    ? chapterContent.trimEnd()
+      .replace(/\n[ \t]*（写作要求之外的一项辅助任务：[^\n]*\n[\s\S]{0,600}除该块外不要输出任何解释。）[。]?$/, '')
+      .replace(/\n[ \t]*（新角色[：、][^\n]*新势力[^\n]*新世界观设定[^\n]*）[。]?$/, '')
+      .replace(/\n[ \t]*小说家[:：][ \t]*。?$/, '')
+    : chapterContent).trimEnd();
   const needsPeriod =
     trimmed.length > 0 && !/[。！？…”』」)]$/.test(trimmed) && !isCollapsedText(trimmed);
   const finalContent = needsPeriod ? `${trimmed}。` : trimmed;

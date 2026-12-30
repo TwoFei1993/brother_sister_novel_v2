@@ -1,3 +1,5 @@
+import {finishSingle,recheckChapter} from './steps/recheck';
+import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 /**
  * server 端章节编排入口（M2 Task 3.2）：章循环（书架批量多章链）+ 模式分发
  * （chapter/swipe/continue/append/expand）。单章链机械见 chapterChain.ts，收尾见 finalize.ts。
@@ -40,7 +42,8 @@ export type { TaskProgress } from './chainState';
 export interface OrchestrateInput {
   workId: string;
   prefs: NovelGenPrefs; // server 端生成偏好（Task 1.1 prefsSchema 同构）
-  mode: 'chapter' | 'swipe' | 'continue' | 'append' | 'expand';
+  mode: 'chapter' | 'swipe' | 'continue' | 'append' | 'expand' | 'review';
+  versionId?:string;
   directive: string;
   chapters: number; // 多章链（书架批量）
   outline: boolean; // true=第 2..N 章用 OUTLINE_DIRECTIVE（按大纲链）
@@ -72,16 +75,6 @@ function invalidReasonText(st: ChainState): string {
   return st.lastError ? `上游无有效输出：${st.lastError}` : '模型输出无效（自动重试后仍未产出可用正文）';
 }
 
-/** 单目标模式成功收尾：saving 进度（done+1）+ messageIds 登记 */
-async function finishSingle(st: ChainState, messageIds: string[], msg: Message, target=st.work.settings.targetChapterWords??3000): Promise<OrchestrateResult> {
-  const reviewed=await reviewChapter(st,msg,msg.directive===OUTLINE_DIRECTIVE,target);
-  if(reviewed.failed) return {done:0,failed:reviewed.failed,messageIds:[msg.id]};
-  msg=reviewed.msg;
-  st.done = 1;
-  st.onProgress(progressOf(st, 'saving', msg.content));
-  messageIds.push(msg.id);
-  return { done: 1, messageIds };
-}
 
 /**
  * 章节编排主入口：组装任务态（work/messages/全局变量快照）→ 按模式分发。
@@ -108,6 +101,7 @@ export async function orchestrateNovelChapters(input: OrchestrateInput): Promise
       lastError: '',
     };
     switch (input.mode) {
+      case 'review':return await recheckChapter(st,input,messageIds);
       case 'swipe':
         return await runSwipeMode(st, input, messageIds);
       case 'continue':
@@ -123,7 +117,6 @@ export async function orchestrateNovelChapters(input: OrchestrateInput): Promise
   }
 }
 
-// ---------- chapter 模式：多章链（书架批量；client 一键连写/按大纲的编排语义移植） ----------
 
 async function runChapterChain(st: ChainState, input: OrchestrateInput, messageIds: string[]): Promise<OrchestrateResult> {
   const pending=st.messages.find(m=>m.chapter && needsReview(m));
@@ -154,7 +147,7 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
     }
     if (!outcome.msg) return { done: st.done, failed: outcome.reason ?? '生成失败', messageIds };
     messageIds.push(outcome.msg.id);
-    const target = st.work.settings.targetChapterWords ?? 3000;
+    const target = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
     const reviewed=await reviewChapter(st,outcome.msg,input.outline,target,true);
     if(reviewed.failed) return {done:st.done,messageIds,failed:reviewed.failed};
     outcome.msg=reviewed.msg;
@@ -187,8 +180,6 @@ async function runChapterChain(st: ChainState, input: OrchestrateInput, messageI
   return { done: st.done, messageIds };
 }
 
-// ---------- swipe 模式：重 roll 候选（client swipeRegenerate 同构） ----------
-
 async function runSwipeMode(st: ChainState, input: OrchestrateInput, messageIds: string[]): Promise<OrchestrateResult> {
   const target = st.messages.find((m) => m.id === input.targetId);
   if (!target) return { done: 0, failed: '目标消息不存在（swipe）', messageIds };
@@ -196,7 +187,7 @@ async function runSwipeMode(st: ChainState, input: OrchestrateInput, messageIds:
   // 对齐 chat 语义：上下文取 target 之前（被重roll章节的旧候选不进上下文）
   const directive = target.directive ?? '';
   const ctx = historyBeforeTarget(st.messages, target.id);
-  const tw = st.work.settings.targetChapterWords ?? 3000;
+  const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   let msg = await runOnce(st, ctx, directive, { targetId: target.id, swipeTarget: target });
   const reason = invalidReasonOf(msg);
   if (msg && reason) {
@@ -225,7 +216,6 @@ async function runSwipeMode(st: ChainState, input: OrchestrateInput, messageIds:
   return finishSingle(st, messageIds, msg);
 }
 
-// ---------- continue 模式：断流半成品续写（client continueFromPartial 同构） ----------
 
 async function runContinueMode(st: ChainState, input: OrchestrateInput, messageIds: string[]): Promise<OrchestrateResult> {
   if (input.targetId) {
@@ -253,7 +243,6 @@ async function runContinueMode(st: ChainState, input: OrchestrateInput, messageI
   return finishSingle(st, messageIds, msg);
 }
 
-// ---------- append / expand 模式：本章加长/续写（client extendChapter 同构） ----------
 
 async function runExtendMode(
   st: ChainState,
@@ -267,7 +256,7 @@ async function runExtendMode(
   const idx = st.messages.findIndex((m) => m.id === target.id);
   // 上下文含本章（含 target 本体，模型看得到要续写/扩写的正文）；其后章节不进上下文
   const ctx = idx === -1 ? st.messages : st.messages.slice(0, idx + 1);
-  const tw = st.work.settings.targetChapterWords ?? 3000;
+  const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   const isAppend = mode === 'append';
   // 加长目标字数：max(作品目标字数, 现有字数 + 1500)——「加长」必须比现在更长
   const expandTarget = Math.max(tw, target.content.length + 1500);

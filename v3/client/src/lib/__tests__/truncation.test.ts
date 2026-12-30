@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { isTruncatedText } from '../truncation';
+import { looksTruncated } from '@shared/hooks/generation-flow';
+
+it('Gemini 在句号处达到输出上限，字数足够也要续写', () => {
+  const text = '风停了。'.repeat(500);
+  expect(looksTruncated('MAX_TOKENS', text, 2000)).toBe(true);
+  expect(looksTruncated('STOP', text, 2000)).toBe(false);
+});
 
 describe('isTruncatedText（截断检测）', () => {
   it('句中戛然而止 → true', () => {

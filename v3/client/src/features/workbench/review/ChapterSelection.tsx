@@ -1,3 +1,4 @@
+import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import { reviseChapter } from '@shared/hooks/chapter-check';
 import type { Message } from '@shared/message';
 import { patchMessage } from '../../../api/works';
@@ -16,7 +17,7 @@ export async function saveRevision(workId:string,source:Message,text:string,fork
     const base=source.swipes[source.swipeId];
     const later=source.chapter && store.messages.some(m=>(m.chapter?.index??0)>source.chapter!.index);
     const preserve=!!later && !(base?.revisedFrom && base.review?.status==='pending');
-    const next=reviseChapter(source,text,fork||preserve,store.work.settings.targetChapterWords??3000);
+    const next=reviseChapter(source,text,fork||preserve,store.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS);
     if(next===source) return true;
     store.upsertLocal(next);
     try{ await patchMessage(workId,next); }

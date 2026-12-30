@@ -9,7 +9,7 @@ import type { GenerateMessage } from '../../../../api/llm';
 import type { DuanjuEpisode, DuanjuProject } from '@shared/duanju';
 import { effectiveEpisodeScript, type EpisodeSource } from '../pipeline/source';
 import { stripModelWrapper } from '../output-clean';
-import { ADAPT_SYSTEM, CONTINUE_SYSTEM, REWRITE_SYSTEM } from './prompts-episode-rules';
+import { adaptSystem, continueSystem, REWRITE_SYSTEM, FINAL_EPISODE } from './prompts-episode-rules';
 
 /** 人物档案 / 场景档案带进提示词的截断长度 */
 const PROFILE_CHARS = 80;
@@ -67,16 +67,21 @@ const user = (parts: Array<string | false | undefined>): GenerateMessage => ({
 
 export function buildAdaptMessages(project: DuanjuProject, ep: DuanjuEpisode, src: EpisodeSource): GenerateMessage[] {
   return [
-    { role: 'system', content: ADAPT_SYSTEM },
+    { role: 'system', content: adaptSystem(ep.index === project.targetEpisodes) },
     user([
       seriesBlock(project),
-      episodeBlock(ep, src),
+      // 改编时只给上集的内容，不把旧场号作为本集的编号范例。
+      episodeBlock(ep, {...src,prevTail:src.prevTail?.replace(/^场\s*\d+[^\n]*/gm,'').trim()}),
       src.source
         ? [src.anchorsNote ? `范围说明：${src.anchorsNote}` : '', `【本集对应原文】\n${src.source.text}`]
             .filter(Boolean)
             .join('\n')
         : '（没有可用的原文——按本集梗概写，不自行发明主线之外的事件）',
-      `请输出第 ${ep.index} 集完整剧本。`,
+      '保留原文证据的确定程度。不得把模糊年份、估计时间写成明确日期，也不可把听说、推测写成亲见或定论。分清下令者与执行者，不交换人名、时间、物证归属。',
+      '【原文结束】本集必须覆盖：'+ep.synopsis,
+      (src.source?.text.match(/^第[一二三四五六七八九十百零〇两\d]+章/gm)?.length===3?'本集三章，按顺序各占三场。':'')+
+      '本次写9场，每场总计约110字。每场只写一段约65字的可拍动作，配两句各12–18字的短对白，整集台词约300字，禁止长篇解释。对白用角色名加中文冒号。不要将动作拼进人名。',
+      `请输出第 ${ep.index} 集完整剧本。第一行从“场1 内·地点·日”或相应外景夜景格式开始。只写8–12场，800–1500字。禁止复制上集末尾。每场用一行动作和至少一句对白推进，动作不读成台词。最后一场写完立即停止。${ep.index===project.targetEpisodes?FINAL_EPISODE:''}`,
     ]),
   ];
 }
@@ -86,7 +91,9 @@ function previousScripts(
   project: DuanjuProject,
   ep: DuanjuEpisode,
 ): { recent: DuanjuEpisode[]; earlier: DuanjuEpisode[]; scriptOf: (e: DuanjuEpisode) => string } {
-  const before = project.episodes.filter((e) => e.index < ep.index && effectiveEpisodeScript(project, e));
+  const before = project.episodes
+    .filter((e) => e.index < ep.index && effectiveEpisodeScript(project, e))
+    .sort((a, b) => a.index - b.index);
   return {
     recent: before.slice(-RECENT_FULL),
     earlier: before.slice(0, -RECENT_FULL),
@@ -98,7 +105,7 @@ export function buildContinueMessages(project: DuanjuProject, ep: DuanjuEpisode,
   const { recent, earlier, scriptOf } = previousScripts(project, ep);
   const latest = recent.at(-1);
   return [
-    { role: 'system', content: CONTINUE_SYSTEM },
+    { role: 'system', content: continueSystem(ep.index === project.targetEpisodes) },
     user([
       seriesBlock(project),
       episodeBlock(ep, src),
@@ -123,7 +130,7 @@ export function buildRewriteMessages(
   directive: string,
 ): GenerateMessage[] {
   return [
-    { role: 'system', content: REWRITE_SYSTEM },
+    { role: 'system', content: ep.index === project.targetEpisodes ? REWRITE_SYSTEM + '\n' + FINAL_EPISODE : REWRITE_SYSTEM },
     user([
       seriesBlock(project),
       `【本集】第 ${ep.index} 集《${ep.title}》\n本集梗概：${ep.synopsis.trim() || '（无）'}`,
@@ -137,9 +144,40 @@ export function buildRewriteMessages(
 /** 模型输出 → 剧本正文（剥代码块围栏与首尾解释行） */
 export const cleanEpisodeScript = stripModelWrapper;
 
+export function spokenLength(scene:string):number {
+  const lines=scene.matchAll(/^[ \t]*(?!(?:动作|画面|字幕|音效|场景|转场|特写|镜头|SFX)[：:])[\p{L}\d·]{1,18}(?:（[^）\n]*）)?[：:][ \t]*(.+)$/gmu);
+  let chars=0;
+  for(const m of lines)chars+=m[1]!.replace(/\[SFX\].*?\[\/SFX\]|\[画面文字\].*?\[\/画面文字\]|[^\p{L}\d]/gu,'').length;
+  return chars;
+}
+
 /** 产出的剧本是否可用：不可用返回人话原因 */
-export function validateEpisodeScript(text: string): string | null {
-  if (!text.trim()) return '模型没有输出剧本';
-  if (text.trim().length < MIN_SCRIPT_CHARS) return `剧本过短（${text.trim().length} 字），可能没写完`;
+export function validateEpisodeScript(text: string, adaptation=false): string | null {
+  const length = text.replace(/\s/g, '').length;
+  if (!length) return '模型没有输出剧本';
+  if (length < MIN_SCRIPT_CHARS) return `剧本过短（${length} 字），可能没写完`;
+  if(adaptation){
+    const scenes=text.trim().split(/^(?=场\s*\d+)/m);
+    if(scenes.length<8||scenes.length>12)return '改编剧本须为 8–12 场，当前场次不符';
+    let spoken=0;
+    for(const [i,scene] of scenes.entries()){
+      const header=scene.match(/^场\s*(\d+)[ \t]+[内外]·[^·\r\n]+·[日夜][ \t]*\r?(?:\n|$)/);
+      if(!header||Number(header[1])!==i+1)return '请从场1连续编号并核对场'+(i+1)+'的内外景、地点和日夜';
+      const chars=spokenLength(scene);
+      if(!chars)return '场'+(i+1)+'缺少角色对白';
+      spoken+=chars;
+    }
+    if(length<800||length>1500)return '改编剧本共'+length+'字，请控制在 800–1500 字';
+    for(const tag of ['SFX','画面文字']){
+      let open=false;
+      for(const token of text.matchAll(new RegExp('\\[(/?)'+tag+'\\]','g'))){
+        if(open!==Boolean(token[1]))return tag+'标签未正确配对';
+        open=!open;
+      }
+      if(open)return tag+'标签未正确配对';
+    }
+    const seconds=Math.round(spoken/4+scenes.length*2);
+    if(seconds<60||seconds>120)return '对白共'+spoken+'字，估计'+seconds+'秒，请把对白调整至250–350字，控制在60–120秒';
+  }
   return null;
 }

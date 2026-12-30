@@ -18,6 +18,7 @@ import { OPTION_CLS } from '../../components/ui-select';
 import FieldHint from '../../components/FieldHint';
 import {
     defaultNovelSettings,
+    initialChapterWords,
     type FandomType,
     type FormatType,
     type StoryTone,
@@ -119,6 +120,7 @@ export default function NewWorkDialog({ onClose, initialMode }: NewWorkDialogPro
                 genre,
                 writingStyle,
                 format,
+                targetChapterWords: initialChapterWords(format),
                 storyTones: tones,
                 customStoryTone: customTone.trim(),
                 // 建书时勾过的预设条目随书下发（只存改动过的条目）；没动过则不写，保留资料页 AI 预选的触发条件

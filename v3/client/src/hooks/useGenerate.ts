@@ -59,7 +59,7 @@ export interface UseGenerateResult {
     work: Work,
     messages: Message[],
     target: Message,
-    mode: 'append' | 'expand',
+    mode: 'append' | 'expand' | 'review',
   ) => Promise<Message | null>;
   /** 一键连写：从下一章自动写到目标章节数（第一章用传入指令、后续空指令自由发挥） */
   runBatch: (work: Work, firstDirective: string) => Promise<void>;
@@ -151,8 +151,9 @@ export function useGenerate(workId?: string | null): UseGenerateResult {
    * 由任务提交层（useNovelTask）承担。被中断后同样不保留半成品（理由与策略同 swipe）。
    */
   const extendChapter = useCallback(
-    async (work: Work, _messages: Message[], target: Message, mode: 'append' | 'expand') => {
-      const outcome = await novel.submitAndWait({ work, mode, directive: '', targetId: target.id });
+    async (work: Work, _messages: Message[], target: Message, mode: 'append' | 'expand' | 'review') => {
+      const outcome = await novel.submitAndWait({ work, mode, directive: '', targetId: target.id,
+          ...(mode==='review'?{versionId:target.swipes[target.swipeId]?.id,partial:target.content}:{}) });
       return outcome.messages.at(-1) ?? null;
     },
     [novel],

@@ -1,3 +1,4 @@
+import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 /**
  * messages 路由（设计 §4.5 / §4.6 / §6）：JSONL 消息流
  *
@@ -192,7 +193,7 @@ messagesRouter.post('/:mid/accept', zodBody(AcceptChapterSchema), wrap(async (re
     const v=m.swipes[m.swipeId];
     if(v?.id!==input.versionId || v.content!==input.content || m.content!==input.content)
       throw new HttpError(409,'稿件已改变，请刷新后重新核对');
-    v.review={target:v.review?.target??work.settings.targetChapterWords??3000,
+    v.review={target:v.review?.target??work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS,
       status:'accepted',outline:v.review?.outline,issues:v.review?.issues??[]};
     if(m.extra.truncatedSwipeId===m.swipeId) delete m.extra.truncatedSwipeId;
     await rewriteAll(file,all);
@@ -221,7 +222,7 @@ messagesRouter.post('/:mid/sync',zodBody(SyncParagraphSchema),wrap(async(req,res
     if(!line?.trim()||line.trim()===input.draft.trim())throw new HttpError(400,'请核对修订段落与内容');
     if(target.swipes.length>=MAX_SWIPES)throw new HttpError(409,'候选已满，请先整理版本');
     lines[input.line-1]=input.draft+(line.endsWith('\r')?'\r':'');
-    const next=reviseChapter(target,lines.join('\n'),true,work.settings.targetChapterWords??3000);
+    const next=reviseChapter(target,lines.join('\n'),true,work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS);
     all[index]=next;
     await rewriteAll(file,all);
     await updateWorkStats(id,computeStats(all));

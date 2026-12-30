@@ -1,3 +1,5 @@
+import {hitOutputLimit} from '@shared/hooks/generation-flow';
+import {flashWriter} from '../llm/budget';
 /**
  * server 端组装的 IO 缝实现（M2 Task 3.1；自 assemble.ts 拆出，控制单文件 ≤300 行）：
  * 滚动摘要 LLM（runGenerate 非流式）与摘要落库（work.json 锁内读-改-写）。
@@ -28,13 +30,16 @@ export async function summarizeDropped(
       source: prefs.source,
       model: prefs.model ?? '',
       stream: false,
-      params: { max_tokens: 700, temperature: 0.3 },
+      params: { max_tokens: flashWriter(prefs)?Math.min(2048,prefs.maxTokens??2048):700, temperature: 0.3 },
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
       ],
     })) {
-      if (ev.kind === 'text') text += ev.text;
+      if (ev.kind === 'text') {
+        if(hitOutputLimit(ev.finish))return null;
+        text += ev.text;
+      }
       if (ev.kind === 'error') return null;
     }
     const out = text.trim();

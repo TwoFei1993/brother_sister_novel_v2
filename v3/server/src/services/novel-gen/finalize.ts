@@ -1,4 +1,6 @@
+import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {dialogue} from '@shared/manuscript/policy';
+import {streamMemory,writingBudget} from '../llm/budget';
 import {memoryRequest} from './steps/knowledge';
 import { fingerprints, memoryView, nextHistory } from './steps/history';
 import { readAll } from '../../storage/jsonl';
@@ -36,6 +38,7 @@ import {
   appendSwipe,
   buildChapterMessage,
   looksTruncated,
+  hitOutputLimit,
   nextChapterIndex,
 } from '@shared/hooks/generation-flow';
 
@@ -133,7 +136,7 @@ export async function finalizeChapter(input: FinalizeChapterInput): Promise<Mess
   if (!metaOnly) {
     // 每一段先以待核稿落盘。取消、超时或进程退出后不得沿用为完章。
     message.swipes[message.swipeId]!.review = {
-      status:'pending', target:work.settings.targetChapterWords ?? 3000, issues:['生成或校验尚未完成'],
+      status:'pending', target:work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS, issues:['生成或校验尚未完成'],
     };
     try {
       await upsertMessageInternal(work.id, message);
@@ -174,13 +177,17 @@ export async function polishChapter(st: ChainState, msg: Message | null): Promis
       source: st.prefs.source,
       model: polishModel,
       stream: false,
-      params: { temperature: 0.6 },
+      params: { temperature: 0.6, ...(streamMemory({...st.prefs,model:polishModel})
+        ? {max_tokens:writingBudget({...st.prefs,model:polishModel},4096)} : {}) },
       messages: [
         { role: 'system', content: POLISH_SYSTEM },
         { role: 'user', content: [dialogue(st.work.settings.writingPolicy,msg.chapter?.index??0),msg.content].filter(Boolean).join('\n') },
       ],
     })) {
-      if (ev.kind === 'text') text += ev.text;
+      if (ev.kind === 'text') {
+        if (hitOutputLimit(ev.finish)) return msg;
+        text += ev.text;
+      }
       if (ev.kind === 'error') return msg;
     }
     const next = polishCandidate(msg, text);
@@ -195,7 +202,7 @@ export async function polishChapter(st: ChainState, msg: Message | null): Promis
  *  标记跟随最终版本；swipe 场景 mark=末位候选（占位崩溃稿误标会指向崩溃候选） */
 export async function markTruncatedSwipe(st: ChainState, msg: Message | null, mark: number): Promise<Message | null> {
   if (!msg || invalidReasonOf(msg) !== null) return msg;
-  const tw = st.work.settings.targetChapterWords ?? 3000;
+  const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   if (bodyLength(msg.content) >= chapterRange(tw).min && !looksTruncated(st.finish, msg.content, tw)) return msg;
   const next: Message = { ...msg, extra: { ...msg.extra, truncatedSwipeId: mark } };
   try {
@@ -232,14 +239,17 @@ export async function extractAndStoreMemoryServer(
   for await (const ev of runGenerate({
     source: prefs.source,
     model: prefs.model ?? '',
-    stream: false,
-    params: { max_tokens: request.limit, temperature: 0.2 },
+    stream: streamMemory(prefs),
+    params: { max_tokens: writingBudget(prefs,request.limit), temperature: 0.2 },
     messages: [
       { role: 'system', content: request.system },
       { role: 'user', content: `请保留未发生变化的旧状态，并根据本章更新。\n【原人物状态】${previousState ?? ''}\n【截至第${chapterNumber}章的待抽取正文，按章号依次更新】\n${excerpts}` },
     ],
   })) {
-    if (ev.kind === 'text') text += ev.text;
+    if (ev.kind === 'text') {
+      if (hitOutputLimit(ev.finish)) return;
+      text += ev.text;
+    }
     if (ev.kind === 'error') return;
   }
   const parsed = request.parse(text);

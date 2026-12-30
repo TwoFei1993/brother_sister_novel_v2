@@ -144,7 +144,8 @@ export async function scanAndAssemble(
   chapterNumber = nextChapterIndex(messages),
   expansionGoal?: number,
   persistSummary = true,
-): Promise<FittedPrompt> {
+  reviewOnly = false,
+): Promise<FittedPrompt & {reviewWorld:string}> {
   const planText=work.settings.chapterOutlines?.find(c=>c.index===chapterNumber)?.plot;
   const query=[tail.text,planText].filter(Boolean).join('\n');
   const scan = scanWorldInfo({
@@ -156,6 +157,7 @@ export async function scanAndAssemble(
     settings: SCAN_SETTINGS,
     macroEnv: env,
   });
+  const reviewWorld=prefs.semanticReview?[...scan.before,...scan.after,...scan.depthEntries.map(e=>e.content)].join('\n').slice(0,8000):'';
   // 预算默认拉满（M3 百万级上下文；过小预算会截掉前文致续写脱节，用户显式设置仍优先）
   const maxContext = prefs.maxContext ?? 65536;
   const maxTokens = prefs.maxTokens ?? 8192;
@@ -165,7 +167,7 @@ export async function scanAndAssemble(
   const plan = planContext(messages, budget);
   let summary = work.settings.rollingSummary;
   const newTexts = summaryDelta(plan.dropped, summary, work.settings.summaryUpTo);
-  if (newTexts.length > 0) {
+  if (!reviewOnly && newTexts.length > 0) {
     const fresh = await summarizeDropped(prefs, summary, newTexts);
     if (fresh !== null) {
       summary = fresh;
@@ -267,13 +269,13 @@ export async function scanAndAssemble(
       content: m.content,
     }));
     if (history.length === 0) {
-      return { messages: guardPlan.withGuard(assembled), promptTokens: result.usage.promptTokens, truncated: result.usage.truncated, activatedIds: result.activatedIds };
+      return { reviewWorld, messages: guardPlan.withGuard(assembled), promptTokens: result.usage.promptTokens, truncated: result.usage.truncated, activatedIds: result.activatedIds };
     }
     // server IO 缝：直调本地 tokenize（client 版走 /api/tokenize HTTP；该路由对
     // messages 入参的语义 = contents join('\n')，此处直调等价）
     const { count } = await countTokens(prefs.source, prefs.model || undefined, assembled.map((m) => m.content).join('\n'));
     if (count <= budget - guardPlan.allowance) {
-      return { messages: guardPlan.withGuard(assembled), promptTokens: count, truncated: result.usage.truncated, activatedIds: result.activatedIds };
+      return { reviewWorld, messages: guardPlan.withGuard(assembled), promptTokens: count, truncated: result.usage.truncated, activatedIds: result.activatedIds };
     }
     // 超预算：按超量比例估算截断条数（至少 1 条），截掉最旧后重新组装校验
     const perMsg = count / Math.max(1, assembled.length);

@@ -1,4 +1,6 @@
+import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {mindAudit} from '@shared/manuscript/graph/mind';
+import {reviewer} from '@shared/llm/source';
 import {audit,kinds} from '@shared/manuscript/continuity/timeline';
 import {SyncPanel} from './SyncPanel';
 import {pace} from '@shared/manuscript/story/pace';
@@ -66,13 +68,12 @@ function Report({work,messages}:{work:Work;messages:Message[]}){
   const selected=edited.find(m=>m.id===id)??edited.at(-1);
   const pacing=useMemo(()=>pace(rows),[rows]);
   const conflicts=useMemo(()=>audit(rows,s.writingPolicy?.people,s.writingPolicy),[rows,s.writingPolicy]);
-  const issues=useMemo(()=>[...conflicts,...pacing,...scan(rows,s.targetChapterWords??3000),...checkLinks(s.writingPolicy?.links,rows,s.foreshadows??[]),...(s.writingPolicy?mindAudit(s.writingPolicy,rows):[])],[rows,s,pacing,conflicts]);
+  const issues=useMemo(()=>[...conflicts,...pacing,...scan(rows,s.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS),...checkLinks(s.writingPolicy?.links,rows,s.foreshadows??[]),...(s.writingPolicy?mindAudit(s.writingPolicy,rows):[])],[rows,s,pacing,conflicts]);
   const plans=useMemo(()=>rows.map(r=>({...r,steps:outlineEvidence(r.plot??'',r.text)})),[rows]);
   const [onlyGaps,showGaps]=useState(false);
   const summary=ranking(messages.filter(m=>m.chapter));
   async function inspect(n:number){
-    const {source,model}=useSettingsStore.getState().llmPrefs;
-    const id=s.writingPolicy?.review||model;
+    const {source,model:id}=reviewer(useSettingsStore.getState().llmPrefs.source,s.writingPolicy?.review);
     if(busy||!confirm('将本章、前两章与设定发送给 '+id+'，可能产生费用。继续？'))return;
     setBusy(true);setOpinion('');
     try{

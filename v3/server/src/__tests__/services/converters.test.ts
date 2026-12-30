@@ -4,6 +4,36 @@ import { describe, expect, it } from 'vitest';
 
 import { convert, toClaude, toGemini, toOpenAI } from '../../converters';
 import type { ChatMessage } from '../../converters';
+import {draftBudget,streamMemory,writingBudget} from '../../services/llm/budget';
+import {translateUpstreamError} from '../../services/llm';
+
+it('429 区分套餐用尽与短时限流，不透传上游私有内容',()=>{
+  expect(translateUpstreamError(429,'请求过快').quotaExhausted).toBe(false);
+  for (const reason of ['已达到 Token Plan 用量上限','余额不足或无可用资源包','insufficient_quota']){
+    const error=translateUpstreamError(429,reason+' 私有数据');
+    expect(error.quotaExhausted).toBe(true);
+    expect(error.message).not.toContain('私有数据');
+  }
+});
+
+it.each(['MiniMax-M4','MiniMax-M3.1-Flash'])('%s 记忆抽取给思考留空间，保留用户上限和其他通道的原始请求量',(model)=>{
+  const prefs={source:'claude',model};
+  expect(streamMemory(prefs)).toBe(true);
+  expect(streamMemory({...prefs,model:'other'})).toBe(false);
+  expect(streamMemory({...prefs,source:'openai'})).toBe(false);
+  expect(writingBudget(prefs,3000)).toBe(8192);
+  expect(writingBudget({...prefs,maxTokens:4096},3000)).toBe(4096);
+  expect(writingBudget({...prefs,source:'openai'},3000)).toBe(3000);
+  expect(writingBudget(prefs,16000)).toBe(16000);
+});
+
+it('Flash 分段写作预算随剩余字数调整，尊重上限',()=>{
+  const prefs={source:'claude',model:'MiniMax-M3.1-Flash'};
+  expect(draftBudget(prefs,2250,2500)).toBe(3950);
+  expect(draftBudget(prefs,1024,500)).toBe(1750);
+  expect(draftBudget({...prefs,maxTokens:2000},2250,2500)).toBe(2000);
+  expect(draftBudget({...prefs,thinking:true},2250,2500)).toBe(8192);
+});
 
 const msg = (role: ChatMessage['role'], content: string, name?: string): ChatMessage =>
   name === undefined ? { role, content } : { role, content, name };
@@ -97,6 +127,15 @@ describe('toClaude', () => {
   it('thinking:true 且 max_tokens 极小：budget 兜底 1024 且严格小于 max_tokens（协议下限约束）', () => {
     const body = toClaude([msg('user', '问')], { thinking: true, max_tokens: 1024 });
     expect(body.thinking).toEqual({ type: 'enabled', budget_tokens: 1023 });
+  });
+
+  it.each([true,false,undefined])('MiniMax 使用自适应思考且不改调用方上限（%s）', thinking => {
+    for(const model of ['MiniMax-M4','MiniMax-M3.1-Flash']){
+    const body = toClaude([msg('user', '试写')], { model, thinking, max_tokens:7200 });
+    expect(body.thinking).toEqual({type:'adaptive'});
+    expect(body.output_config?.effort).toBe(thinking ? 'medium' : 'low');
+    expect(body.max_tokens).toBe(7200);
+    }
   });
 
   it('未开 thinking（缺省/false）不带 thinking 字段，采样参数原样保留', () => {

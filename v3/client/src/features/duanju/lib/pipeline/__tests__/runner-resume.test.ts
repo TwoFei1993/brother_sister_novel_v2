@@ -100,6 +100,36 @@ describe('停止', () => {
 });
 
 describe('被动中断后的续跑', () => {
+  it('相同集号换了分集 ID，旧任务不得复用', async () => {
+    backend.reset(novelProject({episodes:[episode(2)]}));
+    writeCheckpoint({workId:WORK,step:'script',cursor:2,episodeId:'deleted',taskId:'t-stale',failed:[],onlyScript:true,updatedAt:1});
+    backend.putTask('t-stale',{status:'done',text:scriptText(1)});
+    happy();
+    await resumePipeline(WORK);
+    expect(labels()).toEqual([adaptLabel(2)]);
+    expect(backend.project.episodes[0]?.script).toBe(scriptText(2));
+  });
+
+  it('乱序续跑时在途结果只归原集，剧本和拆镜均按集号处理', async () => {
+    backend.reset(novelProject({ episodes: [episode(3), episode(1, {script:scriptText(1)}), episode(2)] }));
+    writeCheckpoint({workId:WORK, step:'script', cursor:2, taskId:'t-second', failed:[], updatedAt:1});
+    backend.putTask('t-second', {status:'done', text:scriptText(2)});
+    happy();
+    await resumePipeline(WORK);
+    expect(backend.project.episodes.find(e=>e.index===3)?.script).toBe(scriptText(3));
+    expect(labels()).toEqual([adaptLabel(3),shotLabel(1),shotLabel(2),shotLabel(3)]);
+  });
+
+  it('原集已删除时，不能把它的后台结果写到下一集', async () => {
+    backend.reset(novelProject({episodes:[episode(1),episode(3)]}));
+    writeCheckpoint({workId:WORK,step:'script',cursor:2,taskId:'t-deleted',failed:[],onlyScript:true,updatedAt:1});
+    backend.putTask('t-deleted',{status:'done',text:scriptText(2)});
+    happy();
+    await resumePipeline(WORK);
+    expect(labels()).toEqual([adaptLabel(3)]);
+    expect(backend.project.episodes.find(e=>e.index===3)?.script).toBe(scriptText(3));
+  });
+
   it('断点里的在途任务已完成 → 直接取结果落库，不重提；随后接着跑后面的集', async () => {
     // 页面被回收时的状态：第 1 集已写完，第 2 集的任务刚提交（服务端已跑完）
     backend.reset(novelProject({ characters: [existingCharacter()], scenes: [existingScene()], episodes: [episode(1, { script: scriptText(1) }), episode(2), episode(3)] }));
@@ -179,7 +209,7 @@ describe('停靠：剧本写完先停下等审', () => {
     expect(resumed?.status).toBe('done');
     expect(labels()).toHaveLength(8);
     expect(readCheckpoint(WORK)).toBeNull();
-    expect(backend.project.shots).toHaveLength(3);
+    expect(backend.project.shots).toHaveLength(24);
   });
 
   it('停靠中点停止 = 放弃这次流水线：断点与提示清除，之后不能继续', async () => {

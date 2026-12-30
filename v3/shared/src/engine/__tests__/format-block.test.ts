@@ -7,6 +7,18 @@ import { describe, expect, it } from 'vitest';
 import { buildFormatBlock, formatTemplate } from '../prompt/novel/format-block';
 import { pickChapterRequirement } from '../prompt/novel/requirements';
 
+it('计划末章只在最后一段收束，普通章与追加章继续连载', () => {
+  const opts = { targetWords:3000, progress:{chapter:30,total:30} };
+  for (const continuation of [false,true]) {
+    const result=pickChapterRequirement({...opts,continuation});
+    expect(result).toContain('收束主线');
+    expect(result).not.toMatch(/驱动读者进入下一章|禁止在本章内把主线/);
+  }
+  expect(pickChapterRequirement({...opts,segment:{part:1,parts:2,words:2500}})).not.toContain('收束主线');
+  for(const chapter of [29,31])
+    expect(pickChapterRequirement({...opts,progress:{chapter,total:30}})).toContain('驱动读者进入下一章');
+});
+
 describe('buildFormatBlock', () => {
   it('default/未指定 → 空串（不注入）', () => {
     expect(buildFormatBlock(undefined)).toBe('');
@@ -47,7 +59,9 @@ describe('formatTemplate（UI 建书联动）', () => {
     expect(hongguo?.chapterWords).toBe(500);
     expect(hongguo?.chapters).toBe(80);
     const qidian = formatTemplate('novel_qidian');
-    expect(qidian?.chapterWords).toBe(3600);
+    expect(qidian?.chapterWords).toBe(4000);
+    expect(formatTemplate('novel_fanqie')?.chapterWords).toBe(4000);
+    expect(formatTemplate('fanqie_short')?.chapterWords).toBe(2000);
     expect(qidian?.chapters).toBe(0);
   });
 });

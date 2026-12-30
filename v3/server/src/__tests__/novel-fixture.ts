@@ -89,6 +89,7 @@ interface ScriptEntry {
   sse?: { text: string; finish?: string };
   /** 非流式 JSON 正文（润色/抽取） */
   json?: string;
+  finish?: string;
   /** 非 200 响应（瞬态失败用） */
   status?: number;
 }
@@ -133,7 +134,7 @@ export function mockUpstream(
         entry.status !== undefined
           ? new Response('boom', { status: entry.status })
           : entry.json !== undefined
-            ? new Response(JSON.stringify({ choices: [{ message: { content: entry.json } }] }), {
+            ? new Response(JSON.stringify({ choices: [{ message: { content: entry.json }, finish_reason:entry.finish }] }), {
                 status: 200,
                 headers: { 'Content-Type': 'application/json' },
               })
@@ -169,7 +170,7 @@ export async function runOrchestrate(extra: Partial<OrchestrateInput>): Promise<
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'v3-novel-gen-orchestrate-'));
   process.env.DATA_DIR = root;
-  await writeFile(join(root, 'secrets.json'), JSON.stringify({ openai: { apiKey: 'mock-key' } }), 'utf8');
+  await writeFile(join(root, 'secrets.json'), JSON.stringify({ openai: { apiKey: 'mock-key' }, zhipu:{apiKey:'mock-review'} }), 'utf8');
   await seedWork(mkWork());
   await seedMessages([]);
 });

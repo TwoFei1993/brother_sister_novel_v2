@@ -8,6 +8,7 @@
  * 任务共用同一实现（单一事实源），且消除 services→routes 的反向依赖。
  */
 import { join } from 'node:path';
+import { WRITING_MODEL } from '@shared/llm/source';
 
 import { dataDir } from '../../routes/core/paths';
 import { readJson } from '../../storage/store';
@@ -23,7 +24,7 @@ function retryDelaysMs(): number[] {
 
 /** 灾备通道默认模型（主通道持续过载时自动切换；用户未配密钥的通道自动跳过） */
 const FALLBACK_MODELS: Record<'openai' | 'claude' | 'gemini', string> = {
-  claude: 'MiniMax-M4',
+  claude: WRITING_MODEL,
   openai: 'gpt-4o-mini',
   gemini: 'gemini-2.0-flash',
 };
@@ -117,9 +118,10 @@ export async function collectWithDefense(input: {
       lastErr = err instanceof Error ? err.message : String(err);
       // 瞬态上游故障（LLM_NET=5xx/网络、LLM_QUOTA=429 限流）：指数退避后同参数重试
       // 非瞬态（LLM_AUTH 密钥 / LLM_REJECTED 内容审核）：跳出走灾备通道
-      const isTransient = err instanceof LlmError && (err.code === 'LLM_NET' || err.code === 'LLM_QUOTA');
-      if (!isTransient) break;
-      const delay = delays[Math.min(round, delays.length - 1)];
+      const isTransient = err instanceof LlmError && !err.quotaExhausted &&
+        (err.code === 'LLM_NET' || err.code === 'LLM_QUOTA');
+      if (!isTransient || round >= delays.length) break;
+      const delay = delays[round];
       console.log(`[llm-defense] 瞬态失败（${lastErr.slice(0, 80)}），${delay / 1000}s 后重试`);
       await new Promise((r) => setTimeout(r, delay));
       continue;

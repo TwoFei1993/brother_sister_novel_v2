@@ -45,7 +45,11 @@ export function toClaude(messages: ChatMessage[], params: GenParams): ClaudeBody
   // （MiniMax anthropic 端点默认关闭思考，需显式开启才返回 thinking_delta）。
   // budget 取 max_tokens 一半且 ≥1024、< max_tokens（协议约束 budget_tokens ≥1024 且必须小于 max_tokens）。
   // Anthropic 官方约束：thinking 开启时 temperature 必须未设或 1 且不可与 top_p 共用——统一锁 1 保兼容。
-  if (params.thinking === true) {
+  if (params.model === 'MiniMax-M4' || params.model === 'MiniMax-M3.1-Flash') {
+    // 两款模型都要求自适应思考，关闭深度思考时仍使用低强度。
+    body.thinking = { type: 'adaptive' };
+    body.output_config = { effort: params.thinking === true ? 'medium' : 'low' };
+  } else if (params.thinking === true) {
     const maxTokens = body.max_tokens;
     body.thinking = {
       type: 'enabled',

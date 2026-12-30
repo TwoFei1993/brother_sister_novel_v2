@@ -78,6 +78,21 @@ afterEach(() => {
 });
 
 describe('已有内容不覆盖：以写入那一刻的数据为准', () => {
+  it('拆镜过程中分集被删或剧本被改，不保存失效镜头', async () => {
+    backend.reset(withScripts());
+    for (const n of [1, 2, 3]) backend.enqueue(shotLabel(n), { status: 'done', text: SHOTS_JSON });
+    backend.onPoll = (_id, body) => {
+      if (body.label === shotLabel(1)) userWritesEpisode(1);
+      if (body.label === shotLabel(2)) {
+        const p = backend.project;
+        backend.project = {...p, revision:p.revision+1, episodes:p.episodes.filter(e => e.index !== 2)};
+      }
+    };
+    const out = await startPipeline(WORK, {fromStep:'storyboard'});
+    expect(backend.project.shots.map(s => s.episodeId)).toEqual(['ep-3']);
+    expect(out?.failed.find(f => f.index === 1)?.reason).toContain('剧本已修改');
+  });
+
   it('剧本：第 2 集还在生成时用户保存了第 3 集 → 第 3 集不再改编，用户的剧本原样保留', async () => {
     adaptOk(1, 2, 3);
     backend.onPoll = (_id, body) => {

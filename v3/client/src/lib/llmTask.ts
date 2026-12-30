@@ -186,7 +186,8 @@ export interface NovelChapterSubmitBody {
   kind: 'novel-chapter';
   workId: string;
   prefs: NovelTaskPrefs;
-  mode: 'chapter' | 'swipe' | 'continue' | 'append' | 'expand';
+  mode: 'chapter' | 'swipe' | 'continue' | 'append' | 'expand' | 'review';
+  versionId?: string;
   directive: string;
   chapters: number;
   outline?: boolean;

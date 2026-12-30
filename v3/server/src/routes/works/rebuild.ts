@@ -3,6 +3,8 @@ import type {rebuildSchema,RebuildPlan} from '@shared/manuscript/policy';
 import type {Work} from '@shared/work';
 import type {Message} from '@shared/message';
 import {memoryRequest} from '../../services/novel-gen/steps/knowledge';
+import {hitOutputLimit} from '@shared/hooks/generation-flow';
+import {streamMemory,writingBudget} from '../../services/llm/budget';
 import {mergeForeshadows} from '@shared/engine/prompt/novel/memory-extract';
 import {HttpError} from '../../middleware/validate';
 import {withWorkLock} from '../../middleware/writer';
@@ -54,11 +56,14 @@ export async function rebuild(id:string,input:z.infer<typeof rebuildSchema>):Pro
     const request=memoryRequest(w,rows,n,prev?.chapter??0,text);
     let raw='';
     try {
-      for await(const ev of runGenerate({source:input.source,model:input.model,stream:false,
-        params:{temperature:0.2,max_tokens:request.limit},messages:[{role:'system',content:request.system},
+      for await(const ev of runGenerate({source:input.source,model:input.model,stream:streamMemory(input),
+        params:{temperature:0.2,max_tokens:writingBudget(input,request.limit)},messages:[{role:'system',content:request.system},
           {role:'user',content:'前章状态：'+(prev?.characterState??'')+'\n'+request.body}]})){
         if(ev.kind==='error')throw new HttpError(502,'抽取失败，可从本章重试');
-        if(ev.kind==='text')raw+=ev.text;
+        if(ev.kind==='text'){
+          if(hitOutputLimit(ev.finish))throw new HttpError(502,'记忆输出被截断，请从本章重试');
+          raw+=ev.text;
+        }
       }
     } catch (err) {
       // 上游在开流前就报错（密钥无效 / 额度不足 / 未配密钥）时抛的是 LlmError：不转的话

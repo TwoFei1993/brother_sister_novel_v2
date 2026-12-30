@@ -94,10 +94,19 @@ interface GeminiChunk {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> }; finishReason?: string }>;
 }
 interface OpenAiFull {
-  choices?: Array<{ message?: { content?: string } }>;
+  choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
 }
 interface ClaudeFull {
+  stop_reason?: string;
   content?: Array<{ type?: string; text?: string }>;
+}
+
+/** 非流式响应的停止原因与流式帧位置不同。 */
+export function extractFullFinish(source: LlmSource, json: Record<string, unknown>): string | undefined {
+  const reason = source === 'claude' ? (json as ClaudeFull).stop_reason
+    : source === 'gemini' ? (json as GeminiChunk).candidates?.[0]?.finishReason
+    : (json as OpenAiFull).choices?.[0]?.finish_reason;
+  return typeof reason === 'string' ? reason : undefined;
 }
 
 export interface DeltaResult {
