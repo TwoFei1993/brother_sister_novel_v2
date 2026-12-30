@@ -45,3 +45,40 @@ it('仅恢复唯一长引文的末尾停顿符，拒绝疑问、歧义和词内�
    expect(()=>run(body)).toThrow(/引文/);
  }
 });
+it('长引文漏掉对白或强调标记时，必须回填唯一连续的原文',()=>{
+ const raw='明天一早出发。”她说，“门票放在书桌的左边。';
+ const plain='明天一早出发。她说，门票放在书桌的左边。';
+ expect(check([item('残句',plain)],raw)[0]).toContain(raw);
+ expect(check([item('截断','门前挂着写有今日不营业的木牌。')],'门前挂着写有**今日不营业**的木牌。')[0]).toContain('**今日不营业**');
+ expect(check([item('残句','**（请在这里选择接下来的章节方向）**')],'*（请在这里选择接下来的章节方向）*')[0]).toContain('（请在这里选择接下来的章节方向）');
+ expect(check([item('截断','“我们会一直等到最后一个人。”')],'“我们会一直等到最后一个人。')[0]).toContain('我们会一直等到最后一个人。');
+ expect(check([item('残句','The railway station was closed。')],'The railway station was closed.')[0]).toContain('closed.');
+ expect(()=>check([item('残句',plain)],raw+raw)).toThrow(/引文/);
+});
+it('防止排版容错改变说话人、时间、否定词或证据来源',()=>{
+ for(const [raw,changed] of [
+   ['“明天走。”她说。屋子又安静下来。','“明天走。”她说。“屋子又安静下来。”'],
+   ['只剩二十二分钟就会结束最后一场比赛。','只剩二十六分钟就会结束最后一场比赛。'],
+   ['他没有把箱子交给等在门外的车夫。','他把箱子交给等在门外的车夫。'],
+   ['北站还在营业，她说，南站已经关门。','北站还在营业，南站已经关门。'],
+   ['他的证件已经留在了收发室的门口。','苏青的证件已经留在了收发室的门口。'],
+ ] as const)expect(()=>check([item('句尾截断',changed)],raw)).toThrow(/引文/);
+ expect(()=>check([item('与前章位置冲突',quote,'铜锁已被熔毁','conflict')],quote+'。铜锁已被熔毁。')).toThrow(/前章/);
+});
+it('跨章对照也可去模型的外包引号，不能引用设定代替前章',()=>{
+ const old='旅客在月台尽头排队领取纸票。';
+ const current='旅客在候车室排队领取纸票。';
+ const issue=item('与前章位置冲突',current,'“'+old+'”','conflict');
+ expect(check([issue],current,[old])[0]).toContain('对照：'+old);
+ expect(()=>check([issue],current,[],[old])).toThrow(/前章/);
+ expect(()=>check([issue],current,[old,old])).toThrow(/引文/);
+});
+it('处理嵌套引号、英文句点与设定选项，不改数字分隔符',()=>{
+ const direct='她走上讲台说道：“今天下午暂停训练。”';
+ const quoted='“她走上讲台说道：‘今天下午暂停训练。’”';
+ expect(check([item('正文混入设定选项',quoted)],direct)[0]).toContain('她走上讲台说道：“今天下午暂停训练。');
+ const part='The office is closed';
+ const ref='门口的牌子已换下';
+ expect(check([item('本章混入英文',part+'。',ref)],part+'.', [ref])[0]).toContain('closed.');
+ expect(()=>check([item('混入数字','预计本月运费将涨到三百元另加12。')],'预计本月运费将涨到三百元另加12.80')).toThrow(/引文/);
+});

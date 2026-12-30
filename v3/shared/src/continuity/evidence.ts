@@ -13,7 +13,7 @@ const key=(s:string)=>fold(compact(s));
 const valid=(s:string)=>compact(s).length>=4&&/[\p{L}\p{N}]/u.test(s);
 const repeated=/重复|复用|照搬|重演|重放|雷同|复制|完全相同/;
 const crossChapter=/(?<!当)前[章文]|历史|上一?章|跨章|第[一二三四五六七八九十百零〇两\d]+章/;
-const contradiction=/矛盾|冲突|不一致|交接|归属|易主|时序|时间线|知情|泄露|章纲|设定/;
+const contradiction=/矛盾|冲突|不一致|交接|归属|易主|时序|时间线|知情|泄露|章纲|设定(?!选项)/;
 const localDefect=/截断|残句|未闭合|未完成输出|混入|输出污染|机械重复|连续堆叠|循环|病句|错别字|多出结构助词|标点残缺/;
 
 /** 线上用原文位置，离线回放只用已保存的命中记录。未知位置一律不作命中。 */
@@ -35,19 +35,22 @@ export function evidenceDecision(item:Pick<Issue,'issue'|'evidence'|'prior'|'sco
     if(/矛盾|冲突|不一致/.test(issue))return 'self';
     return proof.inHistory||(!crossChapter.test(issue)&&proof.independent)?'ok':'self';
   }
+  if(/(?<!当)前章|上一?章|跨章/.test(issue)&&!proof.inHistory)return 'missing-prior';
   return proof.inHistory||proof.inSettings||proof.independent?'ok':'missing-prior';
 }
 
 type Hit={start:number;end:number;quote:string};
 
 /** 只折叠排版符号。保留原文偏移，修订指令中的引文必须来自实际文本。 */
-function locate(source:string,phrase:string,exclude?:Hit):Hit|undefined{
+function locate(source:string,phrase:string,exclude?:Hit,allowLayout=false):Hit|undefined{
   const target=key(phrase);
   if(!valid(target))return;
   const plain=key(source);
-  let start=plain.indexOf(target);
+  const candidate=allowLayout&&!plain.includes(target)?layoutMatch(plain,target):target;
+  if(!candidate)return;
+  let start=plain.indexOf(candidate);
   while(start>=0){
-    const end=start+target.length;
+    const end=start+candidate.length;
     if(!exclude||end<=exclude.start||start>=exclude.end){
       let count=0,from=0;
       for(let i=0;i<source.length;i++){
@@ -56,39 +59,98 @@ function locate(source:string,phrase:string,exclude?:Hit):Hit|undefined{
         if(++count===end)return {start,end,quote:source.slice(from,i+1)};
       }
     }
-    start=plain.indexOf(target,start+1);
+    start=plain.indexOf(candidate,start+1);
   }
 }
+// 仅为长引文补回漏抄的引号和成对强调标记。所有字词和句中标点必须连续一致。
+// 索引始终映射回源文本，不能用编辑距离或分段匹配的结果自动修稿。
+function layoutMatch(plain:string,target:string){
+  if((target.match(/[\p{L}\p{N}]/gu)?.length??0)<10)return;
+  const core=target.replace(/^"([^"]+)"$/,'$1').replace(/^(\*{1,2})([^*]+)\1$/,'$2');
+  // 模型在整个句子外另加一层双引号时，恢复内层引语。方向及位置必须与正文吻合。
+  if(core!==target&&/^[^'"]+:'[^'"]+'$/.test(core)){
+    const nested=core.replace(/'/g,'"');
+    if(plain.includes(nested)&&plain.indexOf(nested)===plain.lastIndexOf(nested))return nested;
+  }
+  // 不允许把原作的旁白改成对白，也不把任意星号当排版。
+  if(/["*]/.test(core))return;
+  if(!plain.includes('"')&&!plain.includes('**')){
+    return plain.includes(core)&&plain.indexOf(core)===plain.lastIndexOf(core)?core:undefined;
+  }
+  const positions:number[]=[];
+  let projected='';
+  const marks=/\*\*([^*]{1,100})\*\*/g;
+  const skip=new Set<number>();
+  for(const m of plain.matchAll(marks)){
+    const i=m.index!,end=i+m[0].length;
+    skip.add(i).add(i+1).add(end-2).add(end-1);
+  }
+  for(let i=0;i<plain.length;i++){
+    if(plain[i]==='"'||skip.has(i))continue;
+    positions.push(i);
+    projected+=plain[i];
+  }
+  const at=projected.indexOf(core);
+  if(at<0||at!==projected.lastIndexOf(core))return;
+  const start=positions[at]!,end=positions[at+core.length-1]!+1;
+  const original=plain.slice(start,end);
+  if(original.length-core.length>8)return;
+  return original;
+}
+
 // 模型偶尔把末尾句号写成冒号。只对本章单处缺陷恢复唯一的长原句，不推断语气或事实。
 function recoverEnding(body:string,item:Issue){
-  if(item.prior||item.scope==='repeat'||item.scope==='conflict'||!localDefect.test(item.issue))return;
+  if(item.scope==='repeat'||item.scope==='conflict'||!localDefect.test(item.issue))return;
   const target=key(item.evidence);
-  if(!/[。:,;]$/.test(target))return;
+  if(!/[。.:,;]$/.test(target))return;
   const core=target.slice(0,-1);
   if((core.match(/[\p{L}\p{N}]/gu)?.length??0)<10)return;
   const plain=key(body);
   const start=plain.indexOf(core);
   if(start<0||start!==plain.lastIndexOf(core))return;
   const end=plain[start+core.length];
-  if(!end||!/[。:,;]/.test(end))return;
+  if(!end||!/[。.:,;]/.test(end))return;
+  if(item.prior&&end!=='.')return;
+  if(end==='.'&&(!target.endsWith('。')||/[.\d]/.test(plain[start+core.length+1]??'')))return;
   return locate(body,core+end);
 }
 
-function firstHit(sources:readonly string[],phrase:string){
+function firstHit(sources:readonly string[],phrase:string,allowLayout=false){
   for(const source of sources){
     const hit=locate(source,phrase);
     if(hit)return hit;
   }
+  if(!allowLayout||(phrase.match(/[\p{L}\p{N}]/gu)?.length??0)<10)return;
+  let unique:Hit|undefined;
+  for(const source of sources){
+    const hit=locate(source,phrase,undefined,true);
+    if(!hit)continue;
+    if(unique)return;
+    unique=hit;
+  }
+  return unique;
 }
 
-export function anchorIssue(item:Issue,body:string,history:readonly string[],settings:readonly string[],requirePair:boolean){
-  const current=locate(body,item.evidence)??recoverEnding(body,item);
-  if(!current)return;
+export function inspectIssue(item:Issue,body:string,history:readonly string[],settings:readonly string[],requirePair:boolean){
+  const current=locate(body,item.evidence,undefined,true)??recoverEnding(body,item);
+  if(!current)return {reason:'本章引文无法唯一核实，请检查改写、数字或拼接'};
   const prior=item.prior;
-  const earlier=prior?firstHit(history,prior):undefined;
-  const independent=prior?locate(body,prior,current):undefined;
+  const earlier=prior?firstHit(history,prior,true):undefined;
+  const independent=prior?locate(body,prior,current,true):undefined;
   const setting=prior&&!earlier&&!independent?firstHit(settings,prior):undefined;
   const proof={current:true,inHistory:!!earlier,independent:!!independent,inSettings:!!setting};
-  if(evidenceDecision(item,proof,requirePair)!=='ok')return;
-  return {...item,evidence:current.quote,prior:(earlier??independent??setting)?.quote};
+  const anchored={...item,evidence:current.quote,prior:(earlier??independent??setting)?.quote};
+  const decision=evidenceDecision({...anchored,prior:anchored.prior??prior},proof,requirePair);
+  if(decision==='ok')return {anchored};
+  const reasons={
+    'missing-current':'本章引文过短或无有效文字',
+    'missing-pair':'缺少第二处对照引文',
+    'missing-prior':'对照引文无法核实，请检查前章或设定',
+    self:'引文无法证明有两处独立来源',
+  };
+  return {reason:reasons[decision]};
+}
+
+export function anchorIssue(...args:Parameters<typeof inspectIssue>){
+  return inspectIssue(...args).anchored;
 }

@@ -57,3 +57,18 @@ it('严格复核允许独立的重复证据和单处残句共存，修订只接�
  expect((await readMessages())[1]!.swipes[0]!.content).toBe(original);
  expect(JSON.stringify(calls[2]!.messages)).toContain('补齐动作');
 });
+it('引用漏掉原文引号时回填原句，数值失真则保留原候选并暂停',async()=>{
+ await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
+ const source='墙上的“闭馆通知”写着还有二十二天才会开放。';
+ const original=source+text(1900);
+ const verdict=(evidence:string)=>JSON.stringify({...pass,instructions:false,issues:[
+   {scope:'single',issue:'标记异常',evidence,fix:'核对原句'},
+ ]});
+ mockUpstream([ans(original),{json:verdict(source.replace(/[“”]/g,''))},{json:source+text(1901)},
+   {json:verdict(source.replace('二十二','二十六'))}]);
+ const result=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+ expect(result.failed).toContain('本章引文');
+ expect(calls).toHaveLength(4);
+ expect(JSON.stringify(calls[2]!.messages)).toContain('证据：'+source);
+ expect((await readMessages())[0]!.content).toBe(original);
+});

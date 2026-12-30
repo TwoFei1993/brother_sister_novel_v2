@@ -1,4 +1,4 @@
-import {anchorIssue} from './evidence';
+import {inspectIssue} from './evidence';
 import {ReviewEvidenceSchema} from '../message';
 
 export const unverifiedPrefix='缺少引文，仅供人工核对：';
@@ -18,9 +18,9 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
       issues.push(strict?unverifiedPrefix+item:item);
       continue;
     }
-    const anchored=anchorIssue(item,body,references,settings,strict&&!v.continuity);
+    const {anchored,reason}=inspectIssue(item,body,references,settings,strict&&!v.continuity);
     if(!anchored){
-      throw new EvidenceError('模型引文在原文或设定中无法核实，保留原稿：'+item.issue.slice(0,120));
+      throw new EvidenceError('模型'+reason+'，保留原稿：'+item.issue.slice(0,120));
     }
     issues.push(anchored.issue+'。证据：'+anchored.evidence+(anchored.prior?'。对照：'+anchored.prior:'')+'。修法：'+anchored.fix);
   }
