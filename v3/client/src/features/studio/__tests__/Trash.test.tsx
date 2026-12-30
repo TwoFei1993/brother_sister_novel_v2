@@ -34,8 +34,11 @@ async function openTrash(): Promise<HTMLElement> {
   });
   const details = container.querySelector<HTMLDetailsElement>('details')!;
   await act(async () => {
+    // open 本身会异步触发 toggle，重复派发会在删除之后又用旧列表刷新。
+    const opened = new Promise<void>(resolve =>
+      details.addEventListener('toggle', () => resolve(), {once:true}));
     details.open = true;
-    details.dispatchEvent(new Event('toggle'));
+    await opened;
   });
   return container;
 }
