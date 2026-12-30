@@ -1,3 +1,4 @@
+import {continuityGuide} from '@shared/continuity/draft';
 import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {instructions} from '@shared/manuscript/policy';
 import { cue, recall } from '@shared/continuity/checks';
@@ -44,6 +45,7 @@ export async function runOnce(
     text: [opts.promptDirective ?? directive, instructions(view.settings.writingPolicy,chapterNumber,
       [plan?.title,plan?.plot,directive,opts.promptDirective,opts.initialBuffer?.slice(-800)].filter(Boolean).join('\n'),
       ctxMessages.flatMap(m=>m.chapter&&m.chapter.index<chapterNumber?[{chapter:m.chapter.index,get text(){return m.content}}]:[])),
+      view.settings.writingPolicy?.strict && continuityGuide,
       !opts.swipeTarget && view.settings.pinnedState && '作者固定设定：'+view.settings.pinnedState,
       plan?.plot && directive===OUTLINE_DIRECTIVE &&
         '悬念只取自当前章纲。在已知人物生死、证物归属与时间线上保持一致，禁止为了钩子临时添加神秘来客、假死反转或新物证。'+
@@ -68,15 +70,17 @@ export async function runOnce(
       work.settings.targetChapterWords===4000){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排四个连续场景，各约900字，不标场次。完成即停，无需用满输出上限。';
+      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排四个连续场景，各约950字，不标场次。完成即停，无需用满输出上限。';
     if(last?.role==='user')last.content+='\n【执行本章】'+focus;
   }
   if (prefs.semanticReview && !st.reviewContext) {
     const settings=work.settings;
     const previous=ctxMessages.filter(m=>m.chapter && m.chapter.index<chapterNumber);
+    const cast=assets.cards.map((c,i)=>[c.data.name,c.data.description,assets.bios[i]].join(' ')).join('\n').slice(0,5000);
+    st.reviewSources=[fitted.reviewWorld,cast];
     st.reviewContext=JSON.stringify({
       world:fitted.reviewWorld,author:settings.authorNote,background:settings.backgroundNote,pinned:settings.pinnedState,
-      cast:assets.cards.map((c,i)=>[c.data.name,c.data.description,assets.bios[i]].join(' ')).join('\n').slice(0,5000),
+      cast,
       state:settings.characterState,style:settings.writingPolicy?.style,
       policy:instructions(settings.writingPolicy,chapterNumber,plan?.plot??'',previous.map(m=>({chapter:m.chapter!.index,text:m.content}))),
       previous:previous.slice(-2).map(m=>({chapter:m.chapter!.index,content:m.content})),
@@ -84,7 +88,7 @@ export async function runOnce(
     });
   }
   // 严格按纲且没有自定义预设时，避免通用连载反转模板覆盖作者已写定的章末事件。
-  if(st.reviewContext && work.settings.writingPolicy?.strict && !assets.preset &&
+  if(!opts.promptDirective && st.reviewContext && work.settings.writingPolicy?.strict && !assets.preset &&
      work.settings.genre==='custom' && !assets.factions.length && !assets.cards.length &&
      plan?.plot && directive===OUTLINE_DIRECTIVE && flashWriter(prefs) &&
      !opts.continuation && !opts.segment && !opts.expandChapter && work.settings.targetChapterWords===4000 &&
@@ -93,9 +97,9 @@ export async function runOnce(
     const guide=[cfg.customGenre,cfg.customSubGenre,cfg.coreConflict,cfg.customWritingStyle,cfg.styleGuide,
       cfg.rollingSummary,cfg.storyTones?.join('、')].filter(Boolean).join('\n').slice(0,4000);
     fitted.messages=[
-      {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
+      {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuityGuide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
       {role:'user',content:'本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-        '\n严格落实指定行动者、动作与结果，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约3400字含标点，分四个自然场景各约850字，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
+        '\n严格落实指定行动者、动作与结果，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，分四个自然场景各约950字，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
     ];
   }
   if(reviewOnly)return opts.swipeTarget??null;

@@ -1,5 +1,5 @@
 interface Row { chapter?: {index:number}|null; content:string }
-const clean=(s:string)=>s.replace(/^\s*(?:#+|第[零〇一二三四五六七八九十百千万两\d]+章(?=[ \t：:、\r\n]))[^\n]*\n/,'').replace(/\s/g,'');
+export const clean=(s:string)=>s.replace(/^\s*(?:#+|第[零〇一二三四五六七八九十百千万两\d]+章(?=[ \t：:、\r\n]))[^\n]*\n/,'').replace(/\s/g,'');
 const grams=(s:string)=>new Set(Array.from(s.matchAll(/(?=(.{3}))/g),m=>m[1]!));
 function overlap(a:Set<string>,b:Set<string>){
   let hits=0;
@@ -25,6 +25,29 @@ export function reusedPassage(text:string,index:number,rows:Row[]){
     }
   }
 }
+/** 全书扫描按历史章的 80 字锚点筛选候选，命中后仍用同一条 160 字规则确认。 */
+export function passageIndex(){
+  const anchors=new Map<string,Set<Row>>();
+  return (body:string,index:number,check:boolean)=>{
+    if(body.length<160)return;
+    const candidates=new Set<Row>();
+    if(check){
+      for(let i=0;i+80<=body.length;i++){
+        const hits=anchors.get(body.slice(i,i+80));
+        if(hits)for(const row of hits)candidates.add(row);
+      }
+    }
+    const row={chapter:{index},content:body};
+    for(let i=0;i+80<=body.length;i+=80){
+      const key=body.slice(i,i+80);
+      const hits=anchors.get(key)??new Set<Row>();
+      hits.add(row);
+      anchors.set(key,hits);
+    }
+    if(candidates.size)return reusedPassage(body,index,[...candidates].sort((a,b)=>a.chapter!.index-b.chapter!.index));
+  };
+}
+
 export function diagnose(text:string,index:number,rows:Row[]){
   const earlier=rows.filter(m=>m.chapter && m.chapter.index<index).sort((a,b)=>a.chapter!.index-b.chapter!.index);
   const body=clean(text);

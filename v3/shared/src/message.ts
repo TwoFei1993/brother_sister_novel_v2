@@ -18,7 +18,7 @@ export type MessageRole = z.infer<typeof MessageRoleSchema>;
 /** 消息级版本（原 swipe 候选的结构化形态） */
 export const AcceptChapterSchema = z.strictObject({versionId:z.string().min(1), content:z.string().min(1).refine(value=>!!value.trim())});
 
-export const ChapterVerdictSchema = z.strictObject({
+export const ReviewEvidenceSchema = z.strictObject({
   plot: z.boolean(), continuity: z.boolean(), characters: z.boolean(), instructions: z.boolean(),
   issues: z.array(z.union([
     z.string().trim().min(1).max(500),
@@ -26,9 +26,14 @@ export const ChapterVerdictSchema = z.strictObject({
       issue:z.string().trim().min(1).max(500),
       evidence:z.string().trim().min(1).max(500),
       fix:z.string().trim().min(1).max(500),
-    }).transform(v=>v.issue+'。证据：'+v.evidence+'。修法：'+v.fix),
+      prior:z.string().trim().max(500).nullish(),
+    }),
   ])).max(10),
 });
+
+export const ChapterVerdictSchema=ReviewEvidenceSchema.transform(v=>({...v,
+  issues:v.issues.map(a=>typeof a==='string'?a:a.issue+'。证据：'+a.evidence+(a.prior?'。对照：'+a.prior:'')+'。修法：'+a.fix),
+}));
 
 export const SyncParagraphSchema=z.strictObject({
   sourceId:z.string().min(1),source:AcceptChapterSchema,target:AcceptChapterSchema,

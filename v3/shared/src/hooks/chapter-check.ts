@@ -1,7 +1,7 @@
-import { chapterRange, DEFAULT_TARGET_CHAPTER_WORDS } from './chapter-length';
+import {draftProblems,measureDraft,repeatParagraphs} from '../continuity/draft';
+import { DEFAULT_TARGET_CHAPTER_WORDS } from './chapter-length';
 import { manualVersion, manualVersionName, type Message } from '../message';
 import { MAX_SWIPES } from './generation-flow';
-import { bodyLength } from './novel-review';
 
 export type ChapterReview = NonNullable<Message['swipes'][number]['review']>;
 
@@ -39,9 +39,9 @@ export function checkChapter(msg:Message,input:CheckInput):string[]{
   const {target,title,plot,instructions}=input;
   const text=msg.content;
   const issues:string[]=[];
-  const count=bodyLength(text);
-  const {min,max}=chapterRange(target);
-  if(count<min || count>max) issues.push('正文 '+count+' / '+target+' 字，允许范围为 '+min+' 至 '+max+' 字');
+  const {count,range:{min,max},outside}=measureDraft(text,target);
+  if(outside) issues.push('正文 '+count+' / '+target+' 字，允许范围为 '+min+' 至 '+max+' 字');
+  issues.push(...draftProblems(text));
   literalChecks(text,instructions,issues);
   const normalize=(s:string)=>s.replace(/^第[一二三四五六七八九十百千零〇两\d]+章\s*/,'').replace(/\s/g,'');
   if(title?.trim() && normalize(title)!==normalize(msg.chapter?.title??'')) issues.push('章名与大纲「'+title+'」不符');
@@ -50,12 +50,8 @@ export function checkChapter(msg:Message,input:CheckInput):string[]{
     if(pairs.length && !pairs.some(m=>text.includes(m[1]!)))
       issues.push('未找到章纲中的连续词组，请核对剧情「'+plot.slice(0,50)+'」');
   }
-  const seen=new Set<string>();
-  for(const p of text.split(/\r?\n/).map(p=>p.trim())){
-    if(p.length<40) continue;
-    if(seen.has(p)){issues.push('段落重复「'+p.slice(0,32)+'…」');break;}
-    seen.add(p);
-  }
+  const repeated=repeatParagraphs(text,msg.chapter?.index??0)[0];
+  if(repeated)issues.push('段落重复「'+repeated.excerpt+'…」');
   if(/^(?:#{1,6}\s+|第[一二三四五六七八九十百千零〇两\d]+章[ \t])|<\/?(?:think|thinking|status|new_assets)\b/im.test(text))
     issues.push('正文夹带标题或模型标记');
   if(/^（新角色[：、].*新势力.*新世界观设定.*）[。]?\s*$/m.test(text))

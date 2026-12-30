@@ -1,6 +1,6 @@
+import {draftProblems,measureDraft,repeatParagraphs} from '../continuity/draft';
 import {outlineEvidence} from './evidence';
-import {chapterRange} from '../hooks/chapter-length';
-import {chronology} from '../continuity/checks';
+import {chronology,clean,passageIndex} from '../continuity/checks';
 export interface BookRow{chapter:number;text:string;plot?:string}
 export interface Finding{chapter:number;kind:string;detail:string;line?:number}
 function dialogueShare(text:string){
@@ -19,15 +19,21 @@ export function scan(rows:BookRow[],target:number){
   const hits:Finding[]=[];
   const bodies=new Map<string,number>();
   const paragraphs=new Map<string,number>();
-  const range=chapterRange(target);
+  const numbers=new Set<number>();
+  const passage=passageIndex();
   const lengths:number[]=[];
   const shares:number[]=[];
   let prev:BookRow|undefined;
-  for(const row of rows){
+  for(const row of [...rows].sort((a,b)=>a.chapter-b.chapter)){
     const {chapter,text,plot}=row;
     const add=(kind:string,detail:string,line?:number)=>hits.push({chapter,kind,detail,line});
-    const body=text.replace(/^#+[^\n]*\n/,'').replace(/\s/g,'');
-    if(body.length<range.min||body.length>range.max)add('篇幅',body.length+' 字，'+range.description);
+    for(const detail of draftProblems(text))add('正文异常',detail);
+    if(numbers.has(chapter))add('章号','第 '+chapter+' 章存在多条记录，请核对版本');
+    else if(prev&&chapter>prev.chapter+1)add('章号','第 '+prev.chapter+' 章之后跳至第 '+chapter+' 章，请核对缺章');
+    numbers.add(chapter);
+    const body=clean(text);
+    const {count,outside,range}=measureDraft(text,target);
+    if(outside)add('篇幅',count+' 字，'+range.description);
     const ratio=dialogueShare(body);
     if(ratio===undefined)shares.length=0;
     else{
@@ -40,6 +46,12 @@ export function scan(rows:BookRow[],target:number){
     const first=bodies.get(body);
     if(first!==undefined)add('重复正文','与第 '+first+' 章相同');
     else if(body.length>=40)bodies.set(body,chapter);
+    const repeated=repeatParagraphs(text,chapter,paragraphs);
+    if(first===undefined){
+      for(const {line,source} of repeated)add('重复段落','第 '+line+' 行与第 '+source+' 章相同',line);
+      const source=passage(body,chapter,!repeated.some(r=>r.source!==chapter));
+      if(source!==undefined)add('重复片段','与第 '+source+' 章有连续 160 字重复，请核对是否有意引用');
+    }
     const date=prev&&chronology(text,chapter,[{chapter:{index:prev.chapter},content:prev.text}]);
     if(date)add('日期',date);
     prev=row;
@@ -50,11 +62,6 @@ export function scan(rows:BookRow[],target:number){
     text.split('\n').forEach((line,i)=>{
       const part=line.trim();
       if(!part||/^["“「]/.test(part))return;
-      if(part.length>=40){
-        const at=paragraphs.get(part);
-        if(at!==undefined&&first===undefined)add('重复段落','第 '+(i+1)+' 行与第 '+at+' 章相同',i+1);
-        else if(at===undefined)paragraphs.set(part,chapter);
-      }
       if(part.length>=12){
         const key=part.slice(0,5);
         const indexes=starts.get(key)??[];

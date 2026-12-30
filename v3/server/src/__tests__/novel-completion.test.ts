@@ -271,6 +271,7 @@ it('严格复核同时检查触顶长稿的剧情，只采纳完整压缩并复�
   expect(r.failed).toBeUndefined();
   const [m]=await readMessages();
   expect(m.swipes[0].review?.issues.join()).toContain('前章已交出信');
+  expect(JSON.stringify(calls[2].messages)).not.toContain('前章已交出信');
   expect(m.content).toBe(text(1900));
   expect(m.swipes[1].review?.status).toBe('model');
   expect(calls).toHaveLength(4);

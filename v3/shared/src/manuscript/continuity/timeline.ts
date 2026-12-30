@@ -59,7 +59,7 @@ export function audit(rows:readonly BookRow[],people:Policy['people']=[],policy?
       }
       case 'item':{
         // 未特指的日常用品可能每人各有一件。明确转交或人物设定登记后仍追踪。
-        if(!f.to && !owners.has(f.item) && /^(?:手机|电话|水杯|杯子|纸巾|雨伞|钢笔|铅笔|圆珠笔|笔记本|手电筒|公文包|背包|钥匙|眼镜|钱包|筷子|茶杯|打火机|香烟)$/.test(f.item))return;
+        if(!f.to && !/属于|所有|保管|手中|手里/.test(at.quote) && !owners.has(f.item) && /^(?:魔杖|手机|电话|水杯|杯子|纸巾|雨伞|钢笔|铅笔|圆珠笔|笔记本|手电筒|公文包|背包|钥匙|眼镜|钱包|筷子|茶杯|打火机|香烟)$/.test(f.item))return;
         const prev=owners.get(f.item);
         if(prev&&!f.acquire&&prev.value!==name){
           warn('物品归属',f.item,at,prev,f.item+'此前由'+prev.value+'持有，未找到转给'+name+'的依据');

@@ -49,6 +49,7 @@ export interface ChainState {
   inputChars?:number;
   elapsed?:number;
   reviewContext?: string;
+  reviewSources?: readonly string[];
   interrupted?: string;
 }
 

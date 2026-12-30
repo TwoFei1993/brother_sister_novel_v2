@@ -28,6 +28,10 @@ export function* clauses(text:string){
   }
 }
 
+// 只凭“甲是乙”无法区分角色身份、方位、比喻和临时状态。无身份标记时需有明确称谓。
+const occupation=/(?:医生|医师|大夫|捕快|护卫|侍卫|学生|老师|警察|律师|掌柜|刺客|公主|皇帝|皇后|太子|国王|商人|猎户|巫师|剑修|修士|弟子|掌门|老板|总裁|经理|主任|教授|队长|船长|院长|校长|将军|警官|法官|引航员|档案员|调查员|[师侠兵侯王])$/;
+const invalidActor=/^(?:他们|她们|我们|你们|她[从在向把又已立正]|他[从在向把又已立正]|左手|右手|一边|要么|照片上|却还|飞船又)|(?:立刻|已经|从怀里|手里|口袋里|身后|面前|上方|下方)$/;
+
 export function facts(part:string):Fact[]{
   const out:Fact[]=[];
   const s=part.replace(/^(?:次日|翌日|此时|随后|这时|原来|如今|后来|突然|只见)/,'');
@@ -42,14 +46,16 @@ export function facts(part:string):Fact[]{
   if(l)return [{type:'life',name:l[1]!,value:/复活|复生|活了过来/.test(l[2]!)?'复活':
     /健在|活着/.test(l[2]!)?'活着':'死亡'}];
   const r=s.match(role);
-  const personRole=r&&(/身份|改任|转职为|当上|一名|一位/.test(s)||r[3]!.length<=4||
-    /(?:员|师|长|工|官|手|警|生|者|人|夫|将|兵|王|侯|主|弟子|掌门|老板|总裁|经理|主任|教授)$/.test(r[3]!));
+  const personRole=r&&!invalidActor.test(r[1]!)&&
+    (/身份|改任|转职|当上|一名|一位/.test(s)||occupation.test(r[3]!));
   if(r&&personRole&&!/^(?:[一二三四五六七八九十两]+[个人种次处张份条枚项件]|其中|里面|外面|上面|下面|这里|那里|之前|之后|原来|当时|现在|今天|昨天|明天|对面|旁边|背面|正面|前面|后面|中间|本来|这次|那次|这个|那个|他们|我们|你们|自己|第一|第二|第三|时间|日期|编号|名字|原因|问题|结果|答案|声音|照片|记录|内容|目的|意思)$/.test(r[1]!)&&
      !/^(?:一[台只件张份条段本枚根套块把页种次行]|[零一二三四五六七八九十]+[年月日点时分秒])/.test(r[3]!)&&
      !/(?:只是|才是|却是|本是|都是|就是这样|总是|要是|算是|像是|那是|这是|原来是)/.test(s)&&!/^(?:个|真的|假的|这样|那样|一个|我的|他的|她的|为了)/.test(r[3]!)){
     return [{type:'role',name:r[1]!,value:r[3]!,mode:r[2]==='不再是'?'撤销':/改任|转职|成|当上/.test(r[2]!)?'变更':'陈述'}];
   }
   const t=s.match(transfer),h=s.match(hold),o=s.match(own)??s.match(/^(.{2,12}?)属于([\u4e00-\u9fff]{2,4})$/);
+  const holder=t?.[1]??o?.[2]??h?.[1];
+  if(holder&&invalidActor.test(holder))return out;
   if(t)out.push({type:'item',item:t[2]!,name:t[1]!,to:t[3]!});
   else if(o)out.push({type:'item',item:o[1]!,name:o[2]!});
   else if(h)out.push({type:'item',name:h[1]!,item:h[3]!,acquire:/捡起|拿回|夺回|收回|接过|获得|得到/.test(h[2]!)});
