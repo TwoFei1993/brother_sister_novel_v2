@@ -39,8 +39,9 @@ function logFileFor(dir: string, date: Date): string {
 function createDailyStream(): Writable {
   let current: WriteStream | null = null;
   let currentKey = '';
-  return new Writable({
+  const stream = new Writable({
     write(chunk, _enc, cb) {
+      if (chunk.length === 0) return cb();
       const dir = logDir();
       const today = logFileFor(dir, new Date());
       const key = `${dir}\n${today}`;
@@ -53,8 +54,14 @@ function createDailyStream(): Writable {
       current.write(chunk, cb);
     },
     final(cb) {
-      current?.end(cb);
-      cb();
+      if (current) current.end(cb);
+      else cb();
+    },
+  });
+  // pino 在目标没有 flush 时会立即回调。空写入排在已有日志之后，不产生新文件。
+  return Object.assign(stream, {
+    flush(done?: (err?: Error | null) => void) {
+      stream.write('', done);
     },
   });
 }
