@@ -77,8 +77,15 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
    }
    if(!gender)continue;
    const wrong=gender==='女'?'他':'她';
-   const line=lines.find((s,i)=>s.startsWith(name)&&s.slice(name.length,80).split(/[：“”]/)[0]!.includes('，'+wrong)
-      ||s.includes(name+'为什么')&&lines[i+1]?.includes(wrong+'的动机'));
+   const line=lines.find((s,i)=>{
+     if(s.includes(name+'为什么')&&lines[i+1]?.includes(wrong+'的动机'))return true;
+     if(!s.startsWith(name))return false;
+     const narration=s.slice(name.length,80).split(/[：“”]/)[0]!;
+     const at=narration.indexOf('，'+wrong);
+     if(at<0)return false;
+     const following=narration.slice(0,at).split(/[。！？；]/).slice(1);
+     return !following.some(part=>knownNames.some(n=>n!==name&&part.trimStart().startsWith(n)));
+   });
    if(line)hints.push('核实'+name+'（'+gender+'）的指代，先排除其他主语：'+line.slice(0,90));
  }
  const event=pinned.match(/([一二三四五六七八九十\d]+月[一二三四五六七八九十\d]+日)[^。]{0,24}事故/);

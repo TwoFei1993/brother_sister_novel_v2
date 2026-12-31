@@ -11,7 +11,7 @@ import {
   buildAdaptMessages,
   buildContinueMessages,
   buildRewriteMessages,
-  cleanEpisodeScript,normalizeSceneTime,
+  cleanEpisodeScript,normalizeSceneTime,splitSceneDialogue,
   validateEpisodeScript,
 } from '../prompts-episode';
 import { ADAPT_SYSTEM, CONTINUE_SYSTEM, REWRITE_SYSTEM } from '../prompts-episode-rules';
@@ -188,4 +188,14 @@ it('明确时段归一到场头日夜并保留动作时间，不猜雨后或傍�
    expect(normalizeSceneTime(t)).toBe(t);
  }
  expect(normalizeSceneTime('场1 外·门口·上午\n小林：慢点。')).toContain('日\n上午。\n小林：慢点。');
+});
+it('动作与角色对白连在同一行时只分离原文已知姓名，保留引语和标签',()=>{
+ const source='林青点头，章宁说话。';
+ const raw='场1 内·门厅·日\n有人敲门。林青：是我。章宁：进来！';
+ const clean=splitSceneDialogue(raw,source);
+ expect(clean).toBe('场1 内·门厅·日\n有人敲门。\n林青：是我。\n章宁：进来！');
+ expect(splitSceneDialogue(clean,source)).toBe(clean);
+ for(const s of ['灯亮。章宁说：别走。','她看留言：“你好。林青：来信。”','他问。陌生人：你好。','[画面文字]留言。林青：回去。[/画面文字]','灯亮。字幕：明日。']){
+   expect(splitSceneDialogue(s,source)).toBe(s);
+ }
 });

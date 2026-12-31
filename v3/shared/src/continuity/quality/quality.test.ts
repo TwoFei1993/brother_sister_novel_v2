@@ -66,3 +66,8 @@ it('跨章截止日期提示区分预约和进入当天，不强迫同日分章�
    expect(deadlineHints(text,2,plans)).toEqual([]);
  expect(deadlineHints('月底当天，她来了。',7,plans)).toEqual([]);
 });
+it('句首已经换人时不沿用段首人物性别，未换人仍提示',()=>{
+ const people=[{name:'林青',state:'男，编辑'},{name:'唐宁',state:'女，作者'}];
+ expect(reviewHints('林青放下笔。唐宁接过稿子。看完后，她笑了。','',people)).toEqual([]);
+ expect(reviewHints('林青放下笔。看完后，她笑了。','',people).join()).toContain('林青');
+});

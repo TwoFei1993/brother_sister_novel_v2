@@ -82,7 +82,7 @@ export function buildAdaptMessages(project: DuanjuProject, ep: DuanjuEpisode, sr
       '【原文结束】本集必须覆盖：'+ep.synopsis,
       fidelityGuide,...adaptationHints(src.source?.text??'',ep.synopsis),
       (src.source?.text.match(/^第[一二三四五六七八九十百零〇两\d]+章/gm)?.length===3?'本集三章，按顺序各占三场。':'')+
-      '本次写9场，每场总计约115字。每场只写一段约75字的可拍动作，配两句各12–16字的短对白，整集台词约300字，禁止长篇解释。对白用角色名加中文冒号。不要将动作拼进人名。',
+      '本次写9场，每场总计约115字。每场只写一段约75字的可拍动作，配两句各12–16字的短对白，整集台词约300字，禁止长篇解释。每句对白必须另起一行，角色名加中文冒号，绝对不能把动作和台词写在同一行。不要将动作拼进人名。',
       `请输出第 ${ep.index} 集完整剧本。第一行从“场1 内·地点·日”或相应外景夜景格式开始。只写8–12场，800–1500字。每行场头最后一个字只允许日或夜。午后、傍晚、雨后等时段天气写进动作行。禁止复制上集末尾。每场用一行动作和至少一句对白推进，动作不读成台词。最后一场写完立即停止。${ep.index===project.targetEpisodes?FINAL_EPISODE:''}`,
     ]),
   ];
@@ -155,6 +155,18 @@ export function normalizeSceneTime(text:string){
       const prefix=line.startsWith(time)?'':time+(/^[^。！？，]{1,24}[：:]|^场\s*\d/.test(line)?'。\n':'，');
       return head+period+'\n'+prefix+next;
     });
+}
+
+/** 修复同一行的动作和多轮对白，不猜陌生角色，不拆引语和画面文字。 */
+export function splitSceneDialogue(text:string,source:string){
+  if(!source)return text;
+  return text.split('\n').map(line=>{
+    if(!line.includes('：')||/[\[\]“”「」『』"【】]/.test(line))return line;
+    return line.replace(/([。！？…])[ \t]*([\u4e00-\u9fff]{2,4})(?=：)/g,(original,end:string,name:string)=>{
+      if(/^(动作|场景|音效|字幕|画面|镜头|旁白|说明|特写|转场|时间|地点|备注|对白)$|(?:说|问|答|喊|写道|说道|表示|提醒)$/.test(name))return original;
+      return source.includes(name)?end+'\n'+name:original;
+    });
+  }).join('\n');
 }
 
 export function spokenLength(scene:string):number {
