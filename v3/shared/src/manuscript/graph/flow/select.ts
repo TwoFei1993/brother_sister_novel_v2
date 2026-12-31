@@ -7,6 +7,10 @@ import {linkPrompt} from '../../story/events';
 import {active,canonical,ledger} from '../mind';
 
 export const defaultBudget=1500;
+
+export function personStateLine(person:Pick<Policy['people'][number],'name'|'from'|'state'>){
+  return person.name+'（第'+person.from+'章起）状态：'+person.state;
+}
 type Candidate={text:string;priority:number;from:number;soft:boolean};
 const hardTitle='【事实约束】遵守身份、知情范围和因果。身份对应仅供作者参考，不能推定旁人知情。';
 const softTitle='【写作参考】按场景自然取舍，不强求出场、复述或套用示例。';
@@ -99,7 +103,7 @@ export function selection(p:Policy,n:number,focus:string,rows:readonly BookRow[]
     const unknown=v.unknown.split(/[、，,;；\n。]/).filter(t=>!facts?.has(t.trim())).join('；');
     const who=v.name+'（第'+v.from+'章起）';
     if(unknown)add(who+'禁止提前知晓：'+unknown,93,v.from);
-    if(v.state)add(who+'状态：'+v.state,82,v.from);
+    if(v.state)add(personStateLine(v),82,v.from);
     if(v.known)add(who+'已知：'+v.known,72,v.from);
   }
   for(const k of entries)if(wanted(k.name)||matched.has(k.source)||k.from===n)

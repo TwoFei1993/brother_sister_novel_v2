@@ -34,3 +34,31 @@ it('修订夹带日期变更，即使修订理由缺修法也不放行',async()=
  expect(m!.swipes).toHaveLength(3);
  expect(m!.swipes[1]!.review?.issues.join()).toContain('修订改变数值');
 });
+it('审核可逐字引用生成时实际注入的带章号人物状态',async()=>{
+ const people=[{name:'林宁',from:1,state:'女，经营茶铺',known:'',unknown:''}];
+ await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true,people}}));
+ const prior='林宁（第1章起）状态：女，经营茶铺';
+ const evidence='林宁忙着开门，他是店主。';
+ const issues=[{scope:'conflict',issue:'代词与设定冲突',evidence,prior,fix:'调整代词'}];
+ mockUpstream([{sse:{text:evidence+text,finish:'stop'}},{json:JSON.stringify({...pass,characters:false,issues})},
+   {json:'林宁忙着开门，她是店主。'+text},{json:JSON.stringify(pass)}]);
+ const result=await run();
+ expect(JSON.stringify(calls[1]!.messages)).toContain(prior);
+ expect(result.failed).toBeUndefined();
+ expect((await readMessages())[0]!.content.startsWith('林宁忙着开门，她是店主。')).toBe(true);
+});
+it('超长稿引文失真只处理已确定的篇幅，另存候选必须重新审核',async()=>{
+ await seed();
+ const fabricated='上一章明明是七个人';
+ const invalid={...pass,continuity:false,issues:[{scope:'conflict',issue:'人数冲突',evidence:fabricated,prior:'只有两个人',fix:'改成人多'}]};
+ const long=text+Array.from({length:999},(_,i)=>String.fromCharCode(0x6200+i)).join('')+'。';
+ mockUpstream([{sse:{text:long,finish:'length'}},{json:JSON.stringify(invalid)},{json:text},{json:JSON.stringify(pass)}]);
+ const result=await run();
+ expect(result.failed).toBeUndefined();
+ const [m]=await readMessages();
+ expect(m!.swipes[0]!.content).toBe(long);
+ expect(m!.swipes[0]!.review?.issues.join()).toContain('引文');
+ expect(JSON.stringify(calls[2]!.messages)).not.toContain('改成人多');
+ expect(m!.swipes[m!.swipeId]!.review?.status).toBe('model');
+ expect(calls).toHaveLength(4);
+});

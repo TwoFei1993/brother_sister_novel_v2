@@ -91,3 +91,15 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
  if(/结论撤销.{0,16}责任撤销/.test(text))hints.push('区分被撤销的原结论与新复核结论，检查归档措辞');
  return [...new Set(hints)].slice(0,8);
 }
+
+/** 区分约定日期和实际进入该日的叙述。跨章同日叙事合理，只提示复核。 */
+export function deadlineHints(text:string,index:number,plans:readonly {index:number;plot:string}[]){
+ const hints:string[]=[];
+ for(const m of text.matchAll(/^(?:到了|转眼到了|已是)?(月底|月末|年底|年末|除夕|元旦|春节)(?:当天|那天|这天)(?:早上|清晨|下午|上午|晚上|傍晚|中午|一早)?[^，。\n]{0,9}，[^。！？\n]{2,55}/gm)){
+   if(/将要|准备在|计划|约定|打算|假如|届时|如果|会在|应该|应当/.test(m[0]))continue;
+   const next=plans.find(p=>p.index>index+1&&p.plot.includes(m[1]!));
+   if(next)hints.push('正文疑似已进入约定日期「'+m[0]+'」。核对第'+next.index+'章「'+next.plot.slice(0,90)+'」之前是否仍有跨日行动；允许同日分章、回忆和不同年份。');
+   if(hints.length===2)break;
+ }
+ return hints;
+}

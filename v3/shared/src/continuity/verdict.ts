@@ -4,8 +4,16 @@ import {ReviewEvidenceSchema} from '../message';
 export const unverifiedPrefix='缺少引文，仅供人工核对：';
 export class EvidenceError extends Error {}
 
+// 只移回模型明确引出的本章章纲原话，不替它推测证据或覆盖已填的 prior。
+function citedPlot(issue:string,plot:string){
+  if(!plot||/前章|前文|上章|上一章|跨章|后续|历史|第.{1,6}章/.test(issue))return;
+  const quotes=[...issue.matchAll(/(?:本章)?章纲(?:中)?(?:要求|规定|指定)?(?:的|为|是|：)?“([^”\n]{4,100})”/g)];
+  const quote=quotes[0]?.[1];
+  if(quotes.length===1&&quote&&plot.includes(quote))return quote;
+}
+
 /** 引文可来自本章较早段落、当前生效的前章版本或作者设定。不得用未来正文证明当前事实。 */
-export function verifiedIssues(raw:string,body:string,references:readonly string[],strict:boolean,objective=false,settings:readonly string[]=[]){
+export function verifiedIssues(raw:string,body:string,references:readonly string[],strict:boolean,objective=false,settings:readonly string[]=[],plot=''){
   const v=ReviewEvidenceSchema.parse(JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,'')));
   if(v.plot&&v.characters&&v.instructions&&v.continuity&&!v.issues.length)return [];
   if(!v.issues.length)throw new EvidenceError('模型未提供具体问题和原文引文，请重新复核');
@@ -18,7 +26,8 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
       issues.push(strict?unverifiedPrefix+item:item);
       continue;
     }
-    const {anchored,reason}=inspectIssue(item,body,references,settings,strict&&!v.continuity);
+    const prior=!v.plot&&!item.prior&&item.scope!=='repeat'?citedPlot(item.issue,plot):undefined;
+    const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,settings,strict&&!v.continuity);
     if(!anchored){
       throw new EvidenceError('模型'+reason+'，保留原稿：'+item.issue.slice(0,120));
     }

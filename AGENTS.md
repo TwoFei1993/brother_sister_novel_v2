@@ -137,3 +137,8 @@
 
 - 真实样本只读检查走 `bash v3/scripts/checks/website/regression.sh`，报告另存至 v3/logs/生成修订离线回归.md。模拟流程走 `bash v3/scripts/checks/serial-live/run.sh simulate`。区别见 v3/docs/运维/网站连写与改编复验.md。
 - 共享检查位于 shared/src/continuity/quality。修订需检查原始基稿，不得用修法代替对照证据。代词等疑点交给语义复核。短剧按原文改编的检查共用 pipeline/episodeGen.ts。
+
+## 2026-12-31 全新长篇实测后续
+
+- 人物状态的生成与引用共用 personStateLine，带生效章号的引文仅登记实际注入的行。章纲原句缺失对照时，只恢复明确引用且与本章逐字相符的一处引文。
+- 超长稿的无效意见留在旧稿，独立的篇幅问题可以继续处理，候选须完整复审。首帧前空闲允许 MiniMax 写作同预算重试一次。回归用 novel-idle、novel-review-guard、continuity/quality 与 continuity/verdict。

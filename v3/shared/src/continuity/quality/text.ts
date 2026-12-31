@@ -37,7 +37,8 @@ export function textProblems(text:string){
      break;
    }
  }
- const word=text.match(/(?<!英语|英文|单词|术语|命令|输入|输出|叫作|名叫|名为|写着|代号)(?<=[\u4e00-\u9fff])[ \t]+[a-z]{7,}(?=[ \t]+[\u4e00-\u9fff]|[，。])/);
+ const word=text.match(/(?<=[。！？；，])[ \t]*[a-z]{6,}(?=[ \t]*[\u4e00-\u9fff])/)
+   ??text.match(/(?<!英语|英文|单词|术语|命令|输入|输出|叫作|名叫|名为|写着|代号)(?<=[\u4e00-\u9fff])[ \t]+[a-z]{7,}(?=[ \t]+[\u4e00-\u9fff]|[，。])/);
  if(word)issues.push('疑似混入外文「'+word[0].trim()+'」，核对是否为必要专名或原话');
  const lines=text.split(/\n+/).map(x=>x.trim()).filter(Boolean);
  const open=lines.findIndex((s,i)=>/”[^“”]{1,16}[，：]“[^“”]+[。！？]$/.test(s)&&

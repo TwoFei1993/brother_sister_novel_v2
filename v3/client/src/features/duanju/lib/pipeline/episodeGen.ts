@@ -10,7 +10,7 @@ import {
   buildAdaptMessages,
   buildContinueMessages,
   buildRewriteMessages,
-  cleanEpisodeScript,
+  cleanEpisodeScript,normalizeSceneTime,
   validateEpisodeScript,
 } from '../prompts/prompts-episode';
 import { runBgTask, type BgTaskBody, type PollOptions } from './bgTask';
@@ -48,7 +48,12 @@ export function episodeTaskBody(project: DuanjuProject, ep: DuanjuEpisode, prefs
     messages = src.mode === 'continue' ? buildContinueMessages(project, ep, src) : buildAdaptMessages(project, ep, src);
     if(opts.correction && src.mode==='adapt'){
       const last=messages.at(-1)!;
-      last.content+='\n上次输出未通过检查：'+opts.correction+'。请依据本集原文重新输出完整剧本，不写说明。';
+      const size=Number(opts.correction.match(/改编剧本共(\d+)字/)?.[1]);
+      const hint=/对白共/.test(opts.correction)?'每场限两句短对白，每句约15字，其余信息用动作呈现。'
+        :size>1500?'每场压缩至约110字，合并重复动作，不删关键结果。'
+        :size<800||opts.correction.includes('过短')?'每场补足可拍动作至约80字，不靠堆对白增加篇幅。'
+        :/连续编号|内外景/.test(opts.correction)?'场头末尾必须是·日或·夜，把天气与具体时间写到下一行动作里。':'';
+      last.content+='\n上次输出未通过检查：'+opts.correction+'。'+hint+'请依据本集原文重新输出完整剧本，不写说明。';
     }
     action = src.mode === 'continue' ? '续写剧本' : '改编剧本';
   }
@@ -72,15 +77,14 @@ export async function generateEpisodeScript(
   prefs: LlmPrefsLite,
   opts: EpisodeGenOptions = {},
 ): Promise<string> {
-  const text = cleanEpisodeScript(await runBgTask(episodeTaskBody(project, ep, prefs, opts), opts));
-  const problem = validateEpisodeScript(text,opts.kind!=='rewrite' && episodeGenMode(project,ep)==='adapt');
+  const raw = cleanEpisodeScript(await runBgTask(episodeTaskBody(project, ep, prefs, opts), opts));
+  const src=opts.kind!=='rewrite'?assembleEpisodeSource(project,ep):undefined;
+  const text=src?.mode==='adapt'?normalizeSceneTime(raw):raw;
+  const problem = validateEpisodeScript(text,src?.mode==='adapt');
   if (problem) throw new EpisodeValidationError(problem);
-  if(opts.kind!=='rewrite'){
-    const src=assembleEpisodeSource(project,ep);
-    if(src.mode==='adapt'&&src.source?.text){
-      const issues=adaptationProblems(text,src.source.text,ep.synopsis);
-      if(issues.length)throw new EpisodeValidationError(issues.join('；'));
-    }
+  if(src?.mode==='adapt'&&src.source?.text){
+    const issues=adaptationProblems(text,src.source.text,ep.synopsis);
+    if(issues.length)throw new EpisodeValidationError(issues.join('；'));
   }
   return text;
 }

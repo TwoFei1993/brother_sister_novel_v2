@@ -16,9 +16,9 @@ function locations(text:string){
   return text.split('\n').flatMap((line,i)=>line.trim()?[i]:[]);
 }
 
-export function numbered(text:string){
+export function numbered(text:string,withLength=false){
   const lines=text.split('\n');
-  return locations(text).map((pos,i)=>'['+(i+1)+'] '+lines[pos]).join('\n');
+  return locations(text).map((pos,i)=>'['+(i+1)+'] '+(withLength?'（'+lines[pos]!.replace(/\s/g,'').length+'字）':'')+lines[pos]).join('\n');
 }
 
 export function applyRevision(original:string,raw:string){
@@ -37,19 +37,20 @@ export function applyRevision(original:string,raw:string){
 
 export const trimPrompt='你是编辑。当前正文超长，从带编号的正文中选择可以独立删除的整段，优先反复说明、重复动作和环境描写。' +
   '不要删开头、结尾、关键因果、唯一引证、行动结果或问答的一半，删除后必须连贯。' +
-  '按最适合删除的顺序列出段号，候选字数应足以缩短到目标字数，仅输出 JSON {"remove":[5,7,10]}。';
+  '方括号内是段号，圆括号内是段落字数。按最适合删除的顺序列出段号，先合计所选字数，必须至少达到 trimGoal.minimumRemoval，尽可能达到 preferredRemoval。不要把字数当段号，仅输出 JSON {"remove":[5,7,10]}。';
 
-export function trimRevision(original:string,raw:string,min:number,max:number){
+export function trimRevision(original:string,raw:string,min:number,max:number,margin=0){
   const {remove}=z.strictObject({remove:z.array(z.number().int().positive()).min(1).max(300)})
     .parse(JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,'')));
   const lines=original.split('\n');
   const positions=locations(original);
   let size=original.replace(/\s/g,'').length;
+  const goal=Math.max(min,max-Math.max(0,margin));
   for(const n of new Set(remove)){
-    if(n<=1||n>=positions.length||size<=max)continue;
+    if(n<=1||n>=positions.length||size<=goal)continue;
     const pos=positions[n-1]!;
     const length=lines[pos]!.replace(/\s/g,'').length;
-    if(size-length<min)continue;
+    if(size-length<min||(size<=max&&size-length<goal-margin))continue;
     lines[pos]='';
     size-=length;
   }

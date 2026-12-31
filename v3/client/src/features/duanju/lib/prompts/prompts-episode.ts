@@ -82,8 +82,8 @@ export function buildAdaptMessages(project: DuanjuProject, ep: DuanjuEpisode, sr
       '【原文结束】本集必须覆盖：'+ep.synopsis,
       fidelityGuide,...adaptationHints(src.source?.text??'',ep.synopsis),
       (src.source?.text.match(/^第[一二三四五六七八九十百零〇两\d]+章/gm)?.length===3?'本集三章，按顺序各占三场。':'')+
-      '本次写9场，每场总计约110字。每场只写一段约65字的可拍动作，配两句各12–18字的短对白，整集台词约300字，禁止长篇解释。对白用角色名加中文冒号。不要将动作拼进人名。',
-      `请输出第 ${ep.index} 集完整剧本。第一行从“场1 内·地点·日”或相应外景夜景格式开始。只写8–12场，800–1500字。禁止复制上集末尾。每场用一行动作和至少一句对白推进，动作不读成台词。最后一场写完立即停止。${ep.index===project.targetEpisodes?FINAL_EPISODE:''}`,
+      '本次写9场，每场总计约115字。每场只写一段约75字的可拍动作，配两句各12–16字的短对白，整集台词约300字，禁止长篇解释。对白用角色名加中文冒号。不要将动作拼进人名。',
+      `请输出第 ${ep.index} 集完整剧本。第一行从“场1 内·地点·日”或相应外景夜景格式开始。只写8–12场，800–1500字。每行场头最后一个字只允许日或夜。午后、傍晚、雨后等时段天气写进动作行。禁止复制上集末尾。每场用一行动作和至少一句对白推进，动作不读成台词。最后一场写完立即停止。${ep.index===project.targetEpisodes?FINAL_EPISODE:''}`,
     ]),
   ];
 }
@@ -145,6 +145,17 @@ export function buildRewriteMessages(
 
 /** 模型输出 → 剧本正文（剥代码块围栏与首尾解释行） */
 export const cleanEpisodeScript = stripModelWrapper;
+
+/** 只对明确属于日或夜的场头转换，时段移至动作行。天气与晨昏交界不猜。 */
+export function normalizeSceneTime(text:string){
+  return text.replace(/^(场\s*\d+[ \t]+[内外]·[^·\r\n]+·)(上午|中午|午后|下午|白天|深夜|午夜|夜晚|半夜)[ \t]*\r?\n(?:[ \t]*\r?\n)*([^\r\n]+)/gm,
+    (_,head:string,time:string,next:string)=>{
+      const period=time.includes('夜')?'夜':'日';
+      const line=next.trimStart();
+      const prefix=line.startsWith(time)?'':time+(/^[^。！？，]{1,24}[：:]|^场\s*\d/.test(line)?'。\n':'，');
+      return head+period+'\n'+prefix+next;
+    });
+}
 
 export function spokenLength(scene:string):number {
   const lines=scene.matchAll(/^[ \t]*(?!(?:动作|画面|字幕|音效|场景|转场|特写|镜头|SFX)[：:])[\p{L}\d·]{1,18}(?:（[^）\n]*）)?[：:][ \t]*(.+)$/gmu);

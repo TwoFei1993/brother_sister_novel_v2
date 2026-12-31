@@ -13,7 +13,7 @@ import { WRITING_MODEL } from '@shared/llm/source';
 import { dataDir } from '../../routes/core/paths';
 import { readJson } from '../../storage/store';
 
-import { LlmError, runGenerate, type GenerateInput } from './index';
+import { LlmError, UpstreamIdleError, runGenerate, type GenerateInput } from './index';
 
 /** 瞬态错误退避序列：覆盖分钟级上游过载窗口（实测 MiniMax 偶发 529/500 持续数分钟）；测试可经 env 注入快速值（每次调用读取） */
 function retryDelaysMs(): number[] {
@@ -84,6 +84,8 @@ export async function collectWithDefense(input: {
   /** 首轮 max_tokens（调用方按语义定起始值：旧 llm 任务 thinking 时 32000 下限，novel 段级预算） */
   maxTokens: number;
   tokenCeiling?: number;
+  isCancelled?: () => boolean;
+  retryIdle?: boolean;
   /** 流式回调：每轮以空串起始（重试/预算协商/灾备换通道时先清空），之后为本轮累计正文 */
   onText?: (textSoFar: string) => void;
 }): Promise<DefendedResult> {
@@ -95,7 +97,9 @@ export async function collectWithDefense(input: {
   const cap = input.tokenCeiling ?? 64000;
   let maxTokens = Math.min(input.maxTokens, cap);
   const delays = retryDelaysMs();
+  let retriedIdle=false;
   for (let round = 0; round <= delays.length; round += 1) {
+    if(input.isCancelled?.())return {text:'',thinking:'',finish:null,lastErr:'任务已取消'};
     try {
       input.onText?.(''); // 新一轮从头累计：界面不残留上一轮的片段
       const r = await collectStream(
@@ -116,6 +120,14 @@ export async function collectWithDefense(input: {
       // 空输出：加倍预算下一轮
     } catch (err) {
       lastErr = err instanceof Error ? err.message : String(err);
+      if(input.retryIdle && err instanceof LlmError && err.code==='LLM_TIMEOUT'){
+        if(err instanceof UpstreamIdleError&&!retriedIdle&&round<delays.length&&!input.isCancelled?.()){
+          retriedIdle=true;
+          await new Promise(r=>setTimeout(r,delays[round]));
+          continue;
+        }
+        return {text:'',thinking:'',finish:null,lastErr};
+      }
       // 瞬态上游故障（LLM_NET=5xx/网络、LLM_QUOTA=429 限流）：指数退避后同参数重试
       // 非瞬态（LLM_AUTH 密钥 / LLM_REJECTED 内容审核）：跳出走灾备通道
       const isTransient = err instanceof LlmError && !err.quotaExhausted &&
@@ -133,6 +145,7 @@ export async function collectWithDefense(input: {
   if (!text.trim()) {
     const fallbacks = await configuredChannels(input.source);
     for (const fbSource of fallbacks) {
+      if(input.isCancelled?.())break;
       const fbModel = FALLBACK_MODELS[fbSource];
       console.log(`[llm-defense] 主通道无产出 → 灾备通道 ${fbSource}/${fbModel}`);
       try {

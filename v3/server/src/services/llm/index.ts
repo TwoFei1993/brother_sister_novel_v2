@@ -42,6 +42,11 @@ export class LlmError extends Error {
   }
 }
 
+/** 只有首帧前空闲才会以异常抛出；出帧后的超时通过流错误事件传递。 */
+export class UpstreamIdleError extends LlmError {
+  constructor(message:string){super('LLM_TIMEOUT',message)}
+}
+
 /** generate 入参（routes 层已过 zod） */
 export interface GenerateInput {
   source: LlmSource;
@@ -225,7 +230,7 @@ async function* generateEvents(input: GenerateInput): AsyncGenerator<StreamEvent
     // 仍由 toLlmError 归类为 LLM_TIMEOUT（现状行为不变）
     const err =
       timeoutKind === 'idle'
-        ? new LlmError('LLM_TIMEOUT', `上游已 ${Math.round(idleMs / 1000)} 秒没有任何数据返回，已中止（空闲超时）`)
+        ? new UpstreamIdleError(`上游已 ${Math.round(idleMs / 1000)} 秒没有任何数据返回，已中止（空闲超时）`)
         : timeoutKind === 'total'
           ? new LlmError('LLM_TIMEOUT', `上游生成总时长超过 ${Math.round(totalMs / 60000)} 分钟硬顶，已中止`)
           : toLlmError(e);

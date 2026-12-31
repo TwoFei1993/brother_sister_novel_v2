@@ -1,3 +1,4 @@
+import {personStateLine} from '@shared/manuscript/graph/flow/select';
 import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
 import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
@@ -71,20 +72,25 @@ export async function runOnce(
       work.settings.targetChapterWords===4000){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排四个连续场景，各约900字，第三场结束前留出约900字完成结果，不重复复述线索，不标场次。完成即停，无需用满输出上限。';
+      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排三个连续场景，各约1150字，第二场结束前留出约1100字完成结果，不重复复述线索，不标场次。完成即停，无需用满输出上限。';
     if(last?.role==='user')last.content+='\n【执行本章】'+focus;
   }
   if (prefs.semanticReview && !st.reviewContext) {
     const settings=work.settings;
     const previous=ctxMessages.filter(m=>m.chapter && m.chapter.index<chapterNumber);
     const cast=assets.cards.map((c,i)=>[c.data.name,c.data.description,assets.bios[i]].join(' ')).join('\n').slice(0,5000);
-    st.reviewSources=[fitted.reviewWorld,cast];
+    const policy=instructions(settings.writingPolicy,chapterNumber,plan?.plot??'',previous.map(m=>({chapter:m.chapter!.index,text:m.content})));
+    // 人物的章号、姓名和状态是同一条引文。只登记实际注入且已生效的记录，不把文风示例当作事实。
+    const selected=new Set(policy.split('\n'));
+    const states=settings.writingPolicy?.people.filter(p=>p.from<=chapterNumber&&p.state)
+      .map(personStateLine).filter(line=>selected.has(line))??[];
+    st.reviewSources=[fitted.reviewWorld,cast,...states];
     st.reviewContext=JSON.stringify({
       world:fitted.reviewWorld,author:settings.authorNote,background:settings.backgroundNote,pinned:settings.pinnedState,
       cast,
       naming:settings.writingPolicy?.strict?roleNames(plan?.plot??'',settings.chapterOutlines??[]):undefined,
       state:settings.characterState,style:settings.writingPolicy?.style,
-      policy:instructions(settings.writingPolicy,chapterNumber,plan?.plot??'',previous.map(m=>({chapter:m.chapter!.index,text:m.content}))),
+      policy,
       previous:previous.slice(-2).map(m=>({chapter:m.chapter!.index,content:m.content})),
       finale:settings.desiredChapterCount===chapterNumber,
     });
@@ -101,7 +107,7 @@ export async function runOnce(
     fitted.messages=[
       {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuityGuide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
       {role:'user',content:'本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-        '\n严格落实指定行动者、动作与结果，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，分四个自然场景各约900字，第三场结束前留出约900字完成结果，不重复复述线索，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
+        '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果，开头就遵守，不要先编造反例再推翻；没有指定数目的物件不要自行统计。只落实上述事件，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，分三个自然场景各约1150字，第二场结束前留出约1100字完成结果，不重复复述线索，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
     ];
   }
   if(reviewOnly)return opts.swipeTarget??null;
@@ -126,6 +132,8 @@ export async function runOnce(
     },
     maxTokens: effMaxTokens,
     tokenCeiling: prefs.maxTokens,
+    isCancelled: st.isCancelled,
+    retryIdle: flashWriter(prefs),
     // 流式进度：生成过程中即上报「当前章累计正文」（节流落盘），界面可见字数增长——
     // 此前正文整段聚合后才随 saving 一次性出现，生成期间界面只能显示空白或上一章残留
     onText: (textSoFar) =>

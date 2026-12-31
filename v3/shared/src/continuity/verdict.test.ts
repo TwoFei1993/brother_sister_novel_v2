@@ -82,3 +82,19 @@ it('处理嵌套引号、英文句点与设定选项，不改数字分隔符',()
  expect(check([item('本章混入英文',part+'。',ref)],part+'.', [ref])[0]).toContain('closed.');
  expect(()=>check([item('混入数字','预计本月运费将涨到三百元另加12。')],'预计本月运费将涨到三百元另加12.80')).toThrow(/引文/);
 });
+
+it('只从明确标注的本章章纲原话补回缺失对照，拒绝其他章、改写、重复和伪造来源',()=>{
+ const body='她说想去外地读书。';
+ const plot='她承认想争取名额，最终自己也没有去成。';
+ const check=(issue:string,prior='',currentPlot=plot)=>verifiedIssues(JSON.stringify({
+   plot:false,continuity:true,characters:true,instructions:true,
+   issues:[{scope:'single',issue,evidence:body,fix:'按章纲说明结果',prior}],
+ }),body,[],true,false,[plot],currentPlot);
+ const issue='章纲要求的“最终自己也没有去成”未落实。';
+ expect(check(issue)[0]).toContain('对照：最终自己也没有去成');
+ expect(()=>check(issue,'','别的章纲')).toThrow();
+ expect(()=>check(issue,'臆造的上一段话')).toThrow();
+ expect(()=>check('前章与本章冲突，'+issue)).toThrow();
+ expect(()=>check(issue.replace('没有','已经'))).toThrow();
+ expect(()=>check(issue+issue)).toThrow();
+});

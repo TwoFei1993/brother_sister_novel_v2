@@ -115,6 +115,8 @@ it('处所和非人物数量陈述不作身份变化',()=>{
 it('局部修订按原行号应用，忽略空行，不能重复修改或越界',()=>{
  const raw='他抬起头。\n\n屋里无人。\n她向他招手。';
  expect(numbered(raw)).toContain('[2] 屋里无人。');
+ expect(numbered(raw,true)).toContain('[2] （5字）屋里无人。');
+ expect(numbered('甲 乙。\n\n  丙。',true)).toBe('[1] （3字）甲 乙。\n[2] （2字）  丙。');
  const patch=(indices:number[])=>applyRevision(raw,JSON.stringify({edits:indices.map(line=>({line,text:'她在屋里。'}))}));
  expect(patch([2])).toBe(raw.replace('屋里无人。','她在屋里。'));
  for(const indices of [[1,1],[4],[5],[]])expect(()=>patch(indices)).toThrow();
@@ -158,4 +160,11 @@ it('不把并列方位、天气、状态与动作当成人物身份',()=>{
 it('不把代词和状语当人名，不将个人配备视为唯一，显式转交仍生效',()=>{
  expect(audit([row(1,'沈青握紧令牌。林川举起魔杖。'),row(2,'她立刻拿出令牌。右手已经握紧令牌。沈青举起魔杖。')])).toEqual([]);
  expect(audit([row(1,'林川把魔杖递给沈青。'),row(2,'林川举起魔杖。')])[0]?.kind).toBe('物品归属');
+});
+it('压缩留出复审余量，仅使用建议段落，不为余量再删大型段落',()=>{
+ const body='开头。\n多余。\n啊。\n保留这段。\n结尾。';
+ const raw='{"remove":[2,3,4]}';
+ expect(trimRevision(body,raw,7,13)).toBe('开头。\n\n啊。\n保留这段。\n结尾。');
+ expect(trimRevision(body,raw,7,13,2)).toBe('开头。\n\n保留这段。\n结尾。');
+ expect(trimRevision(body,'{"remove":[2,4]}',7,13,2)).toContain('保留这段。');
 });

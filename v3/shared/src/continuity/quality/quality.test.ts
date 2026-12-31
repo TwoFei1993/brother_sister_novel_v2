@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {draftProblems} from '../draft';
 import {verifiedIssues} from '../verdict';
-import {revisionRisks,reviewHints,roleNames} from './facts';
+import {deadlineHints,revisionRisks,reviewHints,roleNames} from './facts';
 import {adaptationProblems} from './adaptation';
 
 it('只检查明确钟差，支持跨日、快钟与中文时分',()=>{
@@ -52,4 +52,17 @@ it('不要求虚构缺失编号，按原文保留多版音频差异',()=>{
  expect(adaptationProblems('车辆出现。','车牌678。','确认六七八车牌')).toHaveLength(1);
  expect(adaptationProblems('第一份留白，第二份补底噪，两版都在。','静默版与底噪版。')).toEqual([]);
  expect(adaptationProblems('两版都是补底噪。','静默版与底噪版。')).toHaveLength(1);
+});
+it('识别中文标点后的孤立外文残片，不误报英语原句、款号、文件名或标注的术语',()=>{
+ for(const line of ['他握着笔； farther 的一张桌下是鞋。','磨坊很静。 stones在她脚边。','河面很暗，silently 漂过来。'])
+   expect(draftProblems(line).join()).toContain('混入外文');
+ for(const line of ['她说：“stones in the river.”','示例：stones.txt','型号：STONES-6。','单词 stones 的含义是石头。','英文：stones，中文：石头。'])
+   expect(draftProblems(line)).toEqual([]);
+});
+it('跨章截止日期提示区分预约和进入当天，不强迫同日分章改稿',()=>{
+ const plans=[{index:8,plot:'月底进行决赛。'}];
+ expect(deadlineHints('月底当天上午八点，她已经到了会场。',2,plans)).toHaveLength(1);
+ for(const text of ['“月底当天上午八点，记得过来。”','月底当天上午八点，她会在现场等人。','她定在月底进行决赛。'])
+   expect(deadlineHints(text,2,plans)).toEqual([]);
+ expect(deadlineHints('月底当天，她来了。',7,plans)).toEqual([]);
 });

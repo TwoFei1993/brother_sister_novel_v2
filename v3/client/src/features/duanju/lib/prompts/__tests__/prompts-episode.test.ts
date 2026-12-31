@@ -11,7 +11,7 @@ import {
   buildAdaptMessages,
   buildContinueMessages,
   buildRewriteMessages,
-  cleanEpisodeScript,
+  cleanEpisodeScript,normalizeSceneTime,
   validateEpisodeScript,
 } from '../prompts-episode';
 import { ADAPT_SYSTEM, CONTINUE_SYSTEM, REWRITE_SYSTEM } from '../prompts-episode-rules';
@@ -179,4 +179,13 @@ describe('产出清洗与校验', () => {
     expect(validateEpisodeScript('场一' + ' \n'.repeat(120) + '结束')).toContain('剧本过短');
     expect(validateEpisodeScript('字'.repeat(200))).toBeNull();
   });
+});
+it('明确时段归一到场头日夜并保留动作时间，不猜雨后或傍晚，不改台词',()=>{
+ const s='场1 外·树下·午后  \n她坐下。\n阿南：雨后见。\n场2 内·屋里·深夜\n灯灭了。';
+ expect(normalizeSceneTime(s)).toBe('场1 外·树下·日\n午后，她坐下。\n阿南：雨后见。\n场2 内·屋里·夜\n深夜，灯灭了。');
+ for(const when of ['雨后','傍晚','日','夜']){
+   const t='场1 外·门口·'+when+'\n雨停了。';
+   expect(normalizeSceneTime(t)).toBe(t);
+ }
+ expect(normalizeSceneTime('场1 外·门口·上午\n小林：慢点。')).toContain('日\n上午。\n小林：慢点。');
 });
