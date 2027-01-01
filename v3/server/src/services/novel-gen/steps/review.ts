@@ -77,7 +77,8 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
     : reviewer(st.prefs.source,st.work.settings.writingPolicy?.review);
   const budget=Math.min(st.prefs.maxTokens??8192,fixes?64000:source==='zhipu'?4096:1500);
   for await(const ev of reviewEvents(st,{
-    source, model, stream:false,
+    // 长修订可能先思考两分钟以上。持续接收流，完整收齐后才解析或创建候选。
+    source, model, stream:!!fixes && flashWriter({source,model}),
     params:{temperature:fixes?0.35:0.18,max_tokens:writingBudget({...st.prefs,source,model},budget)},
     messages:[{role:'system',content:(trim?(combined?trimAndEditPrompt:trimPrompt):patch?revisionPrompt:fixes?revise:evidenceRules+judge)+
       (future?'\nfuture仅划定后续情节边界，不得提前完成后章的行动、交接或结局。对照plot核实章末事件的发生时间、物件和人物，修订只落实本章。':'')},

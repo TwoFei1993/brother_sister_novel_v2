@@ -82,8 +82,8 @@ it('标准章两段 MiniMax 正文、智谱审核、MiniMax 改稿、智谱复�
       const content=JSON.stringify(models.length===3?fail:pass);
       return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
     }
-    if(!body.stream)return Response.json({content:[{type:'text',text:revised}],stop_reason:'end_turn'});
-    const part=models.length===1?text(2400):'渡口归来。'+text(4000).slice(2400);
+    expect(body.stream).toBe(true);
+    const part=models.length===4?revised:models.length===1?text(2400):'渡口归来。'+text(4000).slice(2400);
     const events=[
       {type:'content_block_delta',delta:{type:'text_delta',text:part}},
       {type:'message_delta',delta:{stop_reason:'end_turn'}},{type:'message_stop'}

@@ -61,7 +61,7 @@ it.each([true,false])('严格单章保留基调与未回收伏笔，附加预设
   if(!enabled)expect(wire).toContain('留给后文');
 });
 
-it('超长稿即使删段建议与复审都漏看关键行动，仍保留章纲和作者订正',async()=>{
+it.each(['end_turn','max_tokens'])('流式精简保护章纲与作者订正，截断不入库 %s',async finish=>{
   const action='林宁把钥匙交给姐姐';
   const replacement='签收人是小杨';
   await seedWork(mkWork({targetChapterWords:4000,genre:'custom',chapterOutlines:[
@@ -73,24 +73,32 @@ it('超长稿即使删段建议与复审都漏看关键行动，仍保留章纲�
   const lines=Array.from({length:11},(_,i)=>sample(5060).slice(i*460,i*460+459)+'。');
   lines.splice(1,0,action+'。',replacement+'。');
   const original=lines.join('\n');
+  let writes=0;
   vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
     const request=JSON.parse(String(init.body)) as {stream?:boolean};
     if(String(url).includes('bigmodel.cn')){
       const content=JSON.stringify({plot:true,characters:true,continuity:true,instructions:true,issues:[]});
       return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
     }
-    if(!request.stream)return Response.json({content:[{type:'text',text:'{"remove":[2,3,4]}'}],stop_reason:'end_turn'});
+    expect(request.stream).toBe(true);
+    const chunks=++writes===1?['# 第1章 签收\n'+original]:['{"remove":[2,','3,4]}'];
     const events=[
-      {type:'content_block_delta',delta:{type:'text_delta',text:'# 第1章 签收\n'+original}},
-      {type:'message_delta',delta:{stop_reason:'end_turn'}},{type:'message_stop'}
+      ...chunks.map(text=>({type:'content_block_delta',delta:{type:'text_delta',text}})),
+      {type:'message_delta',delta:{stop_reason:writes===1?'end_turn':finish}},{type:'message_stop'}
     ];
     return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
   }));
   const result=await runOrchestrate({outline:true,directive:OUTLINE_DIRECTIVE,
     prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking:false}});
-  expect(result.failed).toBeUndefined();
   const [chapter]=await readMessages();
   expect(chapter.swipes[0].content).toContain(lines[3]);
+  if(finish==='max_tokens'){
+    expect(result.failed).toContain('输出预算');
+    expect(chapter.swipes).toHaveLength(1);
+    expect(chapter.content).toBe(original);
+    return;
+  }
+  expect(result.failed).toBeUndefined();
   expect(chapter.content).not.toContain(lines[3]);
   expect(chapter.content).toContain(action);
   expect(chapter.content).toContain(replacement);
