@@ -114,17 +114,18 @@ const danceStep=/试步|迈(?:了)?步|迈出|迈开|迈[左右]脚|踏步|挪�
 function stepEnding(source:string,plan:string){
  return /试步(?:结束全[书剧]|收束|收尾)[。！\s]*$/.test(plan)&&
    !/(?:不要|并未|没有|放弃|不能)[^。！\n]{0,12}试步/.test(plan)&&
-   performedStep(source.trim().slice(-400));
+   performedAction(source.trim().slice(-400),danceStep);
 }
-function performedStep(text:string){
+function performedAction(text:string,action:RegExp){
  return text.split('\n').some(line=>directions(line).some(stage=>stage.split(/[，。！？；]/).some(part=>{
-   const match=danceStep.exec(part);
+   const match=action.exec(part);
    return !!match&&!unrealized.test(part.slice(0,match.index))&&!/停下|停止|收住/.test(part);
  })));
 }
 export function adaptationHints(source:string,synopsis=''){
  const hints=missingIds(source,synopsis).map(id=>'梗概编号'+id+'在切片未找到，保留身份待查，勿编造缺失数字');
  const end=finalAction(source,synopsis);
+ if(needsBeat(source,synopsis))hints.push('末场要有跟随节奏实际敲拍的可见动作，交代谁先启动节拍。');
  const choice=decisionGuide(synopsis);
  if(choice)hints.push(choice);
  if(stepEnding(source,synopsis))hints.push('末镜用具体脚步演出试步，不用换位或对白代替。');
@@ -168,9 +169,18 @@ function avoidedWord(script:string){
  }
 }
 
+const beat=/(?:敲|叩|拍)(?:打|着|了|出|下|击)?(?:自己(?:的)?|两下|几下|一下|膝|腿|拍子|节拍|节奏|桌|掌|手|鼓|拍)|用(?:手指|指节|指尖|手掌)在(?:膝头|膝盖|腿|桌面)上?跟(?:着|上)(?:节拍|拍子|节奏)/;
+function needsBeat(source:string,plan:string){
+ const end=plan.slice(-180);
+ return /(?:结尾|最后一幕|末镜)[^。！？\n]{0,80}敲拍/.test(end)&&
+   !/(?:不要|并未|没有|停止|不能|不再)[^。！\n]{0,12}敲拍/.test(end)&&
+   performedAction(source.trimEnd().slice(-300),beat);
+}
 export function adaptationProblems(script:string,source:string,synopsis=''){
  const issues=[...textProblems(script),...closingChecks(source,synopsis,script)];
- if(stepEnding(source,synopsis)&&!performedStep(script.split(/^场[ \t]*\d+[ \t][^\n]*/m).at(-1)??''))
+ const last=script.split(/^场[ \t]*\d+[ \t][^\n]*/m).at(-1)??'';
+ if(needsBeat(source,synopsis)&&!performedAction(last,beat))issues.push('末场缺少跟随节奏敲拍的可见动作。');
+ if(stepEnding(source,synopsis)&&!performedAction(last,danceStep))
    issues.push('梗概和原文均以试步收尾，请在末场实际演出脚下动作。');
  const opening=script.split(/(?:回到|到达|赶到|抵达).{0,8}(?:婚礼现场|宴会厅|礼堂)|(?:稍后|分钟后|小时后|正式开场)/,1)[0]!;
  if(/开场前/.test(synopsis.split(/[。！？]/)[0]!)&&/婚礼/.test(synopsis)&&

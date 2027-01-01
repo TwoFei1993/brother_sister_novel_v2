@@ -1,4 +1,5 @@
 import {adaptationProblems} from '@shared/continuity/quality/adaptation';
+import {orderBoarding} from '@shared/continuity/quality/closing';
 import {WRITING_MODEL} from '@shared/llm/source';
 /**
  * 单集剧本生成（设计共识 2026-11-26 第 3.3 节）：组装提示词 → 后台任务 → 清洗与校验。
@@ -80,7 +81,9 @@ export async function generateEpisodeScript(
 ): Promise<string> {
   const raw = cleanEpisodeScript(await runBgTask(episodeTaskBody(project, ep, prefs, opts), opts));
   const src=opts.kind!=='rewrite'?assembleEpisodeSource(project,ep):undefined;
-  const text=src?.mode==='adapt'?splitSceneDialogue(normalizeSceneTime(raw),src.source?.text??''):raw;
+  const source=src?.source?.text??'';
+  const text=src?.mode==='adapt'
+    ?orderBoarding(splitSceneDialogue(normalizeSceneTime(raw),source),source,ep.synopsis??''):raw;
   const problem = validateEpisodeScript(text,src?.mode==='adapt');
   if (problem) throw new EpisodeValidationError(problem);
   if(src?.mode==='adapt'&&src.source?.text){

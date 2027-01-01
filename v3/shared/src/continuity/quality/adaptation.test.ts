@@ -1,5 +1,48 @@
 import {expect,it} from 'vitest';
 import {adaptationHints,adaptationProblems} from './adaptation';
+import {orderBoarding} from './closing';
+it('只有原文和梗概均确认时才归位同一动作行内倒置的离站句',()=>{
+ const src='舱门关闭。人员登船完毕。运输船离开泊位。';
+ const plan='两人登船，舱门关闭，船随后离站。';
+ const depart='运输船驶离港口。',board='两人先后入舱，舱门闭合。';
+ const fix=(line:string)=>orderBoarding(line,src,plan);
+ expect(fix(depart+board)).toBe(board+depart);
+ for(const line of [board+depart,'甲：'+depart+board,'如果'+depart+board,depart+'\n'+board,
+   depart+'两人没能入舱，舱门闭合。',depart+'两人登上另一艘船，舱门闭合。'])
+   expect(fix(line)).toBe(line);
+ expect(orderBoarding(depart+board,'',plan)).toBe(depart+board);
+ expect(orderBoarding(depart+board,src,'倒叙，'+plan)).toBe(depart+board);
+});
+it('区分撤离乘客和当班驾驶员，保留飞船实际出发位置',()=>{
+ const source='林川是今天的撤离乘客。撤离船是自动驾驶。船离站了。';
+ const plan='从环月车站登船。';
+ const check=(s:string)=>adaptationProblems(s,source,plan);
+ expect(check('林川：我还得开船。').join()).toContain('乘客');
+ expect(check('船身震动着离开月面。').join()).toContain('出发');
+ expect(check('林川：不用我开船。船离开车站。')).toEqual([]);
+ expect(check('周航：我还得开船。')).toEqual([]);
+ expect(adaptationProblems('林川：我还得开船。',source+'临时切换手动驾驶。',plan)).toEqual([]);
+});
+it('填错身份的真相不能只剩一个问题，回答可用同义表达',()=>{
+ const plan='他坦白自己故意填错了姓名。';
+ const source='姓名栏填你的名字，才能把钥匙交给你。';
+ const q='甲：姓名是你故意填的？';
+ expect(adaptationProblems(q+'\n乙：我怕来不及。',source,plan).join()).toContain('回答');
+ expect(adaptationProblems(q+'\n乙：不是我。\n场7 内·车厢·日\n甲：是我。',source,plan).join()).toContain('回答');
+ expect(adaptationProblems(q+'\n乙：是我写的，只有你能来。',source,plan)).toEqual([]);
+ expect(adaptationProblems(q,source,'他怀疑有人改了姓名。')).toEqual([]);
+});
+it('末镜要实际敲拍，不能用手放在膝盖上或口头命令代替',()=>{
+ const plan='结尾大家跟着节奏敲拍，故事完结。';
+ const check=(script:string)=>adaptationProblems(script,'众人跟着拍子敲着膝头。',plan);
+ expect(check('大家的手落到膝头。\n甲：敲两下。').join()).toContain('敲拍');
+ expect(check('大家合着拍子，轻叩膝盖。')).toEqual([]);
+ expect(check('他们用手指在膝盖上跟着节拍。')).toEqual([]);
+ expect(check('他用指节在膝头跟上节奏。')).toEqual([]);
+ expect(check('他没用指节在膝头跟上节奏。').join()).toContain('敲拍');
+ expect(adaptationProblems('他坐下。','他没有拍手。',plan)).toEqual([]);
+ expect(adaptationProblems('他坐下。','众人跟着拍子敲着膝头。','结尾不要敲拍。')).toEqual([]);
+});
 it('以试步作结必须演出脚下动作，换位和口头指令不能代替',()=>{
  const plot='以两人笑着互换位置试步结束全书。';
  const source='他们都笑了，迈步，手拉手跳了起来。';

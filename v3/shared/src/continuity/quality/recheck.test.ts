@@ -1,6 +1,33 @@
 import {expect,it} from 'vitest';
 import type {MessageVersion} from '../../message';
-import {groupCheck,revisionChecks,sceneChecks,reachedQuotedEnding,segmentEcho} from './recheck';
+import {groupCheck,revisionChecks,sceneChecks,reachedQuotedEnding,segmentEcho,quotedPlan,holdEnding} from './recheck';
+
+it('复查倒计时是否已耗尽，不把不同倒计时或正常剩余误判成错误',()=>{
+ const check=(text:string)=>sceneChecks(text,'','下一章继续赶路。').join();
+ expect(check('“只剩十分钟。”她说。“十分钟前你就说十分钟。”')).toContain('耗尽');
+ expect(check('还剩十分钟。三分钟前你说十分钟。')).toBe('');
+ expect(check('还剩十分钟。十分钟前你说两分钟。')).toBe('');
+ expect(check('只剩十分钟。次日，十分钟前你说十分钟。')).toBe('');
+});
+it('保留作者指定的触觉辨认人，不把过去的视力当作现状',()=>{
+ const people=[{name:'林宁',state:'低视力'}];
+ expect(sceneChecks('林宁在灯下看清了细小刻痕。','','',people).join()).toContain('过去');
+ expect(sceneChecks('陈江看清了刻痕。','','',people)).toEqual([]);
+});
+
+it('独立章末引语可分配给尾段，保留作者节奏和否定',()=>{
+ const plot='她收到回信。她拆开信。章末信上写着：“桥下的船还在吗？”';
+ expect(quotedPlan(plot)).toEqual({lead:'她收到回信。她拆开信。',ending:'章末信上写着：“桥下的船还在吗？”'});
+ for(const other of ['开场就读信。'+plot,'她说“来吧”。'+plot,plot.replace('章末','章末不要'),plot+'后来她走了。'])
+   expect(quotedPlan(other)).toBeUndefined();
+ const line='“桥下的船还在吗？”';
+ const held=holdEnding('她拆开信。\n\n'+line,plot);
+ expect(held?.prefix).toBe('她拆开信。');
+ expect(held?.join('她展开信纸。')).toBe('她拆开信。\n\n她展开信纸。\n\n'+line);
+ expect(held?.join('她展开信纸。\n'+line)).toBe('她拆开信。\n\n她展开信纸。\n'+line);
+ expect(holdEnding('她念道：'+line,plot)).toBeUndefined();
+ expect(holdEnding('她拆开信。\n“桥下的船还在！”',plot)).toBeUndefined();
+});
 
 it('只去掉分段接缝逐字重复的完整长叙述，保留对白和有变化的句子',()=>{
  const line='一束阳光从树叶间漏下来，照在长椅的扶手上。';

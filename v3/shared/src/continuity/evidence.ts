@@ -82,6 +82,12 @@ function locate(source:string,phrase:string,exclude?:Hit,allowLayout=false):Hit|
 // 仅为长引文补回漏抄的引号和成对强调标记。所有字词和句中标点必须连续一致。
 // 索引始终映射回源文本，不能用编辑距离或分段匹配的结果自动修稿。
 function layoutMatch(plain:string,target:string){
+  // 计时对白带明确署名时，只恢复原文中闭引号，不能从否定句中截取子串。
+  const timed=/^([\p{L}\d]{1,10}[零〇一二两三四五六七八九十百\d]+(?:分钟|秒钟|小时)。)([\u4e00-\u9fff]{2,4}说,)$/u.exec(target);
+  if(timed){
+    const exact='"'+timed[1]+'"'+timed[2];
+    return plain.includes(exact)&&plain.indexOf(exact)===plain.lastIndexOf(exact)?exact:undefined;
+  }
   if((target.match(/[\p{L}\p{N}]/gu)?.length??0)<10)return;
   const core=target.replace(/^"([^"]+)"$/,'$1').replace(/^(\*{1,2})([^*]+)\1$/,'$2');
   // 模型在整个句子外另加一层双引号时，恢复内层引语。方向及位置必须与正文吻合。

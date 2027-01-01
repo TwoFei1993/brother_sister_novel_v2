@@ -16,6 +16,14 @@ const item=(issue:string,evidence=quote,prior='',scope?:string)=>({issue,evidenc
 const check=(items:ReturnType<typeof item>[],body=quote,history:string[]=[],settings:string[]=[])=>verifiedIssues(
  JSON.stringify({plot:true,characters:true,continuity:false,instructions:true,issues:items}),body,history,true,false,settings);
 
+it('短时间对白仅在说话人、标点和连续原句唯一时补回缺失的引号',()=>{
+ const body='“还剩七分钟。”林宁说，“快走。”';
+ const inspect=(s:string)=>check([item('与前文的倒计时矛盾','还剩七分钟。林宁说，','还剩三分钟。','conflict')],s,['还剩三分钟。']);
+ expect(inspect(body).join()).toContain('还剩七分钟。”林宁说，');
+ for(const s of [body+body,body.replace('七','九'),body.replace('林宁','陈江'),body.replace('。','？'),body.replace('“还','“不止还')])
+   expect(()=>inspect(s)).toThrow();
+});
+
 it('按每条问题判断是否需要对照，兼容旧的单处问题',()=>{
  const cut=item('章末明显截断','木船突然驶向');
  expect(check([cut,item('物件冲突',quote,'铜锁已被熔毁','conflict')],quote+'。木船突然驶向。',['铜锁已被熔毁。'])).toHaveLength(2);

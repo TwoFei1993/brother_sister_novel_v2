@@ -26,11 +26,34 @@ export function reachedQuotedEnding(body:string,plot:string){
   return last?.[1]?.replace(/[。！？]$/u,'')===core;
 }
 
+/** 只拆出独立且肯定的章末指令，不在引号内按句号切分。 */
+export function quotedPlan(plot:string){
+  const m=/^([^“”「」『』"《》()（）\n]+[。！？])\s*((?:章末|结尾|最后一句|最后一幕)[^。！？“「\n]{0,80}(?:“[^“”\n]{6,80}”|「[^「」\n]{6,80}」)[。！]?)\s*$/u.exec(plot);
+  if(!m||/倒叙|插叙|前半|后半|首段|开场就|一开始就/.test(m[1]!))return;
+  if(/不(?:要|能|得|可)|禁止|避免|留给下章/.test(m[2]!.split(/[“「]/)[0]!))return;
+  return {lead:m[1]!,ending:m[2]!};
+}
+
+/** 首段字数不足却已给出单独成段的指定原句时，只补结尾之前的正文。 */
+export function holdEnding(body:string,plot:string){
+  if(!quotedPlan(plot)||!reachedQuotedEnding(body,plot))return;
+  const last=body.trimEnd().split('\n').at(-1)!.trim();
+  if(!/^(?:“[^“”]+”|「[^「」]+」)[。！]?$/.test(last))return;
+  const prefix=body.slice(0,body.lastIndexOf(last)).trimEnd();
+  const core=last.slice(1).split(/[”」]/)[0]!.replace(/[。！？]$/,'');
+  if(!prefix||prefix.includes(core))return;
+  return {prefix,join:(next:string)=>[prefix,next.trim(),next.includes(core)?'':last].filter(Boolean).join('\n\n')};
+}
+
 /** 只定位场景中需要补足的过渡，不把推测作为改稿指令。 */
 export function sceneChecks(text:string,plot:string,future:string,people:readonly {name:string;state:string}[]=[]){
   const hints:string[]=[];
   const choice=decisionGuide(plot);
   if(choice)hints.push(choice);
+  if(future.trim()&&spentCountdown(text))
+    hints.push('倒计时可能已耗尽。核对谁最初报时、已经过去多久、后续行动是否有时间完成。排除玩笑、延时、不同设备及不同截止事件。不能只把剩余时间改回原数。');
+  if(/机械|发条|弹簧/.test(text)&&/上弦|上发条/.test(text)&&/(?:运行|走了|响了|转了)[零一二两三四五六七八九十百\d]+[天日周月年]/.test(text))
+    hints.push('核对物件存放时长和连续运转时长，区分刚启动和一直运转。没有明确动力设定时不臆测续航上限。');
   for(const section of text.split(/次日|翌日|第二天|隔天|一夜过去|几天后/)){
     const dates=section.split(/[。！？\n]/).filter(s=>!/(?:如果|要是|假如|倘若|不是|并非|改到|改成|推迟|原定)/.test(s));
     const now=dates.find(s=>/今晚|今夜|今天晚上/.test(s));
@@ -45,6 +68,8 @@ export function sceneChecks(text:string,plot:string,future:string,people:readonl
   if(/互换位置|交换位置|互换角色/.test(plot))
     hints.push('对照交换前后的站位和职责，确认双方实际互换，核对视角与道具转向，不凭左右字样判错。');
   for(const {name,state} of people){
+    if(name&&/低视力|视力受损|失明|只能看清大字/.test(state)&&text.includes(name)&&/刻字|刻痕|笔画|小字|看清/.test(text))
+      hints.push('结合'+name+'当前视力设定核实辨认细节的方式和主语。区分触摸、放大、他人读出与自行看清，不用儿时或过去的能力代替现在的证据。若章纲指定本人完成动作，保留行动者。');
     const role=state.match(/司仪|主持人|裁判|领队|司机|主厨|店长|导演|班主任/)?.[0];
     if(!role||!name||!text.includes(name))continue;
     const mentions=text.split(/[。！？\n]/).filter(s=>s.includes(role)&&/那边|已经开场|的新娘|的新郎|另一个/.test(s));
@@ -92,6 +117,19 @@ export function sceneChecks(text:string,plot:string,future:string,people:readonl
     break;
   }
   return hints;
+}
+
+function spentCountdown(text:string){
+  const amount='[零一二两三四五六七八九十百\\d]{1,5}';
+  const deadline=new RegExp('(?:还有|只剩|还剩)('+amount+')分钟','g');
+  const elapsed=new RegExp('('+amount+')分钟前(?:你|他|她|我)(?:就)?说(?:还有|只剩|还剩)?('+amount+')分钟','g');
+  for(const part of text.split(/次日|翌日|第二天|隔天|重新计时/)){
+    for(const m of part.matchAll(elapsed)){
+      const prior=[...part.slice(0,m.index).matchAll(deadline)].at(-1);
+      if(prior&&numberOf(prior[1]!)===numberOf(m[2]!)&&numberOf(m[1]!)>=numberOf(m[2]!))return true;
+    }
+  }
+  return false;
 }
 
 /** 同行者不一定包括现场工作人员。仅定位三处原句，不能据此强行改数。 */

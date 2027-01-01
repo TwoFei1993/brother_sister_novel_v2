@@ -7,7 +7,7 @@ import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
 import {chapterRange,DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {bodyLength} from '@shared/hooks/novel-review';
-import {decisionGuide,segmentEcho} from '@shared/continuity/quality/recheck';
+import {decisionGuide,segmentEcho,quotedPlan,holdEnding} from '@shared/continuity/quality/recheck';
 import {instructions} from '@shared/manuscript/policy';
 import { cue, recall } from '@shared/continuity/checks';
 import type { Message } from '@shared/message';
@@ -36,6 +36,8 @@ function endingPace(first:string,words:number){
 
 // 在完整句之间分配进度，绝不删掉原章纲。引语、倒叙、作者另定节奏时不猜切点。
 function reserveEnding(plot:string){
+  const quoted=quotedPlan(plot);
+  if(quoted)return '本段只写到章末揭示之前的准备动作。以下事件和引文专留末段，首段绝不出现原句或透露其内容：'+quoted.ending;
   if(/[“”「」『』"《》()（）]|倒叙|插叙|前半|后半|首段|开场就|一开始就/.test(plot))return '';
   const beats=plot.trim().split(/(?<=[。！？])\s*/u).filter(Boolean);
   if(beats.length<2)return '';
@@ -113,12 +115,20 @@ export async function runOnce(
   const strictPlan=work.settings.writingPolicy?.strict&&plan?.plot&&flashWriter(prefs)&&
     work.settings.targetChapterWords===4000&&!opts.expandChapter&&
     (partial||(!opts.continuation&&directive===OUTLINE_DIRECTIVE));
-  const pacing=(opts.segment
+  const sensory=work.settings.writingPolicy?.people.some(p=>p.from<=chapterNumber&&/低视力|视力受损|失明|只能看清大字/.test(p.state))
+    ?'遵守各人当前的视觉能力，写清谁凭触觉、听觉或辅助工具获取信息。章纲指定本人摸到或认出的线索，不能交由旁人代劳。':'';
+  const deadline=/倒计时|撤离|限时|截止|赶在|末班|分钟/.test((plan?.plot??'')+(partial??''))
+    ?'核对剩余时间和已用时间，给后续行动留够时间。未指定时限时避免自造分钟数。设备存放多久不等于连续运转多久，交代启动契机。':'';
+  const held=strictPlan&&partial&&plan&&bodyLength(partial)<chapterRange(DEFAULT_TARGET_CHAPTER_WORDS).min
+    ?holdEnding(partial,plan.plot):undefined;
+  const pacing=held&&opts.segment
+    ?'原稿最后一段指定引语已经保留，程序会自动放回章末。只写插在这句之前的约'+opts.segment.words+'字正文。补足此前的阻力、选择与发现过程，紧接前文，停在引语揭示前。禁止重复原句或描写其后反应。'
+    :(opts.segment
     ? partial
       ? '已写 '+bodyLength(partial)+' 字，只补写约 '+opts.segment.words+' 字，承接末句，不重复标题、开头、已完成的动作或对白。直接完成章纲剩余事件，保留时间、转场、物件交接与最后一个动作。'
       : '本段写约 '+opts.segment.words+' 字，只写前半程，最后的行动和结果留给下一段。按剧情安排场景，不要用连续短问短答拖延进展。在完整段落后停笔，不收尾。'
     : standardPacing)+
-    decisionGuide(plan?.plot??'')+'分章不代表过夜，转述前事和预告活动先核对相对日期。按章纲演出最后动作，包括交换之后各自的新位置和分工。'+
+    deadline+decisionGuide(plan?.plot??'')+'分章不代表过夜，转述前事和预告活动先核对相对日期。按章纲演出最后动作，包括交换之后各自的新位置和分工。'+
     '写对白时区分各自的立场、口中的猜测和实际真相。改口要有触发原因，条件与回答不能颠倒。回忆中的年龄用当年时间核算，保持说话人和物件归属清楚。'+
     '人物移动时核对随身物件、有线设备的连接、谁能听见谁。已完成的递交、收纳、付款不要再做一遍。避免让角色明知故问或用旁白复述刚演过的含义。'+
     '人名逐字照设定，不能用同音字。确认每个人对谁承诺了什么、谁替谁做事。让职业习惯体现在动作上，别让当事人像旁观者一样谈论自己的职责。'+
@@ -133,7 +143,7 @@ export async function runOnce(
   if(strictPlan && plan){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。'+pacing;
+      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。'+sensory+pacing;
     if(last?.role==='user')last.content+='\n【执行本章】'+focus;
   }
   if (prefs.semanticReview && !st.reviewContext) {
@@ -177,10 +187,10 @@ export async function runOnce(
       {role:'user',content:(boundary?'以下留给后文，不得提前发生或揭晓，也不要把未来状态当成现在：\n'+boundary+'\n':'')+
         rhythm+'\n本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
         '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果。未说出口的隐情只用行为暗示。只落实上述事件，不加额外谜题。'+
-        (partial?'\n【本章已写正文】\n'+partial+'\n【续写要求】':
+        (partial?'\n【本章已写正文】\n'+(held?.prefix??partial)+'\n【续写要求】':
           '第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文。')+
         (opts.segment?'字数含标点不含空白。':'目标约4000字，含标点不含空白，严格控制在3000至5000字。')+
-        pacing+((!opts.segment||partial)&&chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
+        sensory+pacing+((!opts.segment||partial)&&chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
     ];
     const {count}=await countTokens(prefs.source,prefs.model,compact.map(m=>m.content).join('\n'));
     if(count<=(prefs.maxContext??65536)-(prefs.maxTokens??8192)){
@@ -198,6 +208,7 @@ export async function runOnce(
   const startedAt = Date.now();
   // 只在计划分段且首段完整落句时换段，截断补写仍紧接上一字符。
   const joinText=(next:string)=>{
+    if(held)return held.join(next);
     const prev=opts.initialBuffer??'';
     return prev+(strictPlan&&opts.segment&&/[。！？][”」』]?$/.test(prev)&&
       !/^(?:#|第.{1,10}章)/.test(next)&&/^[^\s，。！？、；：”」』]/u.test(next)?'\n\n':'')+next;
@@ -244,7 +255,7 @@ export async function runOnce(
     activatedIds: fitted.activatedIds,
     startedAt,
     pending,
-    buffer: joinText(strictPlan&&partial&&opts.segment ? segmentEcho(partial,r.text) : r.text),
+    buffer: joinText(strictPlan&&partial&&opts.segment ? segmentEcho(held?.prefix??partial,r.text) : r.text),
     initialBuffer: opts.initialBuffer,
     thinking: r.thinking,
     ...(opts.persistMessageId ? { messageId: opts.persistMessageId } : {}),
