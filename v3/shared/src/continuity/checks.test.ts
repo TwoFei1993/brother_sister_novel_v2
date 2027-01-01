@@ -4,6 +4,12 @@ import { scanWorldInfo } from '../engine/worldbook/scan';
 import { mergeForeshadows } from '../engine/prompt/novel/memory-extract';
 import { expect, it } from 'vitest';
 import { chronology, diagnose, cue, recall, rankWorld } from './checks';
+it('昨日转述保留原话及独立钟点，不混入无关或后章事件',()=>{
+  const rows=['今晚发货，押金也行。\n今天六点以前送到仓库。','今晚送药。','今晚发货，押金也行。'].map((content,i)=>({chapter:{index:i+1},content}));
+  expect(timeEvidence('你昨晚说押金也行。\n今天六点以前送到仓库。',3,rows)).toEqual([
+    '第1章第1行：今晚发货，押金也行。','第1章第2行：今天六点以前送到仓库。']);
+  expect(timeEvidence('昨晚有雨。',3,rows)).toEqual([]);
+});
 const body = '少年沿着废旧的铁路向北走了很久，直到傍晚才见到那座传说中的车站。站台上还留着一个挂满冰霜的木箱。';
 it('忽略标题和空白，识别前章重复并排除未来章节',()=>{
   const past=[{chapter:{index:1},content:'# 标题\n'+body}];

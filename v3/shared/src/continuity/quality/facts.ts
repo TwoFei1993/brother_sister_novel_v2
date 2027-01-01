@@ -256,6 +256,10 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
        if(title&&!name.endsWith(title)&&context.slice(0,context.lastIndexOf(previous)).includes(title))continue;
        const next=narration.slice(at+2).split(/[，。！？；]/)[0]!.replaceAll('其他','');
        const expected=wrong==='他'?'她':'他';
+       // “听完甲和乙的汇报后”里两人是宾语。仅提示核对延续的主语，不自动改代词。
+       if(/^听完[\u4e00-\u9fff]{2,4}(?:和|与|、)[\u4e00-\u9fff]{2,4}的(?:说明|汇报|陈述)后$/.test(previous)
+         &&/^(?:先|随即|立即|便|马上)/.test(next)&&!next.includes(expected)
+         &&!knownNames.some(n=>n&&n!==name&&context.slice(0,-previous.length).includes(n)))return true;
        if(previous.includes(wrong)||previous.includes(expected)||next.includes(expected))continue;
        if(!knownNames.some(n=>n&&n!==name&&context.includes(n)))return true;
      }

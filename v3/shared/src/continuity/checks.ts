@@ -137,10 +137,14 @@ function schedulePair(question:string,answer:string,query:string){
 }
 
 export function timeEvidence(text:string,index:number,rows:Row[]){
-  const clock=/(?:[零〇一二两三四五六七八九十百\d]+(?:点|时|分|秒)|\d{1,2}[:：]\d{2})/;
+  const clock=/(?:[零〇一二两三四五六七八九十百\d]+(?:点|时|分|秒)|\d{1,2}[:：]\d{2}|[昨今明](?:晚|早|夜|天|日))/;
   const query=text.split('\n').filter(line=>clock.test(line)).join('\n');
   if(!query)return [];
   const keys=grams(query);
+  // 同一章可能另有相似度更高的钟点。为明确转述单独保留一条有文字重合的证据。
+  const recalled=query.split('\n').filter(s=>/昨(?:晚|天|夜).{0,8}(?:说|答应|提过|约好)/.test(s)).join('\n');
+  const phrases=grams(recalled.replace(/[^\p{L}\p{N}]/gu,' '));
+  let recallScore=0,recallQuote='';
   const hits:{score:number;quote:string}[]=[];
   for(const row of rows){
     if(!row.chapter||row.chapter.index>=index)continue;
@@ -158,11 +162,21 @@ export function timeEvidence(text:string,index:number,rows:Row[]){
       }
       const excerpt=line.slice(Math.max(0,pos-70),pos+120);
       let score=0;
-      for(const key of grams(excerpt))if(keys.has(key))score++;
+      let similarity=0;
+      for(const key of grams(excerpt)){
+        if(keys.has(key))score++;
+        if(phrases.has(key)&&/^[\p{L}\p{N}]{3}$/u.test(key))similarity++;
+      }
+      if(similarity>recallScore){
+        recallScore=similarity;
+        recallQuote='第'+n+'章第'+(i+1)+'行：'+excerpt;
+      }
       if(score>best){best=score;quote='第'+n+'章第'+(i+1)+'行：'+excerpt}
     });
     if(schedule)hits.push({score:Math.max(2,best),quote:schedule});
     if(best&&(!schedule||!schedule.includes(quote.slice(quote.indexOf('：')+1))))hits.push({score:best,quote});
   }
-  return hits.sort((a,b)=>b.score-a.score).slice(0,8).map(h=>h.quote);
+  const sorted=hits.sort((a,b)=>b.score-a.score).map(h=>h.quote);
+  if(recallQuote&&!sorted.slice(0,8).includes(recallQuote))sorted.unshift(recallQuote);
+  return sorted.slice(0,8);
 }

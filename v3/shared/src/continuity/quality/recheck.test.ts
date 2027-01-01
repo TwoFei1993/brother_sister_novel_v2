@@ -1,6 +1,22 @@
 import {expect,it} from 'vitest';
 import type {MessageVersion} from '../../message';
-import {groupCheck,revisionChecks,sceneChecks,reachedQuotedEnding} from './recheck';
+import {groupCheck,revisionChecks,sceneChecks,reachedQuotedEnding,segmentEcho} from './recheck';
+
+it('只去掉分段接缝逐字重复的完整长叙述，保留对白和有变化的句子',()=>{
+ const line='一束阳光从树叶间漏下来，照在长椅的扶手上。';
+ expect(segmentEcho(line,'\n'+line+'她醒了。')).toBe('她醒了。');
+ for(const s of [line,'“'+line+'”','别走。','他站起来。']){
+   expect(segmentEcho(s,s)).toBe(s);
+ }
+ expect(segmentEcho(line,'她醒了。'+line)).toBe('她醒了。'+line);
+ expect(segmentEcho('“'+line+'”','“'+line+'”她说。')).toBe('“'+line+'”她说。');
+});
+it('相对日期和答应前提只给核对提示，排除跨日和假设',()=>{
+ expect(sceneChecks('今晚开演。明晚灯一亮就热。','','').join()).toContain('明晚');
+ for(const text of ['今晚开演。次日清晨，明晚再见。','今晚演，如果明晚也演就好了。'])
+  expect(sceneChecks(text,'','')).toEqual([]);
+ expect(sceneChecks('“行，我帮你。”他走进后台。','他本想离开，看见朋友摔倒。他主动答应帮忙。','').join()).toContain('答应');
+});
 
 it('明确指定的末句已经出现时才允许提前送审',()=>{
  const line='“钥匙就在阁楼上。”';

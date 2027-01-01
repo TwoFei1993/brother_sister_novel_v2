@@ -7,6 +7,7 @@ import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
 import {chapterRange,DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {bodyLength} from '@shared/hooks/novel-review';
+import {decisionGuide,segmentEcho} from '@shared/continuity/quality/recheck';
 import {instructions} from '@shared/manuscript/policy';
 import { cue, recall } from '@shared/continuity/checks';
 import type { Message } from '@shared/message';
@@ -117,6 +118,7 @@ export async function runOnce(
       ? '已写 '+bodyLength(partial)+' 字，只补写约 '+opts.segment.words+' 字，承接末句，不重复标题、开头、已完成的动作或对白。直接完成章纲剩余事件，保留时间、转场、物件交接与最后一个动作。'
       : '本段写约 '+opts.segment.words+' 字，只写前半程，最后的行动和结果留给下一段。按剧情安排场景，不要用连续短问短答拖延进展。在完整段落后停笔，不收尾。'
     : standardPacing)+
+    decisionGuide(plan?.plot??'')+'分章不代表过夜，转述前事和预告活动先核对相对日期。按章纲演出最后动作，包括交换之后各自的新位置和分工。'+
     '写对白时区分各自的立场、口中的猜测和实际真相。改口要有触发原因，条件与回答不能颠倒。回忆中的年龄用当年时间核算，保持说话人和物件归属清楚。'+
     '人物移动时核对随身物件、有线设备的连接、谁能听见谁。已完成的递交、收纳、付款不要再做一遍。避免让角色明知故问或用旁白复述刚演过的含义。'+
     '人名逐字照设定，不能用同音字。确认每个人对谁承诺了什么、谁替谁做事。让职业习惯体现在动作上，别让当事人像旁观者一样谈论自己的职责。'+
@@ -242,7 +244,7 @@ export async function runOnce(
     activatedIds: fitted.activatedIds,
     startedAt,
     pending,
-    buffer: joinText(r.text),
+    buffer: joinText(strictPlan&&partial&&opts.segment ? segmentEcho(partial,r.text) : r.text),
     initialBuffer: opts.initialBuffer,
     thinking: r.thinking,
     ...(opts.persistMessageId ? { messageId: opts.persistMessageId } : {}),

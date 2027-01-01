@@ -1,6 +1,22 @@
 import type {Message,MessageVersion} from '../../message';
 import {numberOf} from './text';
 
+/** 只在自动分段拼接时排除回声，保留对白、短句和未追加新文的异常响应。 */
+export function segmentEcho(prev:string,next:string){
+  const sentence=next.match(/^\s*([^。！？“”「」『』"：\n]{16,120}。)/u);
+  if(!sentence||!prev.trimEnd().endsWith(sentence[1]!))return next;
+  const before=prev.trimEnd().slice(0,-sentence[1]!.length);
+  if(before&&!/[。！？\n]$/.test(before))return next;
+  const rest=next.slice(sentence[0].length).trimStart();
+  return rest&&!/^[”」』]/.test(rest)?rest:next;
+}
+
+export function decisionGuide(plot:string){
+  if(/本想|原想|原本|打算|犹豫/.test(plot)&&/(?:看见|看到|听到|听见|得知|发现)[\s\S]{1,90}答应/.test(plot))
+    return '核对答应之前先有犹豫、亲眼看见或得知的触发事件，再改变决定。上章若留下邀请，不可开篇就答应。区分试探与正式承诺。';
+  return '';
+}
+
 /** 作者指定的收尾原句已是正文最后一句，交给整章审核，不额外续一段。 */
 export function reachedQuotedEnding(body:string,plot:string){
   const end=/(?:章末|结尾|最后一句|最后一幕)[^。！？\n]{0,80}?[“「]([^“”「」\n]{6,80})[”」][。！\s]*$/u.exec(plot);
@@ -13,6 +29,21 @@ export function reachedQuotedEnding(body:string,plot:string){
 /** 只定位场景中需要补足的过渡，不把推测作为改稿指令。 */
 export function sceneChecks(text:string,plot:string,future:string,people:readonly {name:string;state:string}[]=[]){
   const hints:string[]=[];
+  const choice=decisionGuide(plot);
+  if(choice)hints.push(choice);
+  for(const section of text.split(/次日|翌日|第二天|隔天|一夜过去|几天后/)){
+    const dates=section.split(/[。！？\n]/).filter(s=>!/(?:如果|要是|假如|倘若|不是|并非|改到|改成|推迟|原定)/.test(s));
+    const now=dates.find(s=>/今晚|今夜|今天晚上/.test(s));
+    const other=dates.find(s=>/明晚|明夜|明天晚上/.test(s));
+    if(now&&other){
+      hints.push('核对今晚和明晚是否指同一件事，区分另一天的安排、回忆、假设和改期。仅同一事件日期互斥才报错。'+now.slice(0,100)+' / '+other.slice(0,100));
+      break;
+    }
+  }
+  if(/昨(?:晚|天|夜).{0,8}(?:说|答应|提过|约好)/.test(text))
+    hints.push('对照timeEvidence中的原话和实际经过的天数，核对昨天或昨晚的转述，不能因跨章就认定已过夜。没有日期证据时不判错。');
+  if(/互换位置|交换位置|互换角色/.test(plot))
+    hints.push('对照交换前后的站位和职责，确认双方实际互换，核对视角与道具转向，不凭左右字样判错。');
   for(const {name,state} of people){
     const role=state.match(/司仪|主持人|裁判|领队|司机|主厨|店长|导演|班主任/)?.[0];
     if(!role||!name||!text.includes(name))continue;

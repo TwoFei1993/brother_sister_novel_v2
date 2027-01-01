@@ -1,5 +1,14 @@
 import {expect,it} from 'vitest';
 import {adaptationHints,adaptationProblems} from './adaptation';
+it('以试步作结必须演出脚下动作，换位和口头指令不能代替',()=>{
+ const plot='以两人笑着互换位置试步结束全书。';
+ const source='他们都笑了，迈步，手拉手跳了起来。';
+ const check=(script:string)=>adaptationProblems(script,source,plot);
+ expect(check('两人互换位置。\n甲：迈步。').join()).toContain('试步');
+ expect(check('场1 内·舞厅·日\n两人迈步。\n场2 内·屋内·日\n她没迈步。').join()).toContain('试步');
+ expect(check('两人换位，相视一笑，试着跳了两步。')).toEqual([]);
+ expect(adaptationProblems('互换位置。','他们回家了。',plot)).toEqual([]);
+});
 
 it('末镜明确收纳去向时，不能取出后转交或只收起别的物件',()=>{
  const check=(s:string)=>adaptationProblems(s,'她把旧徽章擦亮，亲手收进外衣口袋。','她把旧徽章收进外衣口袋，以这动作结束全书。');

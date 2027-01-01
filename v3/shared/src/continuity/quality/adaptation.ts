@@ -1,5 +1,6 @@
 import {missingIds} from './facts';
 import {closingChecks} from './closing';
+import {decisionGuide} from './recheck';
 import {textProblems,numberOf} from './text';
 
 export const fidelityGuide='逐章对照谁向谁借出或借入、谁接收、抄录、转报或没有转报，保留否定及证据的版本顺序。不得拼接不同版本的处理步骤。保留车号等识别信息、求援行动及救援结果。分清实际时刻、表盘读数和独立时标，逐字核对日期。场头只用“场1 内·地点·日”这类格式，地点用中文，场号从1连续递增。';
@@ -109,9 +110,26 @@ function reverseSide(source:string,synopsis:string){
  const quote=/背面[^。！？\n“]{0,18}“([^”\n]{5,30})”/.exec(synopsis)?.[1];
  return quote&&source.includes(quote)?quote:undefined;
 }
+const danceStep=/试步|迈(?:了)?步|迈出|迈开|迈[左右]脚|踏步|挪步|舞步|踩(?:着|出|错)|跳(?:起|了|着|出|上)|走(?:了|出)?(?:一|两|几)步|起舞|试跳/;
+function stepEnding(source:string,plan:string){
+ return /试步(?:结束全[书剧]|收束|收尾)[。！\s]*$/.test(plan)&&
+   !/(?:不要|并未|没有|放弃|不能)[^。！\n]{0,12}试步/.test(plan)&&
+   performedStep(source.trim().slice(-400));
+}
+function performedStep(text:string){
+ return text.split('\n').some(line=>directions(line).some(stage=>stage.split(/[，。！？；]/).some(part=>{
+   const match=danceStep.exec(part);
+   return !!match&&!unrealized.test(part.slice(0,match.index))&&!/停下|停止|收住/.test(part);
+ })));
+}
 export function adaptationHints(source:string,synopsis=''){
  const hints=missingIds(source,synopsis).map(id=>'梗概编号'+id+'在切片未找到，保留身份待查，勿编造缺失数字');
  const end=finalAction(source,synopsis);
+ const choice=decisionGuide(synopsis);
+ if(choice)hints.push(choice);
+ if(stepEnding(source,synopsis))hints.push('末镜用具体脚步演出试步，不用换位或对白代替。');
+ if(/误以为|以为|误会/.test(synopsis))hints.push('先让人物说出或做出引发误会的事，再写回应。不要在开头提前说破用途或谜底。');
+ if(/介绍给/.test(synopsis))hints.push('交代介绍的对象在场，不要对着空气介绍人物。');
  const reverse=reverseSide(source,synopsis);
  if(reverse)hints.push('拍出翻面后发现的关键原文“'+reverse+'”，不能只讲正面。');
  if(/自己选/.test(synopsis))hints.push('还原原文的选择权归属。发言人让对方选时用“你”，不要把决定留给自己。');
@@ -152,6 +170,8 @@ function avoidedWord(script:string){
 
 export function adaptationProblems(script:string,source:string,synopsis=''){
  const issues=[...textProblems(script),...closingChecks(source,synopsis,script)];
+ if(stepEnding(source,synopsis)&&!performedStep(script.split(/^场[ \t]*\d+[ \t][^\n]*/m).at(-1)??''))
+   issues.push('梗概和原文均以试步收尾，请在末场实际演出脚下动作。');
  const opening=script.split(/(?:回到|到达|赶到|抵达).{0,8}(?:婚礼现场|宴会厅|礼堂)|(?:稍后|分钟后|小时后|正式开场)/,1)[0]!;
  if(/开场前/.test(synopsis.split(/[。！？]/)[0]!)&&/婚礼/.test(synopsis)&&
     /[：:]司仪(?:都|已经|已)开场了[，。！](?:快|赶紧|跟我|回去)/.test(opening))

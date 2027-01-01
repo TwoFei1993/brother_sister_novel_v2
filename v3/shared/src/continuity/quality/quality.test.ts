@@ -203,6 +203,11 @@ it('句首已经换人时不沿用段首人物性别，未换人仍提示',()=>{
 });
 
 const cast=[{name:'唐宁',state:'女，作者'},{name:'林青',state:'男，编辑'}];
+it('听完两人汇报后延续段首主语，汇报人不是后句的当然主语',()=>{
+  expect(reviewHints('唐宁赶到车站。听完陈江和林青的汇报后，他先让人去取票。','',cast).join()).toContain('指代');
+  expect(reviewHints('唐宁赶到车站。林青听完陈江和刘松的汇报后，他先让人去取票。','',cast)).toEqual([]);
+  expect(reviewHints('唐宁赶到车站。听完陈江和林青的汇报后，他先让她坐下。','',cast)).toEqual([]);
+});
 it('代词前出现另一位人物时不猜主语，仍检查同段后续明确的错指',()=>{
   for(const line of ['唐宁先看见林青的袖口。片刻后，他走进来。','唐宁回到店里，林青靠在门边，他手里是一本书。']){
     expect(reviewHints(line,'',cast)).toEqual([]);
