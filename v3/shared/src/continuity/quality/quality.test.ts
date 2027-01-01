@@ -126,3 +126,55 @@ it('句首已经换人时不沿用段首人物性别，未换人仍提示',()=>{
  expect(reviewHints('林青放下笔。唐宁接过稿子。看完后，她笑了。','',people)).toEqual([]);
  expect(reviewHints('林青放下笔。看完后，她笑了。','',people).join()).toContain('林青');
 });
+
+const cast=[{name:'唐宁',state:'女，作者'},{name:'林青',state:'男，编辑'}];
+it('代词前出现另一位人物时不猜主语，仍检查同段后续明确的错指',()=>{
+  for(const line of ['唐宁先看见林青的袖口。片刻后，他走进来。','唐宁回到店里，林青靠在门边，他手里是一本书。']){
+    expect(reviewHints(line,'',cast)).toEqual([]);
+  }
+  expect(reviewHints('唐宁推门，林青站在一旁，他抬头。唐宁拿起笔，他写下名字。','',cast).join()).toContain('指代');
+  expect(reviewHints('唐宁赶到。看完信，他离开了。','',cast).join()).toContain('唐宁');
+});
+it('同一句出现两方代词或已指明动作对象时，不强行把代词归给段首人物',()=>{
+  for(const line of ['唐宁碰掉了杯子。杯子落下时，他伸手替她接住。',
+    '林青低头。等他坐稳，她才开口。','唐宁想起他第一次练琴。老师让他先试试，他看了半天。']){
+    expect(reviewHints(line,'',cast)).toEqual([]);
+  }
+  expect(reviewHints('唐宁站在门口，他往前走了两步。','',cast).join()).toContain('指代');
+});
+it('按上下文识别亲属称谓，不把相反性别或相似字误作新指代对象',()=>{
+  expect(reviewHints('唐宁记起弟弟说的话。隔着窗户，他还在朝人挥手。','',cast)).toEqual([]);
+  expect(reviewHints('林青记起姐姐说的话。隔着窗户，她还在朝人挥手。','',cast)).toEqual([]);
+  for(const text of ['唐宁想起姐姐。片刻后，他收笔。','唐宁放下其他文件，他收笔。']){
+    expect(reviewHints(text,'',cast).join()).toContain('指代');
+  }
+});
+it('签名后直引已知姓名时核对字数，排除呼唤、无签名背景和较长对白',()=>{
+  const text='落款处签了名。\n林青看着那三个字。\n“唐宁。”';
+  expect(reviewHints(text,'',cast).join()).toContain('姓名字数');
+  for(const other of [text.replace('三个','两个'),text.replace('落款处签了名。',''),text.replace('唐宁。','唐宁，你来。'),text.replace('唐宁','陈先生')])
+    expect(reviewHints(other,'',cast)).toEqual([]);
+  expect(draftProblems(text)).toEqual([]);
+});
+it('同处姓名从两个字变成三个字只提示，需要明确姓名且中间未换物',()=>{
+  const text='姓名栏里写着两个字：唐宁。她摸过线头，盯着内侧那三个字。';
+  expect(reviewHints(text,'',cast).join()).toContain('姓名字数');
+  for(const other of [text.replace('三个','两个'),text.replace('姓名栏','公告栏'),text.replace('她摸过线头','她翻开另一本册子')])
+    expect(reviewHints(other,'',cast)).toEqual([]);
+});
+it('单人同侧肢体数量异常仅作提示，避免误判成双物件、多人动作和特殊设定',()=>{
+  const line='林青把两只左手都抬起来。';
+  expect(reviewHints(line,'',cast).join()).toContain('同侧');
+  expect(draftProblems(line)).toEqual([]);
+  for(const other of ['林青把两只左手套都抬起来。','林青和唐宁把两只左手抬起来。','林青把两只手都抬起来。','林青把两只左手模型放下。'])
+    expect(reviewHints(other,'',cast)).toEqual([]);
+  expect(reviewHints(line,'',cast,'林青天生有四只手。')).toEqual([]);
+});
+it('单张纸与多张表纸需要核对先后，出现新表或明确两联时不提示',()=>{
+  const line='柜台上只有半张申请。那两张表纸还在原处。';
+  const plan='她翻过半张申请。';
+  expect(reviewHints(line,plan,cast).join()).toContain('纸张数量');
+  for(const extra of ['她又取出一张新表。','两联已被拆开。','他拿出了另一张。']){
+    expect(reviewHints(line.replace('那两张',extra+'那两张'),plan,cast)).toEqual([]);
+  }
+});

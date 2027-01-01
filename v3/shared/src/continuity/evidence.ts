@@ -1,4 +1,5 @@
 import type {ReviewIssue as Issue} from '../message';
+import {hasNameCountError} from './quality/facts';
 
 export type LocationProof={
   current:boolean;
@@ -16,6 +17,13 @@ const crossChapter=/(?<!当)前[章文]|历史|上一?章|跨章|第[一二三�
 const contradiction=/矛盾|冲突|不一致|交接|归属|易主|时序|时间线|知情|泄露|章纲|设定(?!选项)/;
 const localDefect=/截断|残句|未闭合|未完成输出|混入|输出污染|机械重复|连续堆叠|循环|病句|错别字|多出结构助词|标点残缺/;
 
+// 不能仅凭模型声称“应为一张”改动原文。姓名和字数同句明示时可直接计数。
+function needsCountProof(issue:string,evidence:string){
+  if(/纸张数量|张数|(?:申请表?|表单|单据|纸片)的?数量|(?:应为|应是|应该是|只有|应改为)[半一二两三四五六七八九十\d]+张/.test(issue))return true;
+  if(!/(?:姓名|名字|签名|署名).{0,8}(?:字数|个字)|字数.{0,6}(?:姓名|名字|签名|署名)/.test(issue))return false;
+  return !hasNameCountError(evidence);
+}
+
 /** 线上用原文位置，离线回放只用已保存的命中记录。未知位置一律不作命中。 */
 export function evidenceDecision(item:Pick<Issue,'issue'|'evidence'|'prior'|'scope'>,proof:LocationProof,requirePair:boolean):
   'ok'|'missing-current'|'missing-pair'|'missing-prior'|'self'{
@@ -28,6 +36,7 @@ export function evidenceDecision(item:Pick<Issue,'issue'|'evidence'|'prior'|'sco
        /[，。；：](?:完全)?符合(?:固定|人物|本章)?设定[。！]?$/.test(evidence.trim())&&
        !crossChapter.test(issue)&&!/矛盾|冲突|不符|不一致|知情|时序|交接|归属|泄露秘密/.test(issue))return 'ok';
     if(!requirePair&&!scope)return 'ok';
+    if(needsCountProof(issue,evidence))return 'missing-pair';
     if(crossChapter.test(issue)||contradiction.test(issue)||(/不符/.test(issue)&&!localDefect.test(issue)))return 'missing-pair';
     if(scope==='single'||localDefect.test(issue))return 'ok';
     return 'missing-pair';

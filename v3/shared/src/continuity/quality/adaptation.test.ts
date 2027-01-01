@@ -8,6 +8,29 @@ const plan='她拒绝辞职。';
 const contract='周平在新表的借款人栏签字，孙宁在担保人栏背面签字。';
 const end='两人寄出合同。周平领回证件，去学校试上第一堂课，以孩子挥手收束全书。';
 const original=contract+'周平寄出合同，认领了证件。上课铃响了。';
+it.each([
+  '场1 外·邮筒旁·日\n场2 内·认领窗口·日',
+  '他指着邮筒。墙上挂着认领须知。',
+  '明天再寄出合同。过两天才去领回证件。',
+  '她想寄出合同，也想领回证件。',
+  '他尚未寄出合同，也未曾领回证件。',
+  '他们将会寄出合同并领回证件。',
+  '周平：能寄出合同、领回证件吗？',
+])('场头、地点和计划不能代替已发生的收尾：%s',script=>{
+  const two='寄出合同，领回证件，收束全书。';
+  expect(adaptationProblems(script,original,two).join()).toContain('收尾');
+  expect(adaptationProblems('结束。',script,end)).toEqual([]);
+});
+it('避免把否定无关事实的短语当成对后续行动的否定',()=>{
+  expect(adaptationProblems('他毫不犹豫地寄出合同。她没费力就领回证件。',original,end)).toEqual([]);
+  expect(adaptationProblems('他把信投进邮筒。她签字拿回证件。',original,end)).toEqual([]);
+  expect(adaptationProblems('寄出了吗？她寄出了合同。取到了吗？他领回证件。',original,end)).toEqual([]);
+});
+it('未发生的签字不能作为梗概分工，明确代签含动作修饰仍拦截',()=>{
+  const neg='周平不在借款人栏签字，孙宁在担保人栏签字。';
+  expect(adaptationHints(neg,neg).join()).not.toContain('分别签字');
+  expect(adaptationProblems('孙宁在新表的借款人栏签下了名字。',original,contract).join()).toContain('签字');
+});
 it('明确分工的两处签字不能合并给一个人，保留正确动作和不确定表述',()=>{
   expect(adaptationHints(original,contract).join()).toContain('借款人栏');
   for(const bad of ['孙宁最终在借款人栏、担保人栏背面签下名字。','孙宁在借款人栏签名。']){

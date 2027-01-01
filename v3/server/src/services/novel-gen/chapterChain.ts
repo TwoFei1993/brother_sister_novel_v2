@@ -146,10 +146,12 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
   const targetId = randomUUID();
   const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   const strictStandard=tw===4000 && flashWriter(st.prefs) && st.prefs.semanticReview &&
-    st.work.settings.writingPolicy?.strict && st.prefs.thinking===false && (st.prefs.maxTokens??8192)>=8192;
+    st.work.settings.writingPolicy?.strict;
+  // 思考开关及输出上限只影响分段令牌预算。自由指令仍按原来的条件整章生成。
   const checkpoint=strictStandard&&directive===OUTLINE_DIRECTIVE;
+  const single=strictStandard&&!checkpoint&&st.prefs.thinking===false&&(st.prefs.maxTokens??8192)>=8192;
   const firstWords=checkpoint?tw/2:SEGMENT_WORDS;
-  const parts = strictStandard&&!checkpoint?1:Math.max(1, Math.ceil(tw / firstWords));
+  const parts = single?1:Math.max(1, Math.ceil(tw / firstWords));
   const thinkingOn = st.prefs.thinking ?? !flashWriter(st.prefs);
   // 段预算 = 段目标字数直算（+600 旧 buffer 移除——「写满预算」型模型下 buffer 就是超写额度）
   const segmentBudget = calcOutputBudget(firstWords, thinkingOn, 1);

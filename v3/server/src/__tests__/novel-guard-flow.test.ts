@@ -5,7 +5,8 @@ import {join} from 'node:path';
 import {blankPolicy} from '@shared/manuscript/policy';
 import {OUTLINE_DIRECTIVE} from '@shared/hooks/generation-flow';
 import {WRITING_MODEL} from '@shared/llm/source';
-import {mkWork,seedWork} from './novel-fixture';
+import {PREFS,mkWork,seedWork} from './novel-fixture';
+import {inspectIssue} from '@shared/continuity/evidence';
 import {calls,chapterMsg,seedMessages,mockUpstream,runOrchestrate,readMessages} from './novel-fixture';
 
 const sample=(n:number)=>Array.from({length:n-1},(_,i)=>String.fromCharCode(0x4e00+i)).join('')+'。';
@@ -13,7 +14,40 @@ const partial=sample(1200).replace(/.{12}/gu,'$&\n\n').trim();
 const reply=(text:string,finish='stop')=>({sse:{text,finish}});
 const prompt=(i:number)=>JSON.stringify(calls[i]?.messages);
 
-it.each([1100,2200,3150,3940,4990,5000])('严格标准章按首段实际 %i 字核减末段预算，保留上下文与收束动作',async written=>{
+it.each(['pass','conflict','invented','single'])('纸张提示仅供复核，缺少依据保留原文 %s',async mode=>{
+  const chapterOutlines=[{index:1,title:'签收',plot:'她翻过半张申请。'}];
+  await seedWork(mkWork({chapterOutlines,writingPolicy:{...blankPolicy,strict:true}}));
+  const raw='柜台上只有半张申请。那两张表纸还在原处。'+sample(1890).replace(/.{16}/gu,'$&，');
+  const issues=mode==='pass'?[]:[{scope:mode==='conflict'?'conflict':'single',issue:'纸张数量错误，应为一张。',
+    prior:'',evidence:mode==='invented'?'这两张申请被烧掉了。':'那两张表纸还在原处。',fix:'改为一张'}];
+  mockUpstream([reply('# 第1章 签收\n'+raw),{json:JSON.stringify({plot:true,characters:true,continuity:!issues.length,instructions:true,issues})}]);
+  const result=await runOrchestrate({outline:true,prefs:{...PREFS,semanticReview:true}});
+  expect(prompt(1)).toContain('纸张数量');
+  expect(calls).toHaveLength(2);
+  expect((await readMessages())[0]!.content).toBe(raw);
+  if(mode==='pass')expect(result.failed).toBeUndefined();
+  else expect(result.failed).toBeTruthy();
+});
+
+it('姓名字数需要独立对照或完整原句可直接计数',()=>{
+  const item={scope:'single' as const,issue:'姓名字数写错',evidence:'她盯着那三个字。',fix:'核实字数'};
+  const prior='姓名栏写着两个字：林青。';
+  const body=prior+item.evidence;
+  expect(inspectIssue(item,body,[],[],true).reason).toContain('第二处');
+  expect(inspectIssue({...item,prior},body,[],[],true).anchored).toBeDefined();
+  const evidence='姓名栏写着三个字：林青。';
+  expect(inspectIssue({...item,evidence},evidence,[],[],true).anchored).toBeDefined();
+  expect(inspectIssue({...item,evidence:prior},prior,[],[],true).reason).toContain('第二处');
+});
+
+const checkpoints=[
+  ...[1100,2200,3150,3940,4990,5000].map(written=>({written,thinking:false,maxTokens:8192})),
+  {written:1100,thinking:true,maxTokens:8192},
+  {written:3940,thinking:true,maxTokens:4096},
+  {written:2200,thinking:undefined,maxTokens:8192},
+  {written:2200,thinking:false,maxTokens:3072},
+];
+it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、上限 $maxTokens，核减末段预算',async({written,thinking,maxTokens})=>{
   await writeFile(join(process.env.DATA_DIR!,'secrets.json'),JSON.stringify({
     claude:{apiKey:'mock-writer'},zhipu:{apiKey:'mock-review'}
   }));
@@ -36,14 +70,19 @@ it.each([1100,2200,3150,3940,4990,5000])('严格标准章按首段实际 %i 字�
     return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
   }));
   const result=await runOrchestrate({outline:true,directive:OUTLINE_DIRECTIVE,
-    prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking:false}});
+    prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking,maxTokens}});
   expect(wires[0]).toContain('本段写约 2000 字');
   expect(wires[0]).not.toContain('完整收束');
   expect(wires).toHaveLength(last?2:1);
   if(last){
     const budget=(wire:string)=> (JSON.parse(wire) as {max_tokens:number}).max_tokens;
-    expect(budget(wires[0]!)).toBeLessThan(8192);
-    expect(budget(wires[1]!)).toBeLessThanOrEqual(4400);
+    for(const wire of wires)expect(budget(wire)).toBeLessThanOrEqual(maxTokens);
+    if(thinking){
+      for(const wire of wires)expect(budget(wire)).toBe(maxTokens);
+    }else{
+      expect(budget(wires[0]!)).toBeLessThan(8192);
+      expect(budget(wires[1]!)).toBeLessThanOrEqual(4400);
+    }
     expect(wires[1]).toContain('补写约 '+(written<4000?4000-written:5000-written)+' 字');
     expect(wires[1]).toContain(first.slice(-20));
     expect(wires[1]).toContain('只从林宁视角叙述');

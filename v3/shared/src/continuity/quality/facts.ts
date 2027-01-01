@@ -88,6 +88,50 @@ export function outcomeHint(text:string,plot:string){
  }
 }
 
+/** 仅给复核者提供定位线索，指代、物件和特殊人物设定仍须结合语境确认。 */
+const nameLabels=(text:string)=>text.matchAll(/(?:姓名栏|姓名处|名字栏)[^。！？\n]{0,12}([一二两三四五六七八九十\d])个字[：:]\s*“?([\p{Script=Han}]{2,6})(?=[。”\n])/gu);
+
+export function hasNameCountError(text:string){
+ for(const match of nameLabels(text)){
+   if(numberOf(match[1]!)!==[...match[2]!].length)return true;
+ }
+ return false;
+}
+
+function countHints(text:string,plot:string,people:Person[],pinned:string){
+ const hints:string[]=[];
+ const names=new Set(people.map(p=>p.name));
+ const signature=/(?:落款|签名|签了名|签字|署名)[^。！？\n]{0,20}。\s*[^。！？\n]{0,16}(?:看着|盯着|望着|念出)(?:那|这)([一二两三四五六七八九十\d])个字。\s*“([\p{Script=Han}]{2,6})[。]?”/gu;
+ for(const m of text.matchAll(signature)){
+   if(names.has(m[2]!)&&numberOf(m[1]!)!==[...m[2]!].length){
+     hints.push('核实签名后的姓名字数，排除另有人说话或称呼：「'+m[0]+'」');
+     break;
+   }
+ }
+ for(const m of nameLabels(text)){
+   if(!names.has(m[2]!))continue;
+   const after=text.slice(m.index+m[0].length,m.index+m[0].length+240);
+   const ref=/(?:盯着|望着|看着|指着)[^，。！？\n]{0,10}(?:那|这)([一二两三四五六七八九十\d])个字/.exec(after);
+   if(!ref||numberOf(ref[1]!)===numberOf(m[1]!)||/另[一外]|换成|第二[张份本]|翻页|改名|改写|新表|新签名|[个两]字[：:]/.test(after.slice(0,ref.index)))continue;
+   hints.push('核对「'+m[0]+'」与「'+ref[0]+'」的姓名字数，先确认是否指向同一处。');
+   break;
+ }
+ const limb=/(?:^|[。！？\n])([\p{Script=Han}]{2,4}?)(?:把|将)(?:自己的)?[两二2]只[左右](?:手|脚)(?:都|一起|同时)?(?:抬|举|伸|放|收|挥|挪)[^，。！？\n]{0,8}/gu;
+ for(const m of text.matchAll(limb)){
+   if(!names.has(m[1]!))continue;
+   const state=people.find(p=>p.name===m[1])?.state;
+   if(/多臂|多手|[三四六八]只[手脚]|[三四六八]臂|义肢|机械臂|假手|假脚|分身/.test([state,pinned,plot].join(' ')))continue;
+   hints.push('请核对单人同侧手脚数量，排除特殊设定、道具或多人动作：「'+m[0].trim()+'」');
+   break;
+ }
+ if(/半张(?:纸|申请|表|单)|一张(?:纸片|申请表|单据)/.test(plot)){
+   const sheets=/(?:半张(?:申请|纸|表|单)|纸片)[^]{0,100}?(?:那|这)(?:两|二|2)张(?:表纸|申请|单据|纸片)/.exec(text);
+   if(sheets&&!/另[一外]|两联|拆开|分成|第二张|取出|拿出|递来|又一张|新表/.test(sheets[0]))
+     hints.push('核对纸张数量是否有交代，排除不同表单、另取一份或拆联：「'+sheets[0]+'」');
+ }
+ return hints;
+}
+
 export function reviewHints(text:string,plot:string,people:Person[],pinned='',knownNames=people.map(p=>p.name)){
  const hints:string[]=[];
  const outcome=outcomeHint(text,plot);
@@ -122,14 +166,23 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
    }
    if(!gender)continue;
    const wrong=gender==='女'?'他':'她';
+   const relative=wrong==='他'?/哥哥|弟弟|父亲|爸爸|丈夫|儿子|爷爷|外公/:/姐姐|妹妹|母亲|妈妈|妻子|女儿|奶奶|外婆/;
    const line=lines.find((s,i)=>{
      if(s.includes(name+'为什么')&&lines[i+1]?.includes(wrong+'的动机'))return true;
      if(!s.startsWith(name))return false;
      const narration=s.slice(name.length,80).split(/[：“”]/)[0]!;
-     const at=narration.indexOf('，'+wrong);
-     if(at<0)return false;
-     const following=narration.slice(0,at).split(/[。！？；]/).slice(1);
-     return !following.some(part=>knownNames.some(n=>n!==name&&part.trimStart().startsWith(n)));
+     for(let at=narration.indexOf('，'+wrong);at>=0;at=narration.indexOf('，'+wrong,at+2)){
+       const before=narration.slice(0,at);
+       const last=before.lastIndexOf(name);
+       const context=last<0?before:before.slice(last+name.length);
+       if(relative.test(context))continue;
+       const previous=(context.split(/[，。！？；]/).at(-1)??'').replaceAll('其他','');
+       const next=narration.slice(at+2).split(/[，。！？；]/)[0]!.replaceAll('其他','');
+       const expected=wrong==='他'?'她':'他';
+       if(previous.includes(wrong)||previous.includes(expected)||next.includes(expected))continue;
+       if(!knownNames.some(n=>n&&n!==name&&context.includes(n)))return true;
+     }
+     return false;
    });
    if(line)hints.push('核实'+name+'（'+gender+'）的指代，先排除其他主语：'+line.slice(0,90));
  }
@@ -141,7 +194,7 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
      hints.push('事故日'+event[1]+'，事故后第二天按加两日核算；确认「'+note[0]+'」是否同一事件，勿混算首日');
  }
  if(/结论撤销.{0,16}责任撤销/.test(text))hints.push('区分被撤销的原结论与新复核结论，检查归档措辞');
- return [...new Set(hints)].slice(0,8);
+ return [...new Set([...hints,...countHints(text,plot,people,pinned)])].slice(0,8);
 }
 
 /** 区分约定日期和实际进入该日的叙述。跨章同日叙事合理，只提示复核。 */
