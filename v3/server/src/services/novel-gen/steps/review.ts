@@ -1,4 +1,5 @@
 import {deadlineHints,reviewHints,revisionRisks} from '@shared/continuity/quality/facts';
+import {revisionChecks} from '@shared/continuity/quality/recheck';
 import {setTimeout as delay} from 'node:timers/promises';
 import {paragraphHistory,repeatParagraphs} from '@shared/continuity/draft';
 import {EvidenceError,verifiedIssues,unverifiedPrefix} from '@shared/continuity/verdict';
@@ -59,7 +60,7 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
   const cfg=st.work.settings;
   const people=cfg.writingPolicy?.people.filter(p=>p.from<=index)??[];
   const hints=!fixes&&cfg.writingPolicy?.strict?reviewHints(msg.content,plot??'',people,cfg.pinnedState,cfg.writingPolicy.people.map(p=>p.name)):undefined;
-  if(hints)hints.push(...deadlineHints(msg.content,index,cfg.chapterOutlines??[]));
+  if(hints)hints.push(...deadlineHints(msg.content,index,cfg.chapterOutlines??[]),...revisionChecks(msg,plot??''));
   const lastFailure=msg.swipes[msg.swipeId]?.review?.issues.find(v=>v.includes('模型复核未完成')&&v.includes('引文'));
   const recheckHint=!fixes&&lastFailure?'上次引文未核实，以下疑点只作定位线索，重新独立判断，不得照抄旧意见。只截取原文中连续、确切的短片段：'+lastFailure.slice(0,220):undefined;
   const range=chapterRange(target);
