@@ -91,7 +91,7 @@ export async function readSecretsFull(): Promise<SecretsFull | null> {
 /** 密钥脱敏：任何将要回传/落日志的文本先过这里，防 gemini query 密钥泄漏 */
 function redact(text: string, secrets: SecretsFull | null): string {
   let out = text;
-  for (const key of [secrets?.openai?.apiKey, secrets?.gemini?.apiKey, secrets?.claude?.apiKey, secrets?.zhipu?.apiKey]) {
+  for (const key of [secrets?.openai?.apiKey, secrets?.gemini?.apiKey, secrets?.claude?.apiKey, secrets?.claude?.fallbackApiKey, secrets?.zhipu?.apiKey]) {
     if (key) out = out.split(key).join('***');
   }
   return out;
@@ -113,7 +113,7 @@ export function translateUpstreamError(status: number, bodyText: string): LlmErr
   }
   if (status === 401 || status === 403) return new LlmError('LLM_AUTH', `密钥无效或无访问权限（上游 ${status}）`);
   if (status === 429) {
-    if (/已达到\s*Token Plan\s*用量上限|余额不足或无可用资源包|insufficient_quota/i.test(bodyText)) {
+    if (/已达到\s*Token Plan\s*用量上限|余额不足或无可用资源包|insufficient_quota|\(2056\)|"code"\s*:\s*"?2056\b/i.test(bodyText)) {
       return new LlmError('LLM_QUOTA', '上游套餐额度已用完或余额不足（429），请检查用量或切换模型', true);
     }
     return new LlmError('LLM_QUOTA', '上游额度不足或触发限流（429），请稍后再试');
@@ -185,13 +185,24 @@ async function* generateEvents(input: GenerateInput): AsyncGenerator<StreamEvent
   try {
     const converted = convert(input.source, input.messages, { ...input.params, model: input.model });
     const upstream = buildUpstreamRequest(input.source, converted, secrets, input.model, input.stream);
-    const res = await fetch(upstream.url, {
+    const spare = input.source === 'claude' && /^MiniMax-/i.test(input.model) &&
+      new URL(upstream.url).origin === 'https://api.minimaxi.com' && channel.fallbackApiKey?.trim();
+    const send = (headers:Record<string,string>) => fetch(upstream.url, {
       method: 'POST',
-      headers: upstream.headers,
+      headers,
+      ...(spare ? {redirect:'error' as const} : {}),
       body: JSON.stringify(upstream.body),
       signal: controller.signal,
     });
 
+    let res = await send(upstream.headers);
+    // 仅在首个响应明确拒绝且额度耗尽时切一次，临时限流和流中断均不换密钥。
+    if (res.status === 429 && spare && spare !== channel.apiKey) {
+      const error = translateUpstreamError(429,(await res.text()).slice(0,1000));
+      if (!error.quotaExhausted || controller.signal.aborted) throw error;
+      armIdle();
+      res = await send({...upstream.headers,'x-api-key':spare});
+    }
     if (!res.ok) {
       throw translateUpstreamError(res.status, (await res.text()).slice(0, 1000));
     }
@@ -234,9 +245,7 @@ async function* generateEvents(input: GenerateInput): AsyncGenerator<StreamEvent
         : timeoutKind === 'total'
           ? new LlmError('LLM_TIMEOUT', `上游生成总时长超过 ${Math.round(totalMs / 60000)} 分钟硬顶，已中止`)
           : toLlmError(e);
-    if (err.code === 'LLM_NET' || err.code === 'LLM_UPSTREAM') {
-      err.message = redact(err.message, secrets);
-    }
+    err.message = redact(err.message, secrets);
     if (emitted) {
       yield { kind: 'error', code: err.code, message: err.message };
     } else {

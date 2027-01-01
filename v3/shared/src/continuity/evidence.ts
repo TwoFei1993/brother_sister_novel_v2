@@ -150,7 +150,12 @@ export function inspectIssue(item:Issue,body:string,history:readonly string[],se
   const prior=item.prior;
   const earlier=prior?firstHit(history,prior,true):undefined;
   const independent=prior?locate(body,prior,current,true):undefined;
-  const setting=prior&&!earlier&&!independent?firstHit(settings,prior):undefined;
+  // 模型有时给整段章纲额外套引号。仅去一层外引号，内部仍须逐字连续命中。
+  const inner=prior?.trim().match(/^(?:“([^“”]+)”|"([^"]+)")$/u);
+  const core=inner?.[1]??inner?.[2];
+  const setting=prior&&!earlier&&!independent
+    ?firstHit(settings,prior)??(core&&(core.match(/[\p{L}\p{N}]/gu)?.length??0)>=10?firstHit(settings,core):undefined)
+    :undefined;
   const proof={current:true,inHistory:!!earlier,independent:!!independent,inSettings:!!setting};
   const anchored={...item,evidence:current.quote,prior:(earlier??independent??setting)?.quote};
   const decision=evidenceDecision({...anchored,prior:anchored.prior??prior},proof,requirePair);

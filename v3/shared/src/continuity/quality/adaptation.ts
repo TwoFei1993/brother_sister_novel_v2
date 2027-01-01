@@ -58,6 +58,14 @@ const closingVerbs:Readonly<Record<string,RegExp>>={
 const unrealized=/(?:没有|不曾|不肯|还没|没能|没|未|别|准备|试图|打算|想要|正要|不要|不敢|差点|不能|拒绝|忘了|不$)/;
 /** 只有原文末句逐字印证梗概指定的物件动作才核验。 */
 function finalAction(source:string,synopsis:string){
+ const stored=/把([\u4e00-\u9fff]{2,8})收进([\u4e00-\u9fff]{2,8})，以这(?:个|一)?动作(?:结束全书|收尾|收束)[。！\s]*$/.exec(synopsis);
+ if(stored){
+   const tail=source.trim().split(/[。！？\n]/).filter(Boolean).at(-1)??'';
+   const [,item,place]=stored;
+   if(tail.includes(item!)&&tail.endsWith('收进'+place)&&!unrealized.test(tail)){
+     return {cue:stored[0].split('，')[0]!,object:place!.slice(-2),item:item!.slice(-2),verb:/(?:收|放|装|揣|塞|藏)(?:了)?(?:回|进|入|到|在)/};
+   }
+ }
  const cue=/(?:最后一个动作是|最后一镜是|末镜为)([^，。！？\n]{1,50})[。！\s]*$/.exec(synopsis);
  if(!cue)return;
  const action=/((拉上|关上|锁上|扣上|合上|打开|放下|拿起|戴上|摘下)(?:[\u4e00-\u9fff]{1,8}的)?([\u4e00-\u9fff]{2,5}|门|窗|锁|帽|伞|书|灯))$/.exec(cue[1]!);
@@ -76,14 +84,16 @@ function visibleMark(source:string,synopsis:string){
  const pattern=new RegExp(mark[1]+'[^，。！？\\n]{0,14}'+mark[2]);
  if(pattern.test(source))return {name:mark[1]!+mark[2]!,pattern};
 }
-function showsAction(script:string,{object,verb}:NonNullable<ReturnType<typeof finalAction>>){
- const last=script.split(/^场\d+[ \t][^\n]*/m).at(-1)??'';
+function showsAction(script:string,{object,verb,item}:NonNullable<ReturnType<typeof finalAction>>){
+ const last=script.split(/^场[ \t]*\d+[ \t][^\n]*/m).at(-1)??'';
  return last.split('\n').some(line=>{
    return directions(line).some(s=>s.split(/[。！？；]/).some(sentence=>{
      if(!sentence.includes(object))return false;
      return sentence.split(/[，,]/).some((clause,i,parts)=>{
        const match=verb.exec(clause);
        if(!match||unrealized.test(clause.slice(0,match.index)))return false;
+       if(item)return clause.slice(match.index).includes(object)&&
+         (clause.includes(item)||(!/[把将]/.test(clause)&&parts.slice(Math.max(0,i-2),i).join('').includes(item)));
        if(clause.includes(object))return true;
        // “捏住拉链，往上一拉”沿用前一分句的受事，另有宾语则不能借用。
        return parts[i-1]?.includes(object)&&!/[把将]/.test(clause)&&

@@ -18,8 +18,14 @@ interface CheckInput {
   instructions:string;
 }
 
+export function bansChapterDialogue(rules:string):boolean {
+  // 章纲中的电影片段、局部场景及人物台词不构成整章禁令。
+  return rules.split(/[，。！？；\n]/u).some(clause =>
+    /^\s*(?:(?:要求|限制|写作要求|注意)[：:]\s*)?(?:(?:本章|整章|全章|全篇|全文|全程|这一章|这章|本章节|本章正文|正文)\s*(?:中|内|都|必须|要求|全程|一律|绝对|[：:])?\s*)?(?:无|没有|禁止|不能|不许|不得|不准|不要|不写|严禁)(?:有|出现|包含|使用|写|任何|一句|人物|直接|的)*(?:台词|对话|对白)\s*[！!。.；;]*$/u.test(clause));
+}
+
 function literalChecks(text:string, rules:string, issues:string[]) {
-  if (/(?:无|没有|禁止|不能|不许|不得|不准|不要|不写)(?:有|出现|包含|使用|写|任何|一句|人物|直接|的)*(?:台词|对话|对白)/.test(rules)) {
+  if (bansChapterDialogue(rules)) {
     const quote=text.match(/[“「『"][^”」』"\n]+[”」』"]|(?:说道|喊道|问道|答道|低声说)[：:][^\n]+|^[\p{L}]{1,5}[：:][^\n]+/mu);
     if(quote) issues.push('要求无对白，疑似台词「'+quote[0].slice(0,42)+'」');
   }

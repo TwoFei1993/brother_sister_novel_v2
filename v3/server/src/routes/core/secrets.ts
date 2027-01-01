@@ -95,8 +95,14 @@ let writes = Promise.resolve();
 function saveSecrets(changes: Secrets, replace = false): Promise<void> {
   const file = secretsFile();
   const pending = writes.then(async () => {
-    const previous = replace ? {} : await readJson<Secrets>(file);
-    await writeJsonAtomic(file, { ...previous, ...changes });
+    const previous = await readJson<Secrets>(file);
+    const next = { ...(replace ? {} : previous), ...changes };
+    // 备用密钥由服务端私有配置管理。重存同一主通道时保留，切换账户时清除。
+    const old = previous?.claude as (Secrets['claude'] & {fallbackApiKey?:string}) | undefined;
+    if(old?.fallbackApiKey && next.claude?.apiKey===old.apiKey && next.claude.baseUrl===old.baseUrl){
+      Object.assign(next.claude,{fallbackApiKey:old.fallbackApiKey});
+    }
+    await writeJsonAtomic(file, next);
   });
   writes = pending.catch(() => undefined);
   return pending;

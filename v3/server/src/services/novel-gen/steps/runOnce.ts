@@ -118,6 +118,7 @@ export async function runOnce(
       : '本段写约 '+opts.segment.words+' 字，只写前半程，最后的行动和结果留给下一段。按剧情安排场景，不要用连续短问短答拖延进展。在完整段落后停笔，不收尾。'
     : standardPacing)+
     '写对白时区分各自的立场、口中的猜测和实际真相。改口要有触发原因，条件与回答不能颠倒。回忆中的年龄用当年时间核算，保持说话人和物件归属清楚。'+
+    '人物移动时核对随身物件、有线设备的连接、谁能听见谁。已完成的递交、收纳、付款不要再做一遍。避免让角色明知故问或用旁白复述刚演过的含义。'+
     (strictPlan&&opts.segment?.parts===2&&plan?.plot
       ?opts.segment.part===1
         ?reserveEnding(plan.plot)+'本段达到 '+Math.round(opts.segment.words*1.1)+' 字前用完整句停笔。整章目标不是本段任务。'

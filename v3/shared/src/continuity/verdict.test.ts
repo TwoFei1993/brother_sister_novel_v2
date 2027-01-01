@@ -98,3 +98,10 @@ it('只从明确标注的本章章纲原话补回缺失对照，拒绝其他章�
  expect(()=>check(issue.replace('没有','已经'))).toThrow();
  expect(()=>check(issue+issue)).toThrow();
 });
+it('章纲对照可去一层外引号，拒绝改字和短句',()=>{
+ const line='她把收音机交给站在门边的老人。';
+ const conflict=(prior:string)=>check([item('章纲冲突',quote,prior,'conflict')],quote,[],[line]);
+ expect(conflict('“'+line+'”')[0]).toContain('对照：'+line);
+ expect(()=>conflict('“'+line.replace('老人','青年')+'”')).toThrow();
+ expect(()=>conflict('“门边的老人”')).toThrow();
+});

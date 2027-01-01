@@ -1,6 +1,14 @@
 import {expect,it} from 'vitest';
 import {adaptationHints,adaptationProblems} from './adaptation';
 
+it('末镜明确收纳去向时，不能取出后转交或只收起别的物件',()=>{
+ const check=(s:string)=>adaptationProblems(s,'她把旧徽章擦亮，亲手收进外衣口袋。','她把旧徽章收进外衣口袋，以这动作结束全书。');
+ for(const s of ['她从口袋取出徽章，递给同伴。','她拿着徽章，把手机放进口袋。','她没有把徽章收进口袋。','她：我把徽章收进口袋。']){
+   expect(check(s).join()).toContain('末镜');
+ }
+ expect(check('她将徽章擦亮，放进外衣口袋。')).toEqual([]);
+});
+
 it.each(['林岚看着拉链。','林岚没有拉上拉链。','拉链被她拉开。','林岚：快点（指着拉链）。','场9 内·拉链车间·日\n林岚：走。','林岚：“我来拉上拉链。”'])('末场只有物件或反向动作仍须复核 %s',s=>{
  expect(adaptationProblems(s,'林岚拉上背包的拉链。','末镜为林岚拉上背包的拉链。').join()).toContain('末镜');
 });

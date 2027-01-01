@@ -10,6 +10,7 @@ import type { LlmSource } from '../converters';
 /** secrets.json 单通道明文（gemini/claude 的 baseUrl 供中转站覆盖，默认官方地址） */
 export interface ChannelSecret {
   apiKey: string;
+  fallbackApiKey?: string;
   baseUrl?: string;
 }
 
