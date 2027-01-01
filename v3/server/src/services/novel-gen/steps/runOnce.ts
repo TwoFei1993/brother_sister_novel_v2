@@ -5,7 +5,7 @@ import {personStateLine} from '@shared/manuscript/graph/flow/select';
 import {chapterRhythm,standardPacing} from '@shared/manuscript/story/openings';
 import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
-import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
+import {chapterRange,DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 import {bodyLength} from '@shared/hooks/novel-review';
 import {instructions} from '@shared/manuscript/policy';
 import { cue, recall } from '@shared/continuity/checks';
@@ -119,10 +119,14 @@ export async function runOnce(
     : standardPacing)+
     '写对白时区分各自的立场、口中的猜测和实际真相。改口要有触发原因，条件与回答不能颠倒。回忆中的年龄用当年时间核算，保持说话人和物件归属清楚。'+
     '人物移动时核对随身物件、有线设备的连接、谁能听见谁。已完成的递交、收纳、付款不要再做一遍。避免让角色明知故问或用旁白复述刚演过的含义。'+
+    '人名逐字照设定，不能用同音字。确认每个人对谁承诺了什么、谁替谁做事。让职业习惯体现在动作上，别让当事人像旁观者一样谈论自己的职责。'+
+    '账目或约定按原文区分已经履行和仍未履行的部分，不擅加金额、日期、找零或额外约定。不要为了凑字数发明过去的交易。用眼前的选择和代价推动关系变化。'+
+    '章末留给下一章的动作必须还能继续，尚在使用的物品不能提前耗尽。'+
     (strictPlan&&opts.segment?.parts===2&&plan?.plot
       ?opts.segment.part===1
         ?reserveEnding(plan.plot)+'本段达到 '+Math.round(opts.segment.words*1.1)+' 字前用完整句停笔。整章目标不是本段任务。'
-        :'先核对上段结尾每个人、每件道具最后所在的位置，留出篇幅演完最后一幕，避免一句话带过。'+endingPace(partial??'',opts.segment.words)
+        :'先核对上段结尾每个人、每件道具最后所在的位置，留出篇幅演完最后一幕，避免一句话带过。'+
+          (bodyLength(partial??'')>=chapterRange(DEFAULT_TARGET_CHAPTER_WORDS).min?'已达合格下限，补写字数仅是上限。若只差一个动作或一句回答，只完成它就停笔，不回头补写往事。':'')+endingPace(partial??'',opts.segment.words)
       :'');
   if(strictPlan && plan){
     const last=fitted.messages.at(-1);

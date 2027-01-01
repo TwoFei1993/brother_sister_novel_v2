@@ -54,7 +54,7 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
     const numbered=quote?.match(/^第\d+章 (.+)$/)?.[1];
     const sources=quote&&numbered&&numbered.replace(/\s/g,'').length>=4&&future.split('\n').some(line=>line.startsWith(quote))
       ?[...settings,quote]:settings;
-    const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,sources,strict&&!v.continuity);
+    const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,sources,strict&&!v.continuity,future);
     if(!anchored){
       failure||='模型'+reason+'，保留原稿：'+item.issue.slice(0,120);
       continue;

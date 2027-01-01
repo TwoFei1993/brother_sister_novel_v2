@@ -8,6 +8,20 @@ const pass={plot:true,characters:true,continuity:true,instructions:true,issues:[
 const run=()=>runOrchestrate({prefs:{...PREFS,semanticReview:true}});
 const seed=()=>seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
 
+it('严格审核耗尽预算但尚无正文时，只重试审核',async()=>{
+ await seed();
+ mockUpstream([ans,{json:'',finish:'length'},{json:JSON.stringify(pass)}]);
+ expect((await run()).done).toBe(1);
+ expect(calls).toHaveLength(3);
+ expect((await readMessages())[0]!.swipes).toHaveLength(1);
+});
+it('空白截断后遇到过载不再叠加重试',async()=>{
+ await seed();
+ mockUpstream([ans,{json:'',finish:'length'},{status:529}]);
+ expect((await run()).done).toBe(0);
+ expect(calls).toHaveLength(3);
+});
+
 it('复核遇到一次 529 可恢复，不重复生成正文',async()=>{
  await seed();
  mockUpstream([ans,{status:529},{json:JSON.stringify(pass)}]);

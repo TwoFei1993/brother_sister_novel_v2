@@ -139,3 +139,39 @@ it.each(['要是试工一天，不给钱。我就不干。','听说试工一天�
 it.each(['试工不给钱。','试工一天， 不给钱！','干活，不给钱。'])('仍能识别无薪断言：%s',line=>{
  expect(adaptationProblems('甲：'+line+'\n乙：一天八十。',source).join()).toContain('疑问');
 });
+
+it('收纳动作允许原文同义表达和尾声，台词和否定不算完成',()=>{
+ const plot='她把借条收进外衣口袋，以这个动作收尾。';
+ const source='她没回头，只把旧纸塞进外衣口袋，隔着衣服按了按。\n“走吧。”';
+ const check=(s:string)=>adaptationProblems(s,source,plot);
+ expect(check('她把借条放进口袋。')).toEqual([]);
+ expect(check('她将纸揣入口袋。')).toEqual([]);
+ expect(check('她：我要把借条收进口袋。').join()).toContain('末镜');
+ expect(check('她没把纸揣入口袋。').join()).toContain('末镜');
+ expect(adaptationProblems('她离开。','她没把借条收进外衣口袋。',plot)).toEqual([]);
+});
+
+it('梗概和切片同时印证的背面文字必须保留',()=>{
+ const plot='卡片背面是他写的“周五去看海”。';
+ expect(adaptationProblems('她看了看正面。',plot,plot).join()).toContain('周五去看海');
+ expect(adaptationProblems('特写：背面写着“周五，去看海”。',plot,plot)).toEqual([]);
+ expect(adaptationProblems('她看了看正面。','她只看到了正面。',plot)).toEqual([]);
+});
+it('婚礼前催促回场不能宣称司仪已经开场，区分转场与条件句',()=>{
+ const plot='婚礼开场前，新郎离开现场。';
+ const say='哥哥：司仪已经开场了，快回去。';
+ expect(adaptationProblems(say,'',plot).join()).toContain('开场前');
+ expect(adaptationProblems('十分钟后。'+say,'',plot)).toEqual([]);
+ expect(adaptationProblems('哥哥：要是司仪已经开场了，快回去。','',plot)).toEqual([]);
+});
+it('区分室内动作混入外景与从窗外观察',()=>{
+ const head='场1 外·街口·日\n';
+ expect(adaptationProblems(head+'他穿过街道。店里，她打开抽屉。','').join()).toContain('室内');
+ expect(adaptationProblems(head+'透过玻璃看见店里，她打开抽屉。','')).toEqual([]);
+});
+it('替人求职的冲突需原文与梗概共同印证',()=>{
+ const plot='他替姐姐报名参加招聘。';
+ expect(adaptationProblems('两人和好。',plot,plot).join()).toContain('报名');
+ expect(adaptationProblems('姐姐：谁让你替我报了名？',plot,plot)).toEqual([]);
+ expect(adaptationProblems('两人和好。','他报名参加马拉松。',plot)).toEqual([]);
+});

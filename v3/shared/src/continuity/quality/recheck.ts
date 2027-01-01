@@ -1,9 +1,38 @@
 import type {Message,MessageVersion} from '../../message';
 import {numberOf} from './text';
 
+/** 作者指定的收尾原句已是正文最后一句，交给整章审核，不额外续一段。 */
+export function reachedQuotedEnding(body:string,plot:string){
+  const end=/(?:章末|结尾|最后一句|最后一幕)[^。！？\n]{0,80}?[“「]([^“”「」\n]{6,80})[”」][。！\s]*$/u.exec(plot);
+  if(!end||/不(?:要|能|得|可)|禁止|避免|留给下章/.test(end[0].split(/[“「]/)[0]!))return false;
+  const core=end[1]!.replace(/[。！？]$/u,'');
+  const last=body.trimEnd().match(/[“「]([^“”「」\n]+)[”」][。！]?$/u);
+  return last?.[1]?.replace(/[。！？]$/u,'')===core;
+}
+
 /** 只定位场景中需要补足的过渡，不把推测作为改稿指令。 */
-export function sceneChecks(text:string,plot:string,future:string){
+export function sceneChecks(text:string,plot:string,future:string,people:readonly {name:string;state:string}[]=[]){
   const hints:string[]=[];
+  for(const {name,state} of people){
+    const role=state.match(/司仪|主持人|裁判|领队|司机|主厨|店长|导演|班主任/)?.[0];
+    if(!role||!name||!text.includes(name))continue;
+    const mentions=text.split(/[。！？\n]/).filter(s=>s.includes(role)&&/那边|已经开场|的新娘|的新郎|另一个/.test(s));
+    if(mentions.length)hints.push('核对'+name+'本人担任'+role+'时是否错把本人当成第三者或错配关系。对照前后对白，排除自称、临时离场、比喻、不同任职者和玩笑。'+
+      mentions.slice(0,4).map(s=>'「'+s.slice(0,85)+'」').join(''));
+    if(hints.length>=3)break;
+  }
+  if(/没有起身|始终坐着|仍坐在/.test(text)&&/回身又坐|重新落座|又坐下/.test(text))
+    hints.push('逐人核对离席、走到门口、重新落座的顺序。若中间未离席，不能通过再次落座来修正前文；排除不同人物和正常转场。');
+  if(/借给|借款|本金|还清/.test(plot)&&/还完|转回|零钱|还钱|汇款/.test(text))
+    hints.push('分别核对原借款、还款和多退少补的付款人、收款人，分清回忆与现时。不能仅凭“借我”一类歧义断定方向。');
+  if(/(?:时钟|钟表|墙上的钟|手表|看表|现在是)/.test(text)&&/点(?:钟)?前.{0,12}(?:进来|进门|到达|赶到|抵达)/.test(text))
+    hints.push('区分当前读数与回述的到达时间。稍后看钟不否定先前已到，只有两条证据明确指向同一时刻且互斥才算冲突。');
+  const next=future.trim().split('\n')[0]??'';
+  if(/(?:一边吃|边吃边|接着吃|继续吃|正在吃|吃到一半)/.test(next)&&/空碗|吃光|吃完|吃干净|碗底朝天|最后一口/.test(text))
+    hints.push('核对下章开头仍在进食的人与本章末食物余量。区分旁人的空碗、条件句、另添的一份和已经吃完的事实。');
+  if([...plot.matchAll(/(开场|开幕|开赛|开庭|开业|出发|登机|发车)(?:之)?前/g)].some(m=>
+     new RegExp('(?:已经|早就|刚刚|刚)(?:正式)?'+m[1]).test(text)))
+    hints.push('核对章纲事件发生前后的时间边界，排除后续正常推进、不同场次和假设。');
   const missing=/(?:你|他|她|我)把[\u4e00-\u9fff]{0,4}(?:机|箱|包|车|钥匙|衣服|书|信|照片|手机|工具|票)呢[？?]/.exec(text);
   if(missing&&!/放|交|拿|藏|给|换|当|卖|送|还|搬|扔|买|开|关|拆|修/.test(missing[0]))
     hints.push('核对把字句「'+missing[0]+'」是否缺少动作，排除刻意省略。');

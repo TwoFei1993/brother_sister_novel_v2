@@ -1,6 +1,31 @@
 import {expect,it} from 'vitest';
 import type {MessageVersion} from '../../message';
-import {groupCheck,revisionChecks,sceneChecks} from './recheck';
+import {groupCheck,revisionChecks,sceneChecks,reachedQuotedEnding} from './recheck';
+
+it('明确指定的末句已经出现时才允许提前送审',()=>{
+ const line='“钥匙就在阁楼上。”';
+ const plot='章末她打开信，信上写着“钥匙就在阁楼上”。';
+ expect(reachedQuotedEnding(line,plot)).toBe(true);
+ expect(reachedQuotedEnding(line+'她转身。',plot)).toBe(false);
+ expect(reachedQuotedEnding(line,'中段她说'+line)).toBe(false);
+ expect(reachedQuotedEnding(line,'章末不要写出'+line)).toBe(false);
+});
+
+it('从当前人物状态定位身份疑点，连带检查修订后的重复落座',()=>{
+ const s='郑明没有起身。他说：“主持人那边还等着。”郑明回身又坐下。';
+ const hints=sceneChecks(s,'','',[{name:'郑明',state:'主持人'}]).join();
+ expect(hints).toContain('郑明本人担任主持人');
+ expect(hints).toContain('重新落座');
+ expect(sceneChecks(s,'','').join()).not.toContain('主持人');
+});
+
+it('同批提醒时间边界和下章进食前提，不跨事件或跨多章推定',()=>{
+ const text='比赛已经开赛。她把空碗放回桌边。';
+ const hints=sceneChecks(text,'开赛前来找队友','第2章 她一边吃饭一边翻报纸。');
+ expect(hints.join()).toContain('时间边界');
+ expect(hints.join()).toContain('进食');
+ expect(sceneChecks(text,'开庭前来找队友','第2章 她出门。\n第3章 她一边吃饭一边翻报纸。')).toEqual([]);
+});
 
 it('把字句缺动作或量词错配只提示语病，不影响正常口语和设备名',()=>{
  const check=(s:string)=>sceneChecks(s,'','').join('');
@@ -84,4 +109,8 @@ it('不跨重写、手改、断链、重复编号或循环',()=>{
 it('忽略错误包装及未核实建议，重复证据只查一次',()=>{
   expect(check(body,plot,version('2','1',pair,pair,'模型复核未完成，'+reveal,
     '修订稿未通过复审，当前保留原文。'+reveal,'缺少引文，仅供人工核对：'+reveal))).toHaveLength(1);
+});
+
+it('看钟时间和此前抵达时间分开核对',()=>{
+ expect(sceneChecks('墙上的钟已过九点。他说：“我九点前就进来了。”','','').join()).toContain('稍后看钟');
 });

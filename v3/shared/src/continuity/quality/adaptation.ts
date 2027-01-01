@@ -56,14 +56,17 @@ const closingVerbs:Readonly<Record<string,RegExp>>={
  摘下:/摘(?:了)?下|摘掉|取下|脱下|摘下来|摘去/,
 };
 const unrealized=/(?:没有|不曾|不肯|还没|没能|没|未|别|准备|试图|打算|想要|正要|不要|不敢|差点|不能|拒绝|忘了|不$)/;
-/** 只有原文末句逐字印证梗概指定的物件动作才核验。 */
+/** 收纳动作在结尾核实物件和去向，其他动作仍要求末句印证。 */
 function finalAction(source:string,synopsis:string){
  const stored=/把([\u4e00-\u9fff]{2,8})收进([\u4e00-\u9fff]{2,8})，以这(?:个|一)?动作(?:结束全书|收尾|收束)[。！\s]*$/.exec(synopsis);
  if(stored){
-   const tail=source.trim().split(/[。！？\n]/).filter(Boolean).at(-1)??'';
+   const tail=source.trim().slice(-240);
    const [,item,place]=stored;
-   if(tail.includes(item!)&&tail.endsWith('收进'+place)&&!unrealized.test(tail)){
-     return {cue:stored[0].split('，')[0]!,object:place!.slice(-2),item:item!.slice(-2),verb:/(?:收|放|装|揣|塞|藏)(?:了)?(?:回|进|入|到|在)/};
+   const verb=/(?:收|放|装|揣|塞|藏)(?:了)?(?:回|进|入|到|在)/;
+   const aliases=[item!.slice(-2)];
+   if(/欠条|借条|字条|纸条/.test(item!))aliases.push('纸');
+   if(showsAction(tail,{object:place!,verb,aliases})){
+     return {cue:stored[0].split('，')[0]!,object:place!.slice(-2),aliases,verb};
    }
  }
  const cue=/(?:最后一个动作是|最后一镜是|末镜为)([^，。！？\n]{1,50})[。！\s]*$/.exec(synopsis);
@@ -84,7 +87,7 @@ function visibleMark(source:string,synopsis:string){
  const pattern=new RegExp(mark[1]+'[^，。！？\\n]{0,14}'+mark[2]);
  if(pattern.test(source))return {name:mark[1]!+mark[2]!,pattern};
 }
-function showsAction(script:string,{object,verb,item}:NonNullable<ReturnType<typeof finalAction>>){
+function showsAction(script:string,{object,verb,aliases}:{object:string;verb:RegExp;aliases?:string[]}){
  const last=script.split(/^场[ \t]*\d+[ \t][^\n]*/m).at(-1)??'';
  return last.split('\n').some(line=>{
    return directions(line).some(s=>s.split(/[。！？；]/).some(sentence=>{
@@ -92,8 +95,8 @@ function showsAction(script:string,{object,verb,item}:NonNullable<ReturnType<typ
      return sentence.split(/[，,]/).some((clause,i,parts)=>{
        const match=verb.exec(clause);
        if(!match||unrealized.test(clause.slice(0,match.index)))return false;
-       if(item)return clause.slice(match.index).includes(object)&&
-         (clause.includes(item)||(!/[把将]/.test(clause)&&parts.slice(Math.max(0,i-2),i).join('').includes(item)));
+       if(aliases)return clause.slice(match.index).includes(object)&&aliases.some(item=>
+         clause.includes(item)||(!/[把将]/.test(clause)&&parts.slice(Math.max(0,i-2),i).join('').includes(item)));
        if(clause.includes(object))return true;
        // “捏住拉链，往上一拉”沿用前一分句的受事，另有宾语则不能借用。
        return parts[i-1]?.includes(object)&&!/[把将]/.test(clause)&&
@@ -102,9 +105,20 @@ function showsAction(script:string,{object,verb,item}:NonNullable<ReturnType<typ
    }));
  });
 }
+function reverseSide(source:string,synopsis:string){
+ const quote=/背面[^。！？\n“]{0,18}“([^”\n]{5,30})”/.exec(synopsis)?.[1];
+ return quote&&source.includes(quote)?quote:undefined;
+}
 export function adaptationHints(source:string,synopsis=''){
  const hints=missingIds(source,synopsis).map(id=>'梗概编号'+id+'在切片未找到，保留身份待查，勿编造缺失数字');
  const end=finalAction(source,synopsis);
+ const reverse=reverseSide(source,synopsis);
+ if(reverse)hints.push('拍出翻面后发现的关键原文“'+reverse+'”，不能只讲正面。');
+ if(/自己选/.test(synopsis))hints.push('还原原文的选择权归属。发言人让对方选时用“你”，不要把决定留给自己。');
+ if(/开场前/.test(synopsis))hints.push('区分正式开场前和已经开始，不能提前开场。');
+ if(/报名|应聘/.test(synopsis))hints.push('保留谁替谁报名、是否征得同意及其后果，不能只写和解。');
+ if(/过街|街对面|街对过/.test(synopsis))hints.push('店内与街对面的动作分别写在对应场头下，过街前后拆场。');
+ if(/吃|交给/.test(synopsis))hints.push('先上菜后吃、先交付后使用，明确表现原文写出的动作。');
  const mark=visibleMark(source,synopsis);
  if(mark)hints.push('用可见动作拍出新增的「'+mark.name+'」，让观众看清是谁做的。');
  if(end)hints.unshift('末镜明确演出「'+end.cue+'」，用动作收住，不用口头吩咐代替。');
@@ -138,6 +152,23 @@ function avoidedWord(script:string){
 
 export function adaptationProblems(script:string,source:string,synopsis=''){
  const issues=[...textProblems(script),...closingChecks(source,synopsis,script)];
+ const opening=script.split(/(?:回到|到达|赶到|抵达).{0,8}(?:婚礼现场|宴会厅|礼堂)|(?:稍后|分钟后|小时后|正式开场)/,1)[0]!;
+ if(/开场前/.test(synopsis.split(/[。！？]/)[0]!)&&/婚礼/.test(synopsis)&&
+    /[：:]司仪(?:都|已经|已)开场了[，。！](?:快|赶紧|跟我|回去)/.test(opening))
+   issues.push('开篇应在开场前，核对司仪是否仍在现场，勿提前宣告已经开场。');
+ if(/替[^。！？\n]{1,12}报名/.test(synopsis)&&/报名/.test(source)&&/招聘|应聘/.test(source)&&
+    !/报名|报了|应聘|招聘|投简历|报上名|找工作|面试/.test(script))
+   issues.push('缺少替人报名的求职冲突，请交代谁做了决定、对方为何生气。');
+ for(const scene of script.split(/^场[ \t]*\d+[ \t]+/m)){
+   const [heading,...lines]=scene.split('\n');
+   if(!heading?.startsWith('外·'))continue;
+   if(lines.some(line=>/^(?:[^：:。]*。)*\s*(?:面馆|店|餐馆|屋|房间|餐厅)里[，,]/.test(line)&&
+      !/透过|望向|看见|玻璃|切至|切回|画外|回忆/.test(line)))
+     issues.push('外景场头下混入室内动作，请拆场或交代可见视角。');
+ }
+ const reverse=reverseSide(source,synopsis);
+ if(reverse&&!script.replace(/[，。、“”\s]/g,'').includes(reverse.replace(/[，。、“”\s]/g,'')))
+   issues.push('缺少背面揭示的关键原文“'+reverse+'”。');
  const mark=visibleMark(source,synopsis);
  if(mark&&script.includes(mark.name)&&!script.split('\n').some(line=>directions(line).some(s=>mark.pattern.test(s))))
    issues.push('对白提到「'+mark.name+'」，请用动作交代梗概指定的标记如何出现。');

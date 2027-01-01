@@ -249,3 +249,10 @@ it('压缩留出复审余量，仅使用建议段落，不为余量再删大型�
  expect(trimRevision(body,raw,7,13,2)).toBe('开头。\n\n保留这段。\n结尾。');
  expect(trimRevision(body,'{"remove":[2,4]}',7,13,2)).toContain('保留这段。');
 });
+
+it('持物的另一手不是第三人，仍保留有姓名的归属冲突',()=>{
+ for(const hand of ['另一手','另一只手','一只手','一手','双手']){
+  expect(audit([row(1,hand+'拿着对讲机。林川握着对讲机。')])).toEqual([]);
+ }
+ expect(audit([row(1,'沈青拿着对讲机。林川握着对讲机。')]).some(i=>i.kind==='物品归属')).toBe(true);
+});

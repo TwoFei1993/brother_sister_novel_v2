@@ -2,6 +2,16 @@ import {it,expect} from 'vitest';
 import {verifiedIssues} from './verdict';
 
 const quote='林宁把铜锁交给小禾';
+it('跨章冲突明确指向下一章时，只认实际提供的后续章纲，不替代历史',()=>{
+ const prior='林宁把铜锁放在柜台';
+ const inspect=(issue:string,future:string)=>verifiedIssues(JSON.stringify({plot:true,characters:true,continuity:false,
+   instructions:true,issues:[{issue,evidence:quote,prior,scope:'conflict',fix:'核对'}]}),quote,[],true,false,[prior],'',future);
+ const next='第2章 '+prior+'。';
+ expect(inspect('下一章仍要持有锁，跨章矛盾',next)).toHaveLength(1);
+ expect(()=>inspect('下一章跨章矛盾','')).toThrow();
+ expect(()=>inspect('上一章与下一章跨章矛盾',next)).toThrow();
+ expect(()=>inspect('跨章矛盾',next)).toThrow();
+});
 const item=(issue:string,evidence=quote,prior='',scope?:string)=>({issue,evidence,prior,scope,fix:'核对'});
 const check=(items:ReturnType<typeof item>[],body=quote,history:string[]=[],settings:string[]=[])=>verifiedIssues(
  JSON.stringify({plot:true,characters:true,continuity:false,instructions:true,issues:items}),body,history,true,false,settings);

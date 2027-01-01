@@ -6,6 +6,7 @@ export type LocationProof={
   inHistory:boolean;
   inSettings:boolean;
   independent:boolean;
+  inFuturePlan?:boolean;
 };
 const compact=(s:string)=>s.replace(/\s/g,'');
 const punctuation:Record<string,string>={'“':'"','”':'"','「':'"','」':'"','『':'"','』':'"','‘':"'",'’':"'",'，':',','：':':','！':'!','？':'?','；':';','（':'(','）':')'};
@@ -48,7 +49,10 @@ export function evidenceDecision(item:Pick<Issue,'issue'|'evidence'|'prior'|'sco
     if(/矛盾|冲突|不一致/.test(issue))return 'self';
     return proof.inHistory||(!crossChapter.test(issue)&&proof.independent)?'ok':'self';
   }
-  if(/(?<!当)前章|上一?章|跨章/.test(issue)&&!proof.inHistory)return 'missing-prior';
+  if(!proof.inHistory&&/(?<!当)前章|上一?章|跨章/.test(issue)){
+    if(!proof.inFuturePlan||scope!=='conflict'||!/(?:下一?章|后续章|后章)/.test(issue)||
+       /(?<!当)前章|上一?章|前文|历史/.test(issue))return 'missing-prior';
+  }
   return proof.inHistory||proof.inSettings||proof.independent?'ok':'missing-prior';
 }
 
@@ -144,7 +148,7 @@ function firstHit(sources:readonly string[],phrase:string,allowLayout=false){
   return unique;
 }
 
-export function inspectIssue(item:Issue,body:string,history:readonly string[],settings:readonly string[],requirePair:boolean){
+export function inspectIssue(item:Issue,body:string,history:readonly string[],settings:readonly string[],requirePair:boolean,future=''){
   const current=locate(body,item.evidence,undefined,true)??recoverEnding(body,item);
   if(!current)return {reason:'本章引文无法唯一核实，请检查改写、数字或拼接'};
   const prior=item.prior;
@@ -156,7 +160,9 @@ export function inspectIssue(item:Issue,body:string,history:readonly string[],se
   const setting=prior&&!earlier&&!independent
     ?firstHit(settings,prior)??(core&&(core.match(/[\p{L}\p{N}]/gu)?.length??0)>=10?firstHit(settings,core):undefined)
     :undefined;
-  const proof={current:true,inHistory:!!earlier,independent:!!independent,inSettings:!!setting};
+  const inFuturePlan=!!setting&&future.split('\n').some(line=>line.startsWith('第')&&
+    (line.startsWith(setting.quote)||line.replace(/^第\d+章 /,'').includes(setting.quote)));
+  const proof={current:true,inHistory:!!earlier,independent:!!independent,inSettings:!!setting,inFuturePlan};
   const anchored={...item,evidence:current.quote,prior:(earlier??independent??setting)?.quote};
   const decision=evidenceDecision({...anchored,prior:anchored.prior??prior},proof,requirePair);
   if(decision==='ok')return {anchored};

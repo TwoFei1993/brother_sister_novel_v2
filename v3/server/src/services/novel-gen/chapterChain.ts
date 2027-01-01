@@ -17,6 +17,7 @@ import { randomUUID } from 'node:crypto';
 
 import { aiVersion, nextAiVersionName, type Message } from '@shared/message';
 import { bodyLength } from '@shared/hooks/novel-review';
+import { reachedQuotedEnding } from '@shared/continuity/quality/recheck';
 import { runOnce } from './steps/runOnce';
 export { runOnce };
 import { parseChapterTitle } from '@shared/engine/prompt/postprocess';
@@ -188,6 +189,10 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
       if (st.isCancelled()) return { msg, cancelled: true };
       // 首段明确要求不收尾。提前达到字数时转入最后一段，给末段保留收束机会。
       const written=bodyLength(msg.content);
+      if(checkpoint && written>=chapterRange(tw).min && !looksTruncated(st.finish,msg.content,tw)){
+        const plan=st.work.settings.chapterOutlines?.find(p=>p.index===msg?.chapter?.index);
+        if(plan&&reachedQuotedEnding(msg.content,plan.plot))break;
+      }
       if (written >= tw * WORD_GOAL_RATIO) part=parts;
       const available = chapterRange(tw).max - written;
       if (available <= 0) break;
