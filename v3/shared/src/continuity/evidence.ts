@@ -23,6 +23,10 @@ export function evidenceDecision(item:Pick<Issue,'issue'|'evidence'|'prior'|'sco
   if(!proof.current||!valid(evidence))return 'missing-current';
   if(!prior){
     if(scope==='conflict'||scope==='repeat')return 'missing-pair';
+    // 只识别原句中明确的写作自评。人物泄密、对照设定及跨章冲突仍需第二处证据。
+    if(scope==='single'&&/(?:作者|编辑)(?:式)?(?:设定|写作)?(?:备注|说明|批注|自评)/.test(issue)&&
+       /[，。；：](?:完全)?符合(?:固定|人物|本章)?设定[。！]?$/.test(evidence.trim())&&
+       !crossChapter.test(issue)&&!/矛盾|冲突|不符|不一致|知情|时序|交接|归属|泄露秘密/.test(issue))return 'ok';
     if(!requirePair&&!scope)return 'ok';
     if(crossChapter.test(issue)||contradiction.test(issue)||(/不符/.test(issue)&&!localDefect.test(issue)))return 'missing-pair';
     if(scope==='single'||localDefect.test(issue))return 'ok';

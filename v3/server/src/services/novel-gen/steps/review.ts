@@ -47,9 +47,9 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
     ? '重写压缩，删除次要段落和反复描写，至少删掉'+(count-Math.round(target*0.88))+'字，以精简为主，优先合并反复查证和重复说明。'
     : count<chapterRange(target).min?'扩写动作和对话，增加约'+(target-count)+'字。':'控制全文在目标附近，不要增加支线和反复解释。';
   const context=st.reviewContext;
-  const future=!fixes && plot && st.work.settings.writingPolicy?.strict?
+  const future=plot && st.work.settings.writingPolicy?.strict?
     st.work.settings.chapterOutlines?.filter(c=>c.index>index).sort((a,b)=>a.index-b.index)
-      .map(c=>'第'+c.index+'章 '+c.plot).join('\n').slice(0,4000):undefined;
+      .map(c=>'第'+c.index+'章 '+c.plot).join('\n').slice(0,fixes?1200:4000):undefined;
   const patch=fixes && st.work.settings.writingPolicy?.strict && flashWriter(st.prefs) &&
     count>=chapterRange(target).min && count<=chapterRange(target).max && msg.content.split('\n').length>5 &&
     !fixes.some(e=>/触及输出|需重写|正文重复/.test(e));
@@ -79,7 +79,9 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
   for await(const ev of reviewEvents(st,{
     source, model, stream:false,
     params:{temperature:fixes?0.35:0.18,max_tokens:writingBudget({...st.prefs,source,model},budget)},
-    messages:[{role:'system',content:trim?(combined?trimAndEditPrompt:trimPrompt):patch?revisionPrompt:fixes?revise:evidenceRules+judge},{role:'user',content:JSON.stringify(payload)}],
+    messages:[{role:'system',content:(trim?(combined?trimAndEditPrompt:trimPrompt):patch?revisionPrompt:fixes?revise:evidenceRules+judge)+
+      (future?'\nfuture仅划定后续情节边界，不得提前完成后章的行动、交接或结局。对照plot核实章末事件的发生时间、物件和人物，修订只落实本章。':'')},
+      {role:'user',content:JSON.stringify(payload)}],
   })){
     if(ev.kind==='error') throw new Error('请检查通道或上下文长度');
     if(ev.kind==='text'){
@@ -203,7 +205,7 @@ export async function reviewChapter(st:ChainState, initial:Message, outline:bool
       const reviewDespiteLength=(errors:string[])=>!!settings.writingPolicy?.strict &&
         errors.every(e=>e.startsWith('正文 ')||e.startsWith('已触及输出上限')||
           (e.startsWith('疑似混入外文')&&errors.some(f=>f.startsWith('正文 '))&&flashWriter(st.prefs)));
-      const slightOverrun=issues.length===1 && issues[0]?.startsWith('正文 ') &&
+      const slightOverrun=!(outline&&plan?.plot&&settings.writingPolicy?.strict)&&issues.length===1 && issues[0]?.startsWith('正文 ') &&
         bodyLength(msg.content)>chapterRange(target).max && bodyLength(msg.content)<chapterRange(target).max*1.15;
       if(!issues.length||(!slightOverrun&&reviewDespiteLength(issues)))issues.push(...await assess(st,msg,target,issues.length>0));
       const limit=settings.writingPolicy?.strict?2:1;
