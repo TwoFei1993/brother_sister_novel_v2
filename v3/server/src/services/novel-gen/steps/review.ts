@@ -38,6 +38,13 @@ async function* reviewEvents(st:ChainState,input:Parameters<typeof runGenerate>[
   }
 }
 
+function futureOutline(st:ChainState,index:number,limit:number){
+  const cfg=st.work.settings;
+  if(!cfg.writingPolicy?.strict||!cfg.chapterOutlines?.find(c=>c.index===index)?.plot)return;
+  return cfg.chapterOutlines.filter(c=>c.index>index).sort((a,b)=>a.index-b.index)
+    .map(c=>'第'+c.index+'章 '+c.plot).join('\n').slice(0,limit);
+}
+
 async function request(st:ChainState, msg:Message, target:number, fixes?:string[], retryLines=false) {
   if(st.isCancelled()) throw new Error('已取消');
   st.onProgress(progressOf(st,'polishing',msg.content));
@@ -48,9 +55,7 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
     ? '重写压缩，删除次要段落和反复描写，至少删掉'+(count-Math.round(target*0.88))+'字，以精简为主，优先合并反复查证和重复说明。'
     : count<chapterRange(target).min?'扩写动作和对话，增加约'+(target-count)+'字。':'控制全文在目标附近，不要增加支线和反复解释。';
   const context=st.reviewContext;
-  const future=plot && st.work.settings.writingPolicy?.strict?
-    st.work.settings.chapterOutlines?.filter(c=>c.index>index).sort((a,b)=>a.index-b.index)
-      .map(c=>'第'+c.index+'章 '+c.plot).join('\n').slice(0,fixes?1200:4000):undefined;
+  const future=futureOutline(st,index,fixes?1200:4000);
   const patch=fixes && st.work.settings.writingPolicy?.strict && flashWriter(st.prefs) &&
     count>=chapterRange(target).min && count<=chapterRange(target).max && msg.content.split('\n').length>5 &&
     !fixes.some(e=>/触及输出|需重写|正文重复/.test(e));
@@ -112,7 +117,8 @@ async function assess(st:ChainState,msg:Message,target:number,objective=false){
     ...(cfg.chapterOutlines??[]).map(a=>a.plot),cfg.authorNote,cfg.pinnedState,cfg.backgroundNote,msg.directive,
     ...(cfg.writingPolicy?.people??[]).flatMap(p=>p.from<=index?[p.state,p.known,p.unknown]:[])];
   try{
-    return verifiedIssues(raw,msg.content,history,!!cfg.writingPolicy?.strict,objective,refs.filter((v):v is string=>!!v),cfg.chapterOutlines?.find(c=>c.index===index)?.plot);
+    return verifiedIssues(raw,msg.content,history,!!cfg.writingPolicy?.strict,objective,refs.filter((v):v is string=>!!v),
+      cfg.chapterOutlines?.find(c=>c.index===index)?.plot,futureOutline(st,index,4000));
   }catch(error){
     // 失真的意见只随旧稿保留。客观超长仍可独立压缩，合格候选须再通过完整复审。
     if(error instanceof EvidenceError&&objective&&cfg.writingPolicy?.strict&&bodyLength(msg.content)>chapterRange(target).max)

@@ -13,7 +13,7 @@ function citedPlot(issue:string,plot:string){
 }
 
 /** 引文可来自本章较早段落、当前生效的前章版本或作者设定。不得用未来正文证明当前事实。 */
-export function verifiedIssues(raw:string,body:string,references:readonly string[],strict:boolean,objective=false,settings:readonly string[]=[],plot=''){
+export function verifiedIssues(raw:string,body:string,references:readonly string[],strict:boolean,objective=false,settings:readonly string[]=[],plot='',future=''){
   const v=ReviewEvidenceSchema.parse(JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,'')));
   if(v.plot&&v.characters&&v.instructions&&v.continuity&&!v.issues.length)return [];
   if(!v.issues.length)throw new EvidenceError('模型未提供具体问题和原文引文，请重新复核');
@@ -27,7 +27,12 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
       continue;
     }
     const prior=!v.plot&&!item.prior&&item.scope!=='repeat'?citedPlot(item.issue,plot):undefined;
-    const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,settings,strict&&!v.continuity);
+    // 只认请求中逐行发送的带编号章纲。章号不计入最短引文，也不能拿设定证明正文重复。
+    const quote=item.prior;
+    const numbered=quote?.match(/^第\d+章 (.+)$/)?.[1];
+    const sources=quote&&numbered&&numbered.replace(/\s/g,'').length>=4&&future.split('\n').some(line=>line.startsWith(quote))
+      ?[...settings,quote]:settings;
+    const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,sources,strict&&!v.continuity);
     if(!anchored){
       throw new EvidenceError('模型'+reason+'，保留原稿：'+item.issue.slice(0,120));
     }

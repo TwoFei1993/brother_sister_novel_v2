@@ -9,6 +9,22 @@ const evidence='人物仍在院内，符合设定。';
 const issue='正文直接写入作者备注，泄露设定说明';
 const proof={current:true,inHistory:false,inSettings:false,independent:false};
 
+it.each(['第2章 她到竹林里还伞。','第3章 她到竹林里还伞。','第2章 她'])('复核只认实际注入的后章编号和足长原句 %s',async prior=>{
+ const chapterOutlines=[{index:1,title:'借伞',plot:'雨打青瓦。'},{index:2,title:'还伞',plot:'她到竹林里还伞。'}];
+ await seedWork(mkWork({chapterOutlines,writingPolicy:{...blankPolicy,strict:true}}));
+ const issues=[{scope:'conflict',issue:'提前完成后章任务',evidence:'她已经还了伞。',prior,fix:'删除提前归还情节'}];
+ mockUpstream([{sse:{text:issues[0]!.evidence+text,finish:'stop'}},
+   {json:JSON.stringify({...pass,plot:false,issues})},{json:text},{json:JSON.stringify(pass)}]);
+ const result=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+ if(prior==='第2章 她到竹林里还伞。'){
+   expect(result.failed).toBeUndefined();
+   expect((await readMessages())[0]!.content).toBe(text);
+ }else{
+   expect(result.failed).toContain('对照引文无法核实');
+   expect(calls).toHaveLength(2);
+ }
+});
+
 it('严格章纲略超上限也先核对行动者，避免首轮仅改长度',async()=>{
  const chapterOutlines=[{index:1,title:'送伞',plot:'小王把伞交给阿英。'}];
  await seedWork(mkWork({chapterOutlines,writingPolicy:{...blankPolicy,strict:true}}));
