@@ -61,7 +61,9 @@ it.each([true,false])('严格单章保留基调与未回收伏笔，附加预设
   if(!enabled)expect(wire).toContain('留给后文');
 });
 
-it.each(['end_turn','max_tokens'])('流式精简保护章纲与作者订正，截断不入库 %s',async finish=>{
+it.each(['end_turn','max_tokens','retry','invalid'])('流式精简保护章纲与作者订正，截断或错行不入库 %s',async scenario=>{
+  const finish=scenario==='max_tokens'?scenario:'end_turn';
+  const malformed=scenario==='retry'||scenario==='invalid';
   const action='林宁把钥匙交给姐姐';
   const replacement='签收人是小杨';
   await seedWork(mkWork({targetChapterWords:4000,genre:'custom',chapterOutlines:[
@@ -77,11 +79,17 @@ it.each(['end_turn','max_tokens'])('流式精简保护章纲与作者订正，�
   vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
     const request=JSON.parse(String(init.body)) as {stream?:boolean};
     if(String(url).includes('bigmodel.cn')){
-      const content=JSON.stringify({plot:true,characters:true,continuity:true,instructions:true,issues:[]});
+      const needsEdit=malformed&&writes===1;
+      const issues=needsEdit?[{scope:'single',issue:'错别字',evidence:lines[0]!.slice(0,10),fix:'修正首段'}]:[];
+      const content=JSON.stringify({plot:true,characters:true,continuity:true,instructions:!needsEdit,issues});
       return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
     }
     expect(request.stream).toBe(true);
-    const chunks=++writes===1?['# 第1章 签收\n'+original]:['{"remove":[2,','3,4]}'];
+    writes++;
+    if(writes===3)expect(String(init.body)).toContain('段号无效');
+    const bad=JSON.stringify({remove:[4],edits:[{line:999,text:'错位内容。'}]});
+    const good=JSON.stringify({remove:[4],edits:[{line:1,text:'改正首段。'+lines[0]!.slice(10)}]});
+    const chunks=writes===1?['# 第1章 签收\n'+original]:malformed?[writes===2||scenario==='invalid'?bad:good]:['{"remove":[2,','3,4]}'];
     const events=[
       ...chunks.map(text=>({type:'content_block_delta',delta:{type:'text_delta',text}})),
       {type:'message_delta',delta:{stop_reason:writes===1?'end_turn':finish}},{type:'message_stop'}
@@ -92,6 +100,17 @@ it.each(['end_turn','max_tokens'])('流式精简保护章纲与作者订正，�
     prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking:false}});
   const [chapter]=await readMessages();
   expect(chapter.swipes[0].content).toContain(lines[3]);
+  if(malformed){
+    expect(writes).toBe(3);
+    expect(chapter.content).not.toContain('错位内容');
+    if(scenario==='invalid'){
+      expect(result.failed).toContain('修订行号异常');
+      expect(chapter.swipes).toHaveLength(1);
+      expect(chapter.content).toBe(original);
+      return;
+    }
+    expect(chapter.content).toContain('改正首段');
+  }
   if(finish==='max_tokens'){
     expect(result.failed).toContain('输出预算');
     expect(chapter.swipes).toHaveLength(1);

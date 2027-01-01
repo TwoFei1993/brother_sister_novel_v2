@@ -37,7 +37,7 @@ async function* reviewEvents(st:ChainState,input:Parameters<typeof runGenerate>[
   }
 }
 
-async function request(st:ChainState, msg:Message, target:number, fixes?:string[]) {
+async function request(st:ChainState, msg:Message, target:number, fixes?:string[], retryLines=false) {
   if(st.isCancelled()) throw new Error('已取消');
   st.onProgress(progressOf(st,'polishing',msg.content));
   const index=msg.chapter?.index??0;
@@ -81,7 +81,8 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
     source, model, stream:!!fixes && flashWriter({source,model}),
     params:{temperature:fixes?0.35:0.18,max_tokens:writingBudget({...st.prefs,source,model},budget)},
     messages:[{role:'system',content:(trim?(combined?trimAndEditPrompt:trimPrompt):patch?revisionPrompt:fixes?revise:evidenceRules+judge)+
-      (future?'\nfuture仅划定后续情节边界，不得提前完成后章的行动、交接或结局。对照plot核实章末事件的发生时间、物件和人物，修订只落实本章。':'')},
+      (future?'\nfuture仅划定后续情节边界，不得提前完成后章的行动、交接或结局。对照plot核实章末事件的发生时间、物件和人物，修订只落实本章。':'')+
+      (retryLines?'\n上次修订段号无效，已全部丢弃。请重新对照本次原文，段号只能取方括号内的整数，范围为1至'+msg.content.split('\n').filter(s=>s.trim()).length+'。不要重复编辑同一段，替换文字不要带段号。':'')},
       {role:'user',content:JSON.stringify(payload)}],
   })){
     if(ev.kind==='error') throw new Error('请检查通道或上下文长度');
@@ -212,12 +213,21 @@ export async function reviewChapter(st:ChainState, initial:Message, outline:bool
       const limit=settings.writingPolicy?.strict?2:1;
       let draft=msg;
       let fixes=issues;
+      let retryLines=false;
       for(let attempt=0;attempt<limit && fixes.length && !st.isCancelled();attempt++){
         if(draft.swipes.length>=MAX_SWIPES || fixes.some(s=>s.startsWith('章名')))break;
         const corrected=settings.writingPolicy?.strict?
           correctFacts(settings.writingPolicy,draft.chapter?.index??0,draft.content):draft.content;
         const literal=corrected!==draft.content;
-        const content=literal?corrected:await request(st,draft,target,fixes.filter(f=>!f.startsWith(unverifiedPrefix)));
+        let content:string;
+        try{
+          content=literal?corrected:await request(st,draft,target,fixes.filter(f=>!f.startsWith(unverifiedPrefix)),retryLines);
+        }catch(error){
+          // 只用剩余修订轮次重试，绝不猜测段号或应用部分修改。
+          if(attempt+1>=limit||!(error instanceof Error)||error.message!=='修订行号异常')throw error;
+          retryLines=true;
+          continue;
+        }
         if(draft.swipes.some(v=>v.content===content)||invalidReasonOf({...draft,content})){
           issues.push('修订未产生有效新稿，保留原文');
           break;
