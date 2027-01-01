@@ -66,12 +66,20 @@ function finalAction(source:string,synopsis:string){
  if(unrealized.test(cue[1]!.slice(0,action.index))||unrealized.test(ending.slice(0,-action[1]!.length)))return;
  return {cue:cue[1]!,object:action[3]!,verb:closingVerbs[action[2]!]!};
 }
+function directions(line:string){
+   const stage=line.replace(/^\s*(?:特写|镜头|画面|动作|近景)[：:]/,'').replace(/“[^”]*”|「[^」]*」/g,'');
+   return [stage.split(/[：:]/,1)[0]!,...Array.from(stage.matchAll(/[（(]([^）)]+)[）)]/g),m=>m[1]!)];
+}
+function visibleMark(source:string,synopsis:string){
+ const mark=/(?:留下|画下|划出|添上)一(?:道|条|个)(?:新的?)?([红黄蓝白黑绿紫])(?:色的?)?(线|圈|点|印记|记号|标记)(?=[，。；！\s]|$)/.exec(synopsis);
+ if(!mark)return;
+ const pattern=new RegExp(mark[1]+'[^，。！？\\n]{0,14}'+mark[2]);
+ if(pattern.test(source))return {name:mark[1]!+mark[2]!,pattern};
+}
 function showsAction(script:string,{object,verb}:NonNullable<ReturnType<typeof finalAction>>){
  const last=script.split(/^场\d+[ \t][^\n]*/m).at(-1)??'';
  return last.split('\n').some(line=>{
-   const stage=line.replace(/^\s*(?:特写|镜头|画面|动作|近景)[：:]/,'').replace(/“[^”]*”|「[^」]*」/g,'');
-   const directions=[stage.split(/[：:]/,1)[0]!,...Array.from(stage.matchAll(/[（(]([^）)]+)[）)]/g),m=>m[1]!)];
-   return directions.some(s=>s.split(/[。！？；]/).some(sentence=>{
+   return directions(line).some(s=>s.split(/[。！？；]/).some(sentence=>{
      if(!sentence.includes(object))return false;
      return sentence.split(/[，,]/).some((clause,i,parts)=>{
        const match=verb.exec(clause);
@@ -87,6 +95,8 @@ function showsAction(script:string,{object,verb}:NonNullable<ReturnType<typeof f
 export function adaptationHints(source:string,synopsis=''){
  const hints=missingIds(source,synopsis).map(id=>'梗概编号'+id+'在切片未找到，保留身份待查，勿编造缺失数字');
  const end=finalAction(source,synopsis);
+ const mark=visibleMark(source,synopsis);
+ if(mark)hints.push('用可见动作拍出新增的「'+mark.name+'」，让观众看清是谁做的。');
  if(end)hints.unshift('末镜明确演出「'+end.cue+'」，用动作收住，不用口头吩咐代替。');
  if(/争着|抢着|争相/.test(synopsis)&&/承认自己|认错|揽责/.test(synopsis))
    hints.push('核对每个人自认的责任，别把“我做的”反写成指责对方。区分人物误解和最后真相，物证揭开前不让人物提前持有。');
@@ -118,6 +128,9 @@ function avoidedWord(script:string){
 
 export function adaptationProblems(script:string,source:string,synopsis=''){
  const issues=[...textProblems(script),...closingChecks(source,synopsis,script)];
+ const mark=visibleMark(source,synopsis);
+ if(mark&&script.includes(mark.name)&&!script.split('\n').some(line=>directions(line).some(s=>mark.pattern.test(s))))
+   issues.push('对白提到「'+mark.name+'」，请用动作交代梗概指定的标记如何出现。');
  const end=finalAction(source,synopsis);
  if(end&&!showsAction(script,end))issues.push('末镜未在动作中交代「'+end.object+'」，请演出「'+end.cue+'」。');
  const avoided=avoidedWord(script);

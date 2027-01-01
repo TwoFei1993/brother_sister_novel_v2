@@ -194,7 +194,9 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
       const prev = msg;
       // 续写段预算跟随 remaining（「补多少字给多少容量」），且不走 calcOutputBudget 的
       // floor（2048 对「补 400 字」是 5 倍容量——6890 字生产案例的第三来源），floor 取协议最低 1024
-      const remaining = Math.min(available, checkpoint && written<tw ? tw-written : Math.max(100, tw - written));
+      // 严格两段首段禁止收尾。接近目标时仍给结局留空间，离上限越近，越要预留模型超写余量。
+      const ending = checkpoint ? Math.min(600, Math.max(100, Math.floor(available * 0.75))) : 100;
+      const remaining = Math.min(available, Math.max(ending, tw - written));
       const words = checkpoint ? remaining : Math.min(remaining, SEGMENT_WORDS);
       const continuationBudget = Math.max(1024, Math.ceil((words + 200) * 0.75));
       const next = await runOnce(st, withPartialInHistory(st.messages, prev.content), buildContinueDirective(prev.content), {

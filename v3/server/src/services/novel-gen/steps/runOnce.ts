@@ -20,6 +20,19 @@ import { buildMacroEnv, scanAndAssemble, type PendingVars } from '../assemble';
 import { finalizeChapter } from '../finalize';
 import { progressOf, type ChainState, type RunOpts } from '../chainState';
 
+// 只调整续写提示，密集对白本身不构成审核问题。
+function endingPace(first:string,words:number){
+  const lines=first.split(/\n+/).map(s=>s.trim()).filter(Boolean);
+  const dialogue=lines.map(line=>line.length<=24?line.match(/“([^”]{1,13})”/)?.[1]:'');
+  const dense=dialogue.some((_,i)=>{
+    if(i<9)return false;
+    const turns=dialogue.slice(i-9,i+1).filter(Boolean);
+    return turns.length>=9&&turns.filter(s=>/[？?]/.test(s!)).length>=3;
+  });
+  return (words<=600?'余量有限，优先写未完成的关键动作和结果，压缩转场，不铺新支线。':'')+
+    (dense?'前段已有密集短问答。除非作者指定这种节奏，下一次让人物用选择或动作回应，别再反复确认同一件事。':'');
+}
+
 // 在完整句之间分配进度，绝不删掉原章纲。引语、倒叙、作者另定节奏时不猜切点。
 function reserveEnding(plot:string){
   if(/[“”「」『』"《》()（）]|倒叙|插叙|前半|后半|首段|开场就|一开始就/.test(plot))return '';
@@ -27,7 +40,10 @@ function reserveEnding(plot:string){
   if(beats.length<2)return '';
   const tail=beats.slice(Math.ceil(beats.length/2)).join('');
   if(tail.length>360||/不得|禁止|勿|不能|不许|必须|全章|注意|设定|视角|文风/.test(tail))return '';
-  return '除非作者另有安排，以下进展专留后半段，本段暂不写出：'+tail+'\n在它发生之前停笔，勿提前揭示结果。';
+  const stop=beats[Math.ceil(beats.length/2)-1]!;
+  const cue=stop.length<=160&&!/不得|禁止|勿|不能|不许|必须|全章|注意|设定|视角|文风/.test(stop)
+    ?'本段停在：'+stop+'写到这里即停，即使字数略少也不回头重复争执。':'';
+  return '除非作者另有安排，以下进展专留后半段，本段暂不写出：'+tail+'\n在它发生之前停笔，勿提前揭示结果。'+cue;
 }
 
 /** 一次「组装 → LLM → finalize 入库」的完整单轮（client run 的 server 等价物） */
@@ -102,7 +118,11 @@ export async function runOnce(
       : '本段写约 '+opts.segment.words+' 字，只写前半程，最后的行动和结果留给下一段。按剧情安排场景，不要用连续短问短答拖延进展。在完整段落后停笔，不收尾。'
     : standardPacing)+
     '写对白时区分各自的立场、口中的猜测和实际真相。改口要有触发原因，条件与回答不能颠倒。回忆中的年龄用当年时间核算，保持说话人和物件归属清楚。'+
-    (strictPlan&&opts.segment?.parts===2&&opts.segment.part===1&&plan?.plot?reserveEnding(plan.plot):'');
+    (strictPlan&&opts.segment?.parts===2&&plan?.plot
+      ?opts.segment.part===1
+        ?reserveEnding(plan.plot)+'本段达到 '+Math.round(opts.segment.words*1.1)+' 字前用完整句停笔。整章目标不是本段任务。'
+        :'先核对上段结尾每个人、每件道具最后所在的位置，留出篇幅演完最后一幕，避免一句话带过。'+endingPace(partial??'',opts.segment.words)
+      :'');
   if(strictPlan && plan){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+

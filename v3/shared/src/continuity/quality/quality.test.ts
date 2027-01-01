@@ -191,6 +191,11 @@ it('未登记人物的职称在下一句重复出现时不强判为段首人物'
  expect(reviewHints('唐宁听见陈主任咳嗽。主任的耳机响了，他按住耳机。','',cast)).toEqual([]);
  expect(reviewHints('唐宁听见陈主任咳嗽。唐宁拿起笔，他写下名字。','',cast).join()).toContain('指代');
 });
+it('前句已引入另一代词时不跨句强行归给段首，重新点名仍核对',()=>{
+ const people=[{name:'唐宁',state:'女，作者'}];
+ expect(reviewHints('唐宁烦他爱挑剔。饭刚端上桌，他说菜咸。','',people)).toEqual([]);
+ expect(reviewHints('唐宁烦他爱挑剔。唐宁走到门边，他又折返。','',people).join()).toContain('指代');
+});
 it('句首已经换人时不沿用段首人物性别，未换人仍提示',()=>{
  const people=[{name:'林青',state:'男，编辑'},{name:'唐宁',state:'女，作者'}];
  expect(reviewHints('林青放下笔。唐宁接过稿子。看完后，她笑了。','',people)).toEqual([]);

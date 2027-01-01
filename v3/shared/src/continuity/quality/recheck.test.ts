@@ -1,6 +1,24 @@
 import {expect,it} from 'vitest';
 import type {MessageVersion} from '../../message';
-import {groupCheck,revisionChecks} from './recheck';
+import {groupCheck,revisionChecks,sceneChecks} from './recheck';
+
+it('把字句缺动作或量词错配只提示语病，不影响正常口语和设备名',()=>{
+ const check=(s:string)=>sceneChecks(s,'','').join('');
+ expect(check('“你把收音机呢？”')).toContain('把字句');
+ expect(check('“这台门太沉了。”')).toContain('量词');
+ for(const s of ['你把收音机放哪儿了呢？','“那把椅子呢？”','这台门禁机坏了。','我把钱交给谁呢？','这扇门小。'])expect(check(s)).toBe('');
+});
+it('只提示消失后未经交代又被使用的物件，排除找回、同类物和否定',()=>{
+ const check=(s:string)=>sceneChecks('木箱不见了，工作台也不见了。'+s,'','').join('');
+ expect(check('她把茶杯放到工作台上。')).toContain('工作台');
+ expect(check('她走到另一侧，找到杯子。她把茶杯放到工作台上。')).toContain('工作台');
+ for(const s of ['她找回工作台，把茶杯放到工作台上。','他把包放到另一张工作台上。','他没有把包放到工作台上。','他把包放到茶几上。'])expect(check(s)).toBe('');
+});
+it('后章才从同地返回的人物，检查本章是否提前回来，排除预计和再次往返',()=>{
+ const check=(s:string)=>sceneChecks(s,'阿梅还在邻居家。','第2章 阿梅从邻居家回来，带回菜篮。').join('');
+ expect(check('阿梅从邻居家过来，手里捧着碗。')).toContain('阿梅从邻居家回来');
+ for(const s of ['等阿梅从邻居家过来。','阿梅从邻居家过来，随后又去了邻居家。','阿香从邻居家过来。'])expect(check(s)).toBe('');
+});
 
 it('分开核对现场、分组、另外几位及同行人数，不能照抄错误修法',()=>{
  const text='门前站着四个人，两名旅客正查车票，旁边一个司机在抽烟。\n“另外三位呢？”\n三个人一起上车。';

@@ -17,6 +17,16 @@ it('梗概强调不做动作，或原文没有肯定该动作时不强求执行'
  expect(adaptationProblems('她停下。','她不拉上拉链。','末镜为她不拉上拉链。')).toEqual([]);
  expect(adaptationProblems('她停下。','她没有拉上拉链。','末镜为她拉上拉链。')).toEqual([]);
 });
+it('梗概明确新增的彩色标记需要拍到，不能只在后场对白里提及',()=>{
+ const plan='他在树干上留下一道新的白线。';
+ const source='他划出一道白线。';
+ const check=(s:string)=>adaptationProblems(s,source,plan).join('');
+ expect(check('他画了淡痕。\n小李：白线别抹掉。')).toContain('白线');
+ expect(check('他划下一道白色的线。')).toBe('');
+ expect(check('小李（画上白线）：好了。')).toBe('');
+ expect(check('他用白粉笔在树干上画了条线。')).toBe('');
+ expect(adaptationProblems('小李：白线别抹掉。','只是旧痕。',plan)).toEqual([]);
+});
 it('明确写出单字道具时不能将关门写成开门',()=>{
  const check=(s:string)=>adaptationProblems(s,'她关上门。','末镜为她关上门。');
  expect(check('她打开门。').join()).toContain('末镜');

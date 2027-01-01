@@ -248,6 +248,8 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
        const before=narration.slice(0,at);
        const last=before.lastIndexOf(name);
        const context=last<0?before:before.slice(last+name.length);
+       const boundary=Math.max(context.lastIndexOf('。'),context.lastIndexOf('！'),context.lastIndexOf('？'));
+       if(boundary>=0&&context.slice(0,boundary).replaceAll('其他','').includes(wrong))continue;
        if(relative.test(context))continue;
        const previous=(context.split(/[，。！？；]/).at(-1)??'').replaceAll('其他','');
        const title=previous.match(/^(经理|主任|老师|医生|师傅|队长|老板|店长|局长|护士)的/)?.[1];

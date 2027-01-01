@@ -7,6 +7,7 @@ import {OUTLINE_DIRECTIVE} from '@shared/hooks/generation-flow';
 import {WRITING_MODEL} from '@shared/llm/source';
 import {PREFS,mkWork,seedWork} from './novel-fixture';
 import {inspectIssue} from '@shared/continuity/evidence';
+import {verifiedIssues} from '@shared/continuity/verdict';
 import {calls,chapterMsg,seedMessages,mockUpstream,runOrchestrate,readMessages} from './novel-fixture';
 
 const sample=(n:number)=>Array.from({length:n-1},(_,i)=>String.fromCharCode(0x4e00+i)).join('')+'。';
@@ -60,8 +61,24 @@ it('姓名字数需要独立对照或完整原句可直接计数',()=>{
   expect(inspectIssue({...item,evidence:prior},prior,[],[],true).reason).toContain('第二处');
 });
 
+it('章纲未指定道具数量时不允许据此修稿，独立的动作矛盾仍可修订',()=>{
+  const evidence='她拎着两袋面粉走进店里';
+  const body=evidence+'。她把货箱搬出车厢。';
+  const action={scope:'conflict',issue:'搬运方向与章纲相反',evidence:'她把货箱搬出车厢',prior:'她把货箱搬进车厢',fix:'改成搬进'};
+  function verify(prior:string,mixed=false){
+    const count={scope:'conflict',issue:'章纲要求她只拎一袋面粉，正文却写成两袋',evidence,prior,fix:'删掉一袋'};
+    const raw=JSON.stringify({plot:false,continuity:true,characters:true,instructions:true,issues:mixed?[count,action]:[count]});
+    return verifiedIssues(raw,body,[],true,false,[prior,action.prior],prior);
+  }
+  expect(()=>verify('她拎着面粉进店')).toThrow('数量');
+  expect(verify('她拎着面粉进店',true)).toEqual([expect.stringContaining('搬运方向')]);
+  for(const prior of ['她拎着一袋面粉进店','她拎着1袋面粉进店','她拎着唯一一袋面粉进店']){
+    expect(verify(prior)).toEqual([expect.stringContaining('一袋面粉')]);
+  }
+});
+
 const checkpoints=[
-  ...[1100,2200,3150,3940,4990,5000].map(written=>({written,thinking:false,maxTokens:8192})),
+  ...[1100,2200,3150,3940,4000,4400,4800,4990,5000].map(written=>({written,thinking:false,maxTokens:8192})),
   {written:1100,thinking:true,maxTokens:8192},
   {written:3940,thinking:true,maxTokens:4096},
   {written:2200,thinking:undefined,maxTokens:8192},
@@ -74,7 +91,8 @@ it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、�
   await seedWork(mkWork({targetChapterWords:4000,genre:'custom',desiredChapterCount:1,
     chapterOutlines:[{index:1,title:'签收',plot:'林宁打开窗。林宁将货单交给小杨。'}],
     authorNote:'只从林宁视角叙述',writingPolicy:{...blankPolicy,strict:true}}));
-  const first=sample(written).replace(/.{80}/gu,'$&\n\n').trim();
+  const exchange=written===3150?['你来吗？','来。','几点？','六点。','在哪儿？','桥头。','带什么？','雨伞。','还要呢？','没有了。'].map(s=>'“'+s+'”').join('\n')+'\n':'';
+  const first=exchange+sample(written-exchange.replace(/\s/g,'').length).replace(/.{80}/gu,'$&\n\n').trim();
   const action='林宁将货单交给小杨。';
   const last=written===5000?'':sample(4000).slice(written+action.length)+action;
   const wires:string[]=[];
@@ -92,6 +110,8 @@ it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、�
   const result=await runOrchestrate({outline:true,directive:OUTLINE_DIRECTIVE,
     prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking,maxTokens}});
   expect(wires[0]).toContain('本段写约 2000 字');
+  expect(wires[0]).toContain('本段停在：林宁打开窗。');
+  expect(wires[0]).toContain('达到 2200 字前');
   expect(wires[0]).toContain('本段暂不写出：林宁将货单交给小杨。');
   expect(wires[0]).toContain('回忆中的年龄');
   expect(wires[0]).not.toMatch(/慢钟加|独立时标不重复校正|台阶编号|事件后第二天按/);
@@ -106,9 +126,13 @@ it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、�
       expect(budget(wires[0]!)).toBeLessThan(8192);
       expect(budget(wires[1]!)).toBeLessThanOrEqual(4400);
     }
-    expect(wires[1]).toContain('补写约 '+(written<4000?4000-written:5000-written)+' 字');
+    const reserve=new Map([[3940,600],[4000,600],[4400,450],[4800,150],[4990,10]]);
+    expect(wires[1]).toContain('补写约 '+(reserve.get(written)??4000-written)+' 字');
     expect(wires[1]).toContain(first.slice(-20));
     expect(wires[1]).not.toContain('本段暂不写出');
+    expect(wires[1]).toContain('留出篇幅演完最后一幕');
+    expect(wires[1]!.includes('前段已有密集短问答')).toBe(written===3150);
+    expect(wires[1]!.includes('优先写未完成的关键动作')).toBe(written>=3940);
     expect(wires[1]).toContain('各自的立场');
     expect(wires[1]).not.toContain('慢钟加');
     expect(wires[1]).toContain('只从林宁视角叙述');

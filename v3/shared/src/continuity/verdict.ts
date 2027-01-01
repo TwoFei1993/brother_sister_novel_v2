@@ -18,6 +18,17 @@ function citedPlot(issue:string,plot:string){
   if(quotes.length===1&&quote&&plot.includes(quote))return quote;
 }
 
+// 对照只提到物件，不等于作者限定了数量。只处理明确声称章纲规定数量的意见。
+function unsupportedCount(issue:string,evidence:string,prior:string){
+  const claim=issue.match(/章纲(?:中)?(?:明确)?(?:要求|规定|指定|写明|限定)[^，。；]{0,18}?[一二两三四五六七八九十百半\d]+([束袋箱盒张件份枚把封瓶本支卷套包辆台扇根块个])([\u4e00-\u9fff]{1,12})/u);
+  if(!claim)return false;
+  const [,unit,tail]=claim;
+  const noun=tail!.slice(0,2);
+  if(!prior.includes(noun)||!evidence.includes(unit+noun))return false;
+  return !new RegExp('[一二两三四五六七八九十百半单双每数几\\d]'+unit).test(prior)&&
+    !/唯一|仅有|只剩|成对|各一/.test(prior);
+}
+
 /** 引文可来自本章较早段落、当前生效的前章版本或作者设定。不得用未来正文证明当前事实。 */
 export function verifiedIssues(raw:string,body:string,references:readonly string[],strict:boolean,objective=false,settings:readonly string[]=[],plot='',future=''){
   const v=ReviewEvidenceSchema.parse(JSON.parse(raw.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi,'')));
@@ -26,6 +37,7 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
 
   const issues:string[]=[];
   let failure='';
+  let countUnproven=false;
   for(const item of v.issues){
     if(typeof item==='string'){
       // 旧通道的文字意见仅作待核记录，不能单独触发自动修订。
@@ -47,8 +59,13 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
       failure||='模型'+reason+'，保留原稿：'+item.issue.slice(0,120);
       continue;
     }
+    if(anchored.prior&&anchored.scope==='conflict'&&unsupportedCount(anchored.issue,anchored.evidence,anchored.prior)){
+      countUnproven=true;
+      continue;
+    }
     issues.push(anchored.issue+'。证据：'+anchored.evidence+(anchored.prior?'。对照：'+anchored.prior:'')+'。修法：'+anchored.fix);
   }
   if(failure)throw new EvidenceError(failure,issues.filter(s=>!s.startsWith(unverifiedPrefix)));
+  if(countUnproven&&!issues.length)throw new EvidenceError('章纲对照未明确道具数量，保留原稿，请重新复核');
   return issues;
 }

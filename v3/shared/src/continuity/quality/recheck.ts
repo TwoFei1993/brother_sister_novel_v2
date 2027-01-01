@@ -1,6 +1,39 @@
 import type {Message,MessageVersion} from '../../message';
 import {numberOf} from './text';
 
+/** 只定位场景中需要补足的过渡，不把推测作为改稿指令。 */
+export function sceneChecks(text:string,plot:string,future:string){
+  const hints:string[]=[];
+  const missing=/(?:你|他|她|我)把[\u4e00-\u9fff]{0,4}(?:机|箱|包|车|钥匙|衣服|书|信|照片|手机|工具|票)呢[？?]/.exec(text);
+  if(missing&&!/放|交|拿|藏|给|换|当|卖|送|还|搬|扔|买|开|关|拆|修/.test(missing[0]))
+    hints.push('核对把字句「'+missing[0]+'」是否缺少动作，排除刻意省略。');
+  const measure=/(?:这|那|一|两)台(?:门|窗|椅子|桌子|衣服)(?=[，。！？]|太|很|小|大|重|轻)/.exec(text);
+  if(measure)hints.push('核对量词是否与物件搭配：「'+measure[0]+'」，排除设备、专名或方言。');
+  for(const m of text.matchAll(/(?:^|(?<=[，。！？\n]))([\u4e00-\u9fff]{2,5}?)也?不见了(?=[，。！])/gm)){
+    const item=m[1]!;
+    if(item.length<2)continue;
+    const rest=text.slice(m.index+m[0].length);
+    const use=new RegExp('(?:放|摆|搁|摊|铺)(?:在|到|上)'+item+'上').exec(rest);
+    if(!use)continue;
+    const before=rest.slice(0,use.index);
+    const returned=new RegExp('(?:找回|找到|搬回|抬回|搬来|抬来|重新摆|另一|新买)[^，。！？\\n]{0,6}'+item+
+      '|'+item+'[^，。！？\\n]{0,4}(?:找回|找到|搬回|抬回|搬来|抬来|重新摆)');
+    if(returned.test(before)||/没|不|别|想|打算|如果/.test(before.split(/[，。！？\n]/).at(-1)!))continue;
+    hints.push('核对同一物件消失后是否重新出现，排除转场和不同物件：「'+m[0].trim()+'」「'+use[0]+'」。');
+    break;
+  }
+  for(const m of future.matchAll(/([\u4e00-\u9fff]{2,4})从([\u4e00-\u9fff]{2,6}?)(?:回来|返回|过来)/g)){
+    const [,who,place]=m;
+    if(!plot.includes(who!)||!plot.includes(place!))continue;
+    const arrival=new RegExp(who+'从'+place+'(?:过来|回来|返回|走来|走回来)').exec(text);
+    if(!arrival||/等|要是|如果|假如|盼|以为|听说|昨天|上次/.test(text.slice(0,arrival.index).split(/[，。！？\n]/).at(-1)!))continue;
+    if(new RegExp('(?:又|再|重新)[^，。！？\\n]{0,8}'+place).test(text.slice(arrival.index)))continue;
+    hints.push('核对本章「'+arrival[0]+'」是否提前写了后章「'+m[0]+'」，排除回忆、再次往返或同一事件的接续。');
+    break;
+  }
+  return hints;
+}
+
 /** 同行者不一定包括现场工作人员。仅定位三处原句，不能据此强行改数。 */
 export function groupCheck(text:string){
   const n='([一二两三四五六七八九十\\d]{1,3})';

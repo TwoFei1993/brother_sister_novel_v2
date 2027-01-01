@@ -41,7 +41,7 @@ export function memorySystem(graphExtract: boolean): string {
   const hints = graphExtract ? '[]' : '[{"desc":"新埋的未回收伏笔"}]';
   return `你是小说连载的连续性编辑。按时间顺序阅读所给章节，严格输出 JSON。
 {"characterState":"保留未变化的旧事实并更新每人位置、生死伤势、能力限制、物品得失、关系、已知秘密与未知信息，不超过600字","event":"用章号、故事时间、事件和后果概括本阶段关键转折，150字内","foreshadows":${hints}}
-只采信正文明确事实。死亡、转交、消耗、受伤等状态必须延续至有明确改变。不要把猜测和未来计划写成既成事实。无新增伏笔给空数组。`;
+首个字段必须是 characterState，不要简写成 character。只采信正文明确事实。死亡、转交、消耗、受伤等状态必须延续至有明确改变。不要把猜测和未来计划写成既成事实。无新增伏笔给空数组。`;
 }
 export const MEMORY_EXTRACT_SYSTEM = memorySystem(false);
 
@@ -76,8 +76,12 @@ function braceSpans(text: string): string[] {
 
 function toExtract(candidate: string): MemoryExtract | null {
   try {
-    const j = JSON.parse(candidate) as { graph?:unknown; event?: unknown; characterState?: unknown; foreshadows?: unknown };
-    if (typeof j.characterState !== 'string') return null;
+    const j = JSON.parse(candidate) as { graph?:unknown; event?: unknown; characterState?: unknown; character?:unknown; foreshadows?: unknown };
+    const alias = !('characterState' in j) && typeof j.character==='string' && /[。！？]/.test(j.character)
+      && typeof j.event==='string' && j.event.trim() && Array.isArray(j.foreshadows) && Array.isArray(j.graph)
+      && Object.keys(j).every(k=>['character','event','foreshadows','graph'].includes(k));
+    const state=alias?j.character:j.characterState;
+    if (typeof state !== 'string') return null;
     const foreshadows = Array.isArray(j.foreshadows)
       ? j.foreshadows
           .map((f) => {
@@ -86,7 +90,7 @@ function toExtract(candidate: string): MemoryExtract | null {
           })
           .filter((f): f is { desc: string } => f !== null)
       : [];
-    return { characterState: j.characterState.trim(), foreshadows,
+    return { characterState: state.trim(), foreshadows,
       ...(Array.isArray(j.graph)?{graph:j.graph}:{}),
       ...(typeof j.event === 'string' ? { event:j.event.trim().slice(0,300) } : {}) };
   } catch {

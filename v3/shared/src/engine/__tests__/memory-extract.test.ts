@@ -3,6 +3,17 @@
  */
 import { describe, expect, it } from 'vitest';
 
+it('仅在记忆对象中兼容误写的 character，不能把人物卡当整章状态',()=>{
+  const raw={character:'小夏留在车站。',event:'第1章列车离开。',foreshadows:[],graph:[]};
+  const parse=(v:unknown)=>parseMemoryExtract(JSON.stringify(v));
+  expect(parse(raw)?.characterState).toBe(raw.character);
+  expect(parse({...raw,characterState:'当前状态'})?.characterState).toBe('当前状态');
+  expect(parse({...raw,characterState:null})).toBeNull();
+  expect(parse({...raw,character:'小夏'})).toBeNull();
+  expect(parse({...raw,event:''})).toBeNull();
+  expect(parse({character:'小夏留在车站。'})).toBeNull();
+});
+
 import {
   foreshadowReminder,
   hashId,
