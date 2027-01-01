@@ -20,6 +20,16 @@ import { buildMacroEnv, scanAndAssemble, type PendingVars } from '../assemble';
 import { finalizeChapter } from '../finalize';
 import { progressOf, type ChainState, type RunOpts } from '../chainState';
 
+// 在完整句之间分配进度，绝不删掉原章纲。引语、倒叙、作者另定节奏时不猜切点。
+function reserveEnding(plot:string){
+  if(/[“”「」『』"《》()（）]|倒叙|插叙|前半|后半|首段|开场就|一开始就/.test(plot))return '';
+  const beats=plot.trim().split(/(?<=[。！？])\s*/u).filter(Boolean);
+  if(beats.length<2)return '';
+  const tail=beats.slice(Math.ceil(beats.length/2)).join('');
+  if(tail.length>360||/不得|禁止|勿|不能|不许|必须|全章|注意|设定|视角|文风/.test(tail))return '';
+  return '除非作者另有安排，以下进展专留后半段，本段暂不写出：'+tail+'\n在它发生之前停笔，勿提前揭示结果。';
+}
+
 /** 一次「组装 → LLM → finalize 入库」的完整单轮（client run 的 server 等价物） */
 export async function runOnce(
   st: ChainState,
@@ -51,12 +61,16 @@ export async function runOnce(
   const assets = await loadAssembleAssets(work, chapterNumber);
   const pending: PendingVars = { work: new Map(), global: new Map() };
   const env = buildMacroEnv(work, assets.cards[0]?.data.name ?? undefined, pending, st.globals);
+  const continuity=view.settings.writingPolicy?.strict?continuityGuide([
+    plan?.plot,view.settings.pinnedState,view.settings.backgroundNote,view.settings.authorNote,
+    opts.initialBuffer?.slice(-800),opts.promptDirective??directive,
+  ].filter(Boolean).join('\n')):'';
   const tail: AssembleTail = {
     kind: 'directive',
     text: [opts.promptDirective ?? directive, instructions(view.settings.writingPolicy,chapterNumber,
       [plan?.title,plan?.plot,directive,opts.promptDirective,opts.initialBuffer?.slice(-800)].filter(Boolean).join('\n'),
       ctxMessages.flatMap(m=>m.chapter&&m.chapter.index<chapterNumber?[{chapter:m.chapter.index,get text(){return m.content}}]:[])),
-      view.settings.writingPolicy?.strict && continuityGuide,
+      continuity,
       rhythm,
       !opts.swipeTarget && view.settings.pinnedState && '作者固定设定：'+view.settings.pinnedState,
       plan?.plot && directive===OUTLINE_DIRECTIVE &&
@@ -82,11 +96,13 @@ export async function runOnce(
   const strictPlan=work.settings.writingPolicy?.strict&&plan?.plot&&flashWriter(prefs)&&
     work.settings.targetChapterWords===4000&&!opts.expandChapter&&
     (partial||(!opts.continuation&&directive===OUTLINE_DIRECTIVE));
-  const pacing=opts.segment
+  const pacing=(opts.segment
     ? partial
       ? '已写 '+bodyLength(partial)+' 字，只补写约 '+opts.segment.words+' 字，承接末句，不重复标题、开头、已完成的动作或对白。直接完成章纲剩余事件，保留时间、转场、物件交接与最后一个动作。'
       : '本段写约 '+opts.segment.words+' 字，只写前半程，最后的行动和结果留给下一段。按剧情安排场景，不要用连续短问短答拖延进展。在完整段落后停笔，不收尾。'
-    : standardPacing;
+    : standardPacing)+
+    '写对白时区分各自的立场、口中的猜测和实际真相。改口要有触发原因，条件与回答不能颠倒。回忆中的年龄用当年时间核算，保持说话人和物件归属清楚。'+
+    (strictPlan&&opts.segment?.parts===2&&opts.segment.part===1&&plan?.plot?reserveEnding(plan.plot):'');
   if(strictPlan && plan){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
@@ -130,7 +146,7 @@ export async function runOnce(
     const guide=[buildSettingsBlock({...cfg,backgroundNote:'',characterState:'',
     },{omitDefaultRelation:implicitRelation}),cfg.customSubGenre,cfg.rollingSummary].filter(Boolean).join('\n');
     const compact:typeof fitted.messages=[
-      {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuityGuide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
+      {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuity+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
       {role:'user',content:(boundary?'以下留给后文，不得提前发生或揭晓，也不要把未来状态当成现在：\n'+boundary+'\n':'')+
         rhythm+'\n本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
         '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果。未说出口的隐情只用行为暗示。只落实上述事件，不加额外谜题。'+
@@ -153,6 +169,12 @@ export async function runOnce(
     opts.segment?.words ?? opts.continueRemaining);
   st.onProgress(progressOf(st, opts.continuation ? 'continuing' : 'generating'));
   const startedAt = Date.now();
+  // 只在计划分段且首段完整落句时换段，截断补写仍紧接上一字符。
+  const joinText=(next:string)=>{
+    const prev=opts.initialBuffer??'';
+    return prev+(strictPlan&&opts.segment&&/[。！？][”」』]?$/.test(prev)&&
+      !/^(?:#|第.{1,10}章)/.test(next)&&/^[^\s，。！？、；：”」』]/u.test(next)?'\n\n':'')+next;
+  };
   const r = await collectWithDefense({
     source: prefs.source,
     model: prefs.model ?? '',
@@ -172,7 +194,7 @@ export async function runOnce(
     // 流式进度：生成过程中即上报「当前章累计正文」（节流落盘），界面可见字数增长——
     // 此前正文整段聚合后才随 saving 一次性出现，生成期间界面只能显示空白或上一章残留
     onText: (textSoFar) =>
-      st.onProgress(progressOf(st, opts.continuation ? 'continuing' : 'generating', (opts.initialBuffer ?? '') + textSoFar)),
+      st.onProgress(progressOf(st, opts.continuation ? 'continuing' : 'generating', joinText(textSoFar))),
   });
   st.inputChars=(st.inputChars??0)+fitted.messages.reduce((n,m)=>n+m.content.length,0);
   st.elapsed=(st.elapsed??0)+Math.max(0,Date.now()-startedAt);
@@ -195,7 +217,7 @@ export async function runOnce(
     activatedIds: fitted.activatedIds,
     startedAt,
     pending,
-    buffer: (opts.initialBuffer ?? '') + r.text,
+    buffer: joinText(r.text),
     initialBuffer: opts.initialBuffer,
     thinking: r.thinking,
     ...(opts.persistMessageId ? { messageId: opts.persistMessageId } : {}),

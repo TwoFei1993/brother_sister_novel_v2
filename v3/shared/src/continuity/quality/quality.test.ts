@@ -1,9 +1,67 @@
 import {it,expect} from 'vitest';
-import {draftProblems} from '../draft';
+import {draftProblems,continuityGuide} from '../draft';
 import {verifiedIssues} from '../verdict';
 import {deadlineHints,revisionRisks,reviewHints,roleNames} from './facts';
 import {adaptationProblems} from './adaptation';
 import {scan,reviewWindow} from '../../manuscript/inspect';
+
+it('相邻段落重复拆卸同一部件只提醒复核，排除重新安装和不同物件',()=>{
+ const check=(s:string)=>reviewHints(s,'',[]).join('');
+ const first='她先解下腰带，再拆护腕。';
+ expect(check(first+'\n腰带最后从腰间解下。')).toContain('重复拆卸');
+ expect(check(first+'又把腰带系好。腰带最后从腰间解下。')).toBe('');
+ expect(check(first+'护腕最后从手上解下。')).toBe('');
+ expect(check(first+'另一条腰带最后从腰间解下。')).toBe('');
+});
+it('接过单据又由另一人连同道具重递时检查交接，明确归还后不提示',()=>{
+ const check=(s:string)=>reviewHints(s,'',[]).join('');
+ const start='部长伸手接过那张纸，低头核对登记表。';
+ const end='小江捡起笔，将笔连同登记表一起递出去。';
+ expect(check(start+end)).toContain('归还');
+ expect(check(start+'部长把登记表还给小江。'+end)).toBe('');
+ expect(check(start+'小江将笔连同借条递出去。')).toBe('');
+ expect(check('慢钟慢五分钟。她把快钟拨回原位。')).toContain('同一座钟');
+ expect(check('慢钟慢五分钟。她把慢钟拨回原位。')).toBe('');
+});
+
+it('专项核对只按剧情开启，演出延长和普通钟点不引入校时道具',()=>{
+ expect(continuityGuide('演出延长二十分钟，七点开场。')).not.toMatch(/慢钟|快钟|时标|台阶|第二天/);
+ expect(continuityGuide('钟面比标准时间慢四分钟。')).toContain('慢钟加');
+ expect(continuityGuide('她从地下室沿台阶回到一楼。')).toContain('行进方向');
+ expect(continuityGuide('事故后第二天。')).toContain('加两天');
+});
+
+it('核对自称、重复字和同场时长，不把转述或两件事直接判成冲突',()=>{
+ const hints=(s:string)=>reviewHints(s,'',[],'',['周安']).join('');
+ expect(hints('“我和周安刚到。”周安说。')).toContain('说话人');
+ expect(hints('“我和周安刚到。”周安的同事说。')).toBe('');
+ expect(hints('“戏看一半半就走了。”\n“我陪他看完了。”')).toContain('一半半');
+ expect(hints('“戏看了一半就走了。”\n“我陪他看完了。”')).toContain('时长');
+ expect(hints('“一半，半碗就够。”')).toBe('');
+});
+
+it('多次夹在汉字中的斜杠指令提示核对，单个路径和技术原话不拦',()=>{
+ expect(draftProblems('他推/goto开门往/gout外走/goto去。').join()).toContain('混入外文');
+ expect(draftProblems('他输入命令/goto开始。')).toEqual([]);
+ expect(draftProblems('她把文件放到/home/user/test目录。')).toEqual([]);
+});
+
+it('续写时核对通话已经结束却仍在计时，排除重新接通和未断线',()=>{
+ const call=(s:string)=>reviewHints(s,'',[]).join('');
+ expect(call('电话已经断了。她放下手机。\n通话时间还在跳。')).toContain('是否同一通电话');
+ expect(call('电话已经断了。她重新拨通。通话时间还在跳。')).toBe('');
+ expect(call('电话还没断。通话时间还在跳。')).toBe('');
+});
+
+it('给复核提供回忆时的年龄和条件回答线索，不把猜测直接算错',()=>{
+ const plot='姐弟核对十二年前的事。';
+ const hints=reviewHints('“我十岁那年。”\n“要是他说不来呢？”\n“你就接他来。”',plot,[],'宋心30岁，宋南二十五岁。',['宋心','宋南']);
+ expect(hints.join()).toContain('宋心约18岁');
+ expect(hints.join()).toContain('宋南约13岁');
+ expect(hints.join()).toContain('你就接他来');
+ expect(reviewHints('“我十岁那年。”',plot,[],'宋心30岁，宋南二十五岁。',[])).toEqual([]);
+ expect(reviewHints('墙上的钟停了。',plot,[],'宋心30岁。',['宋心'])).toEqual([]);
+});
 
 it('改编不把工钱疑问写成断言，不漏掉原文和梗概共有的拒绝',()=>{
  const source='“干一天，不给钱？”“工钱一天八十。”她答：“我不辞职。”';
@@ -120,6 +178,18 @@ it('跨章截止日期提示区分预约和进入当天，不强迫同日分章�
  for(const text of ['“月底当天上午八点，记得过来。”','月底当天上午八点，她会在现场等人。','她定在月底进行决赛。'])
    expect(deadlineHints(text,2,plans)).toEqual([]);
  expect(deadlineHints('月底当天，她来了。',7,plans)).toEqual([]);
+});
+it('开演倒计时与明确时刻差异较大才复核，排除改期和已过场',()=>{
+ const check=(s:string)=>reviewHints(s,'',[]).join('');
+ expect(check('九点还有一场。八点十二分，他放下包。广播说三分钟后开演。')).toContain('倒计时');
+ expect(check('九点还有一场。八点五十七分，他放下包。广播说三分钟后开演。')).toBe('');
+ expect(check('九点开场。八点十二分，临时提前。三分钟后开场。')).toBe('');
+ expect(check('九点开场。八点十二分。一小时后，广播说三分钟后开演。')).toBe('');
+});
+it('未登记人物的职称在下一句重复出现时不强判为段首人物',()=>{
+ const cast=[{name:'唐宁',state:'女，作者'}];
+ expect(reviewHints('唐宁听见陈主任咳嗽。主任的耳机响了，他按住耳机。','',cast)).toEqual([]);
+ expect(reviewHints('唐宁听见陈主任咳嗽。唐宁拿起笔，他写下名字。','',cast).join()).toContain('指代');
 });
 it('句首已经换人时不沿用段首人物性别，未换人仍提示',()=>{
  const people=[{name:'林青',state:'男，编辑'},{name:'唐宁',state:'女，作者'}];

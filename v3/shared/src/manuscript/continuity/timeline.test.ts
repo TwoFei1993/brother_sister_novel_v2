@@ -180,6 +180,28 @@ it('局部修订按原行号应用，忽略空行，不能重复修改或越界'
  expect(patch([2])).toBe(raw.replace('屋里无人。','她在屋里。'));
  for(const indices of [[1,1],[4],[5],[]])expect(()=>patch(indices)).toThrow();
 });
+it('局部修订同样保护唯一章纲原句和作者订正。重复表述可合并，未出现的内容不强补',()=>{
+ const original='车停了。\n小陈签收了包裹。\n尾款由阿容结清。\n车停了。';
+ const patch=(line:number,text='')=>applyRevision(original,JSON.stringify({edits:[{line,text}]}),
+   ['车停了','小陈签收了包裹','尾款由阿容结清','没有出现的句子']);
+ expect(()=>patch(2)).toThrow('修订丢失受保护原句');
+ expect(()=>patch(3,'这笔账没人认。')).toThrow('修订丢失受保护原句');
+ expect(patch(1)).toContain('车停了。');
+ expect(patch(2,'小陈签收了包裹，才抬头。')).toContain('才抬头');
+});
+
+it('局部修订允许多段删除，保留替换条数、重复与越界保护',()=>{
+ const body=Array.from({length:201},(_,i)=>'第'+i+'句话。').join('\n');
+ const edits=Array.from({length:84},(_,i)=>({line:i+2,text:i===0?'改正。':''}));
+ const patch=()=>applyRevision(body,JSON.stringify({edits}));
+ expect(patch().split('\n').filter(Boolean)).toHaveLength(118);
+ expect(patch()).toContain('改正。');
+ edits.push({line:84,text:''});
+ expect(patch).toThrow('行号异常');
+ edits.pop();
+ for(const e of edits.slice(0,61))e.text='替换。';
+ expect(patch).toThrow();
+});
 it('两人各自使用普通手机不算转手，明确给出的物品仍检查',()=>{
  expect(audit([row(1,'林川握着手机。'),row(2,'沈青拿出手机。')])).toEqual([]);
  expect(audit([row(1,'林川把手机交给沈青。'),row(2,'林川拿出手机。')])[0]?.kind).toBe('物品归属');

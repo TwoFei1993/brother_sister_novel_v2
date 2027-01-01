@@ -1,6 +1,50 @@
 import {expect,it} from 'vitest';
 import {adaptationHints,adaptationProblems} from './adaptation';
 
+it.each(['林岚看着拉链。','林岚没有拉上拉链。','拉链被她拉开。','林岚：快点（指着拉链）。','场9 内·拉链车间·日\n林岚：走。','林岚：“我来拉上拉链。”'])('末场只有物件或反向动作仍须复核 %s',s=>{
+ expect(adaptationProblems(s,'林岚拉上背包的拉链。','末镜为林岚拉上背包的拉链。').join()).toContain('末镜');
+});
+it.each(['林岚没说话，把背包拉链拉到了顶。','特写：她将拉链慢慢拉紧。','林岚：走吧。（把拉链拉好）','她捏住拉链，往上一拉。','她拉上了拉链。'])('允许末场动作换写 %s',s=>{
+ expect(adaptationProblems(s,'林岚拉上背包的拉链。','末镜为林岚拉上背包的拉链。')).toEqual([]);
+});
+it.each(['他不拉上拉链。','她看着拉链，把窗帘拉上。','她的手停在拉链上，没有动。','她说：“我已经拉上拉链。”','她不能拉上拉链。'])('排除否定、转述和旁边的物件 %s',s=>{
+ expect(adaptationProblems(s,'她拉上拉链。','末镜为她拉上拉链。').join()).toContain('末镜');
+});
+it.each(['她不慌不忙地拉上拉链。','她把拉链往上拉到尽头。','她拉上拉链，没再回头。','她终于把拉链拉了上去。'])('保留伴随动作 %s',s=>{
+ expect(adaptationProblems(s,'她拉上拉链。','末镜为她拉上拉链。')).toEqual([]);
+});
+it('梗概强调不做动作，或原文没有肯定该动作时不强求执行',()=>{
+ expect(adaptationProblems('她停下。','她不拉上拉链。','末镜为她不拉上拉链。')).toEqual([]);
+ expect(adaptationProblems('她停下。','她没有拉上拉链。','末镜为她拉上拉链。')).toEqual([]);
+});
+it('明确写出单字道具时不能将关门写成开门',()=>{
+ const check=(s:string)=>adaptationProblems(s,'她关上门。','末镜为她关上门。');
+ expect(check('她打开门。').join()).toContain('末镜');
+ expect(check('她把门轻轻带上。')).toEqual([]);
+});
+it('原文和梗概共同指定末镜时，口头吩咐不能替代实际动作',()=>{
+ const source='林岚拉上背包的拉链。';
+ const plan='最后一个动作是林岚替孩子拉上背包的拉链。';
+ const check=(s:string)=>adaptationProblems(s,source,plan).join('');
+ expect(adaptationHints(source,plan).join()).toContain('末镜');
+ expect(check('林岚：记得拉上背包的拉链。')).toContain('末镜');
+ expect(check('林岚拉上背包的拉链。\n场2 外·桥头·日\n两人远去。')).toContain('末镜');
+ expect(check('林岚：走。\n她把背包拉链一拉到底。')).toBe('');
+ expect(check('林岚（拉上拉链）：走吧。')).toBe('');
+ expect(adaptationProblems('林岚：走。','背包丢了。',plan)).toEqual([]);
+});
+it('同场明确避开的词不能立即说出口，转场、改口与普通动作放行',()=>{
+ const cue='两人谁都避开“欠款”两个字。';
+ const speech='小吴：欠款我来还。';
+ const check=(s:string)=>adaptationProblems(s,'').join('');
+ expect(check(cue+'\n'+speech)).toContain('欠款');
+ expect(check(cue+'\n场2 内·客厅·夜\n'+speech)).toBe('');
+ expect(check(cue+'\n小吴却突然改口。\n'+speech)).toBe('');
+ expect(check('她避开“欠款”两个字旁边的污渍。\n'+speech)).toBe('');
+ expect(check('老张避开“欠款”两个字。\n'+speech)).toBe('');
+ expect(adaptationHints('','两人抢着承认自己迟到。').join()).toContain('自认');
+});
+
 const source='“试工一天，不给钱？”师傅说：“工钱一天八十。”';
 const decision='她说：“我不辞职。”';
 const plan='她拒绝辞职。';

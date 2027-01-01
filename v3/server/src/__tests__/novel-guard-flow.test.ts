@@ -14,6 +14,26 @@ const partial=sample(1200).replace(/.{12}/gu,'$&\n\n').trim();
 const reply=(text:string,finish='stop')=>({sse:{text,finish}});
 const prompt=(i:number)=>JSON.stringify(calls[i]?.messages);
 
+it('修订复审一条伪引文不能抹掉另一条已核实意见，也不允许把意见写到基稿',async()=>{
+  await seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
+  const raw='柜台前出现错别字。'+sample(1880);
+  const revised='小吴先拿到了钥匙。钥匙一直在老赵身上。'+sample(1880);
+  const judge=(issues:object[])=>({json:JSON.stringify({plot:true,characters:true,continuity:false,instructions:true,issues})});
+  mockUpstream([reply(raw),judge([{scope:'single',issue:'错别字',evidence:'柜台前出现错别字。',fix:'改正'}]),
+    {json:revised},judge([
+      {scope:'conflict',issue:'伪引文',evidence:'不存在的引文',prior:'钥匙一直在老赵身上。',fix:'无依据的修法'},
+      {scope:'conflict',issue:'钥匙持有人矛盾',evidence:'小吴先拿到了钥匙。',prior:'钥匙一直在老赵身上。',fix:'核对交接'},
+    ])]);
+  const result=await runOrchestrate({prefs:{...PREFS,semanticReview:true}});
+  expect(result.failed).toContain('引文');
+  expect(calls).toHaveLength(4);
+  const row=(await readMessages())[0]!;
+  expect(row.content).toBe(raw);
+  expect(row.swipes[0]!.review?.issues.join()).not.toContain('钥匙持有人');
+  expect(row.swipes[1]!.review?.issues.join()).toContain('钥匙持有人矛盾');
+  expect(row.swipes[1]!.review?.issues.join()).not.toContain('无依据的修法');
+});
+
 it.each(['pass','conflict','invented','single'])('纸张提示仅供复核，缺少依据保留原文 %s',async mode=>{
   const chapterOutlines=[{index:1,title:'签收',plot:'她翻过半张申请。'}];
   await seedWork(mkWork({chapterOutlines,writingPolicy:{...blankPolicy,strict:true}}));
@@ -72,6 +92,9 @@ it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、�
   const result=await runOrchestrate({outline:true,directive:OUTLINE_DIRECTIVE,
     prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking,maxTokens}});
   expect(wires[0]).toContain('本段写约 2000 字');
+  expect(wires[0]).toContain('本段暂不写出：林宁将货单交给小杨。');
+  expect(wires[0]).toContain('回忆中的年龄');
+  expect(wires[0]).not.toMatch(/慢钟加|独立时标不重复校正|台阶编号|事件后第二天按/);
   expect(wires[0]).not.toContain('完整收束');
   expect(wires).toHaveLength(last?2:1);
   if(last){
@@ -85,6 +108,9 @@ it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、�
     }
     expect(wires[1]).toContain('补写约 '+(written<4000?4000-written:5000-written)+' 字');
     expect(wires[1]).toContain(first.slice(-20));
+    expect(wires[1]).not.toContain('本段暂不写出');
+    expect(wires[1]).toContain('各自的立场');
+    expect(wires[1]).not.toContain('慢钟加');
     expect(wires[1]).toContain('只从林宁视角叙述');
     expect(wires[1]).toContain('完整收束');
     expect(wires[1]).not.toContain('第一行写');
@@ -93,6 +119,7 @@ it.each(checkpoints)('严格标准章首段 $written 字、思考 $thinking、�
   const rows=await readMessages();
   expect(rows).toHaveLength(1);
   expect(rows[0]!.content.replace(/\s/g,'')).toBe(first.replace(/\s/g,'')+last);
+  if(last)expect(rows[0]!.content).toContain(first.slice(-8)+'\n\n'+last.slice(0,6));
 });
 
 it('严格章续写失败保留首段和标题，不能把半章算成已通过',async()=>{
@@ -162,7 +189,8 @@ it.each([true,false])('严格单章保留基调与未回收伏笔，附加预设
   if(!enabled)expect(wire).toContain('留给后文');
 });
 
-it.each(['end_turn','max_tokens','retry','invalid'])('流式精简保护章纲与作者订正，截断或错行不入库 %s',async scenario=>{
+it.each(['end_turn','max_tokens','retry','invalid','deletePlot','deleteFact'])('流式修订保护章纲与作者订正，截断或错行不入库 %s',async scenario=>{
+  const deletion=scenario==='deletePlot'?2:scenario==='deleteFact'?3:0;
   const finish=scenario==='max_tokens'?scenario:'end_turn';
   const malformed=scenario==='retry'||scenario==='invalid';
   const action='林宁把钥匙交给姐姐';
@@ -173,14 +201,15 @@ it.each(['end_turn','max_tokens','retry','invalid'])('流式精简保护章纲�
   await writeFile(join(process.env.DATA_DIR!,'secrets.json'),JSON.stringify({
     claude:{apiKey:'mock-writer'},zhipu:{apiKey:'mock-review'}
   }));
-  const lines=Array.from({length:11},(_,i)=>sample(5060).slice(i*460,i*460+459)+'。');
+  const lines=Array.from({length:deletion?9:11},(_,i)=>sample(5060).slice(i*460,i*460+459)+'。');
   lines.splice(1,0,action+'。',replacement+'。');
+  if(deletion)lines.push(sample(6000).slice(4400,4400+4999-lines.join('').length)+'。');
   const original=lines.join('\n');
   let writes=0;
   vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
     const request=JSON.parse(String(init.body)) as {stream?:boolean};
     if(String(url).includes('bigmodel.cn')){
-      const needsEdit=malformed&&writes===1;
+      const needsEdit=(malformed||deletion>0)&&writes===1;
       const issues=needsEdit?[{scope:'single',issue:'错别字',evidence:lines[0]!.slice(0,10),fix:'修正首段'}]:[];
       const content=JSON.stringify({plot:true,characters:true,continuity:true,instructions:!needsEdit,issues});
       return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
@@ -190,7 +219,9 @@ it.each(['end_turn','max_tokens','retry','invalid'])('流式精简保护章纲�
     if(writes===3)expect(String(init.body)).toContain('段号无效');
     const bad=JSON.stringify({remove:[4],edits:[{line:999,text:'错位内容。'}]});
     const good=JSON.stringify({remove:[4],edits:[{line:1,text:'改正首段。'+lines[0]!.slice(10)}]});
-    const chunks=writes===1?['# 第1章 签收\n'+original]:malformed?[writes===2||scenario==='invalid'?bad:good]:['{"remove":[2,','3,4]}'];
+    const chunks=writes===1?['# 第1章 签收\n'+original]
+      :deletion?[JSON.stringify({edits:[{line:deletion,text:''}]})]
+      :malformed?[writes===2||scenario==='invalid'?bad:good]:['{"remove":[2,','3,4]}'];
     const events=[
       ...chunks.map(text=>({type:'content_block_delta',delta:{type:'text_delta',text}})),
       {type:'message_delta',delta:{stop_reason:writes===1?'end_turn':finish}},{type:'message_stop'}
@@ -201,6 +232,12 @@ it.each(['end_turn','max_tokens','retry','invalid'])('流式精简保护章纲�
     prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking:false}});
   const [chapter]=await readMessages();
   expect(chapter.swipes[0].content).toContain(lines[3]);
+  if(deletion){
+    expect(result.failed).toContain('关键原句');
+    expect(chapter.content).toBe(original);
+    expect(chapter.swipes).toHaveLength(1);
+    return;
+  }
   if(malformed){
     expect(writes).toBe(3);
     expect(chapter.content).not.toContain('错位内容');

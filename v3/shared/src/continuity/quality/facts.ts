@@ -132,8 +132,81 @@ function countHints(text:string,plot:string,people:Person[],pinned:string){
  return hints;
 }
 
+function dialogueChecks(text:string,plot:string,pinned:string,names:readonly string[]){
+ const hints:string[]=[];
+ for(const m of text.matchAll(/“([^“”\n]{2,100})”([\p{Script=Han}]{2,6}?)(?:说|问|答|喊|道)(?=[。，：！？\n]|$)/gu)){
+   const speaker=m[2]!;
+   if(names.includes(speaker)&&['我和','我跟','我与','我、'].some(prefix=>m[1]!.includes(prefix+speaker))){
+     hints.push('核对说话人是否把自己又列为另一个人，排除同名、转述和玩笑：'+m[0]);
+     break;
+   }
+ }
+ const doubled=/[看听走读写]了?一半半[^。\n]{0,8}/.exec(text);
+ if(doubled)hints.push('核对是否误叠字，排除有意口吃：'+doubled[0]);
+ const duration=/([看听]了?一半半?就(?:出来|离开|走|回去))[^]{0,1600}?([看听]完了|站了整场)/.exec(text);
+ if(duration)hints.push('核对「'+duration[1]+'」与「'+duration[2]+'」的时长是否冲突，须确认是同一场、同一人且未中途返回。');
+ const years=new Set([...plot.matchAll(/(?<![零一二三四五六七八九十百千万两\d])([零一二三四五六七八九十两\d]{1,3})年前/g)].map(m=>numberOf(m[1]!)));
+ if(years.size===1&&/[一二三四五六七八九十两\d]岁/.test(text)){
+   const [ago]=years;
+   const ages:string[]=[];
+   for(const name of new Set(names)){
+     if(!name||name.length>12)continue;
+     const suffix=pinned.split(name);
+     if(suffix.length<2)continue;
+     const age=suffix[1]!.match(/^(?:今年|现年|，今年|，现年)?([零一二三四五六七八九十两\d]{1,3})岁/);
+     if(!age||!ago)continue;
+     const at=numberOf(age[1]!)-ago;
+     if(at>=0&&at<120)ages.push(name+'约'+at+'岁');
+   }
+   if(ages.length)hints.push('若设定为现龄，'+ago+'年前'+ages.slice(0,6).join('、')+'。按对话轮次辨认我和你，区分当年与现在，生日差、玩笑和反问不直接判错。须引用正文与原始依据，禁止引用本提示。');
+ }
+ const phone=/((?:电话|通话)(?:已经|已)?(?:断了|结束了|挂断了))([^]{0,700}?)(通话(?:时间|计时|时长)(?:还在|仍在|仍然在)(?:跳|走|增加|继续))/.exec(text);
+ if(phone&&!/重拨|打回|回拨|又打|再拨|重新|来电|接起|接通|拨通|另一通|第二通/.test(phone[2]!))
+   hints.push('核实「'+phone[1]+'」和「'+phone[3]+'」是否同一通电话，排除误以为挂断、重拨或其他设备。');
+ const conditional=/(?:要是|如果|万一)[^。！？\n]{0,20}(?:不|没|拒绝)[^。！？\n]{1,12}？[”」]?\s*[“「]?(?:那|就|你就|我就)[^。！？\n]{1,26}/.exec(text);
+ if(conditional)hints.push('核对否定条件与回答是否接反，排除故意反对、玩笑与反讽：'+conditional[0]);
+ return hints;
+}
+
+function countdownHint(text:string){
+ const n='([零〇两一二三四五六七八九十0-9]{1,3})';
+ const time=n+'点(?:整|'+n+'分)?';
+ const plan=new RegExp(time+'(?:还有一场|开场|开演)','g');
+ const clock=new RegExp(time,'g');
+ for(const m of text.matchAll(new RegExp(n+'分钟后开[场演]','g'))){
+   const near=text.slice(Math.max(0,m.index-1000),m.index);
+   const start=[...near.matchAll(plan)].at(-1);
+   const now=[...near.matchAll(clock)].at(-1);
+   if(!start||!now||start.index>=now.index||near.length-now.index>600)continue;
+   if(/改期|提前|推迟|延迟|另(?:一场|有安排)|散场|次日|第二天|小时后|分钟后|过了|转眼/.test(near.slice(start.index)))continue;
+   const minutes=(v:RegExpMatchArray)=>numberOf(v[1]!)*60+numberOf(v[2]??'零');
+   const gap=(minutes(start)-minutes(now)-numberOf(m[1]!)+1440)%720;
+   if(gap>=15&&gap<=705)return '核对开演倒计时是否留足过渡：'+start[0]+'、'+now[0]+'、'+m[0]+'。排除不同场次或省略的时间。';
+ }
+}
 export function reviewHints(text:string,plot:string,people:Person[],pinned='',knownNames=people.map(p=>p.name)){
  const hints:string[]=[];
+ const countdown=countdownHint(text);
+ if(countdown)hints.push(countdown);
+ for(const m of text.matchAll(/先(解下|拆下|取下|摘下|卸下|脱下)([\u4e00-\u9fff]{2,8})[，。；]/g)){
+   const after=text.slice(m.index+m[0].length,m.index+220);
+   const repeat=new RegExp('(?:^|[。！？；\\n])\\s*'+m[2]+'(?:最后|这才|随后)(?:从[^，。！？\\n]{1,8})?'+m[1]).exec(after);
+   if(!repeat||/(?:又|重新|再).{0,10}(?:系好|系上|装上|扣好|穿上|戴上|挂上|绑好|固定好)|装回|放回|另一|第二件/.test(after.slice(0,repeat.index)))continue;
+   hints.push('核对是否重复拆卸同一部件，排除重装、不同物件和回述：'+m[0]+'…'+repeat[0].trim());
+   break;
+ }
+ const clockSwitch=/(慢钟|快钟)[^。！？\n]{0,36}[。！？]\s*[^。！？\n]{0,15}把(快钟|慢钟)拨/.exec(text);
+ if(clockSwitch&&clockSwitch[1]!==clockSwitch[2])
+   hints.push('确认是否同一座钟被说成既快又慢，排除两个时钟：'+clockSwitch[0]);
+ for(const m of text.matchAll(/连同(申请|文件|登记表|合同|单据|借条|收据|信封|证件|票根)(?:表|书|单)?(?:一起|一并)?递/g)){
+   const context=text.slice(Math.max(0,m.index-600),m.index);
+   const at=context.lastIndexOf('接过');
+   if(at<0)continue;
+   const handoff=context.slice(at);
+   if(!handoff.slice(0,85).includes(m[1]!)||/还给|交还|归还|拿回|取回|递回|退回|递还|另一|第二份|副本/.test(handoff))continue;
+   hints.push('核对「'+handoff.slice(0,45)+'」到「'+m[0]+'」之间是否漏写归还。先区分递交人、接收人、转交第三人和不同物件。');
+   break;
+ }
  const outcome=outcomeHint(text,plot);
  if(outcome)hints.push(outcome);
  const caller=callerHint(text,plot);
@@ -177,6 +250,8 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
        const context=last<0?before:before.slice(last+name.length);
        if(relative.test(context))continue;
        const previous=(context.split(/[，。！？；]/).at(-1)??'').replaceAll('其他','');
+       const title=previous.match(/^(经理|主任|老师|医生|师傅|队长|老板|店长|局长|护士)的/)?.[1];
+       if(title&&!name.endsWith(title)&&context.slice(0,context.lastIndexOf(previous)).includes(title))continue;
        const next=narration.slice(at+2).split(/[，。！？；]/)[0]!.replaceAll('其他','');
        const expected=wrong==='他'?'她':'他';
        if(previous.includes(wrong)||previous.includes(expected)||next.includes(expected))continue;
@@ -194,7 +269,7 @@ export function reviewHints(text:string,plot:string,people:Person[],pinned='',kn
      hints.push('事故日'+event[1]+'，事故后第二天按加两日核算；确认「'+note[0]+'」是否同一事件，勿混算首日');
  }
  if(/结论撤销.{0,16}责任撤销/.test(text))hints.push('区分被撤销的原结论与新复核结论，检查归档措辞');
- return [...new Set([...hints,...countHints(text,plot,people,pinned)])].slice(0,8);
+ return [...new Set([...hints,...dialogueChecks(text,plot,pinned,knownNames),...countHints(text,plot,people,pinned)])].slice(0,8);
 }
 
 /** 区分约定日期和实际进入该日的叙述。跨章同日叙事合理，只提示复核。 */

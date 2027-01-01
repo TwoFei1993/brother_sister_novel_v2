@@ -43,8 +43,54 @@ function keepsJob(script:string){
  }
  return staying.size>0;
 }
+const closingVerbs:Readonly<Record<string,RegExp>>={
+ 拉上:/拉(?:了|到|到了|至)?(?:上|好|紧|拢|底|顶|尽头)|往上一拉|一拉到底|拉合|合拢/,
+ 关上:/关(?:了)?(?:上|好|紧|严|闭)|合上|带上|掩上|闭合/,
+ 锁上:/上锁|落锁|锁(?:了)?(?:上|好|紧|住|死)/,
+ 扣上:/扣(?:了)?(?:上|好|紧|住|牢)|系好|扣合/,
+ 合上:/合(?:了)?(?:上|拢|起)|盖上|闭合|关上|阖上/,
+ 打开:/打开|推开|拉开|掀开|开启|翻开|拧开|开了|开门|开窗/,
+ 放下:/放(?:了)?(?:下|到|回|在|上)|搁(?:下|在|到)|置于/,
+ 拿起:/拿(?:了)?起|拿起来|捡起|拾起|抓起|捧起|拎起|取过|拿过/,
+ 戴上:/戴(?:了)?(?:上|好|在)|套上|佩戴/,
+ 摘下:/摘(?:了)?下|摘掉|取下|脱下|摘下来|摘去/,
+};
+const unrealized=/(?:没有|不曾|不肯|还没|没能|没|未|别|准备|试图|打算|想要|正要|不要|不敢|差点|不能|拒绝|忘了|不$)/;
+/** 只有原文末句逐字印证梗概指定的物件动作才核验。 */
+function finalAction(source:string,synopsis:string){
+ const cue=/(?:最后一个动作是|最后一镜是|末镜为)([^，。！？\n]{1,50})[。！\s]*$/.exec(synopsis);
+ if(!cue)return;
+ const action=/((拉上|关上|锁上|扣上|合上|打开|放下|拿起|戴上|摘下)(?:[\u4e00-\u9fff]{1,8}的)?([\u4e00-\u9fff]{2,5}|门|窗|锁|帽|伞|书|灯))$/.exec(cue[1]!);
+ const ending=source.trimEnd().replace(/[。！]$/,'').split(/[，。！？；\n]/).at(-1)!;
+ if(!action||!ending.endsWith(action[1]!))return;
+ if(unrealized.test(cue[1]!.slice(0,action.index))||unrealized.test(ending.slice(0,-action[1]!.length)))return;
+ return {cue:cue[1]!,object:action[3]!,verb:closingVerbs[action[2]!]!};
+}
+function showsAction(script:string,{object,verb}:NonNullable<ReturnType<typeof finalAction>>){
+ const last=script.split(/^场\d+[ \t][^\n]*/m).at(-1)??'';
+ return last.split('\n').some(line=>{
+   const stage=line.replace(/^\s*(?:特写|镜头|画面|动作|近景)[：:]/,'').replace(/“[^”]*”|「[^」]*」/g,'');
+   const directions=[stage.split(/[：:]/,1)[0]!,...Array.from(stage.matchAll(/[（(]([^）)]+)[）)]/g),m=>m[1]!)];
+   return directions.some(s=>s.split(/[。！？；]/).some(sentence=>{
+     if(!sentence.includes(object))return false;
+     return sentence.split(/[，,]/).some((clause,i,parts)=>{
+       const match=verb.exec(clause);
+       if(!match||unrealized.test(clause.slice(0,match.index)))return false;
+       if(clause.includes(object))return true;
+       // “捏住拉链，往上一拉”沿用前一分句的受事，另有宾语则不能借用。
+       return parts[i-1]?.includes(object)&&!/[把将]/.test(clause)&&
+         /^(?:了|去|来|上去|起来|了起来)?$/.test(clause.slice(match.index+match[0].length));
+     });
+   }));
+ });
+}
 export function adaptationHints(source:string,synopsis=''){
  const hints=missingIds(source,synopsis).map(id=>'梗概编号'+id+'在切片未找到，保留身份待查，勿编造缺失数字');
+ const end=finalAction(source,synopsis);
+ if(end)hints.unshift('末镜明确演出「'+end.cue+'」，用动作收住，不用口头吩咐代替。');
+ if(/争着|抢着|争相/.test(synopsis)&&/承认自己|认错|揽责/.test(synopsis))
+   hints.push('核对每个人自认的责任，别把“我做的”反写成指责对方。区分人物误解和最后真相，物证揭开前不让人物提前持有。');
+ if(/通话|电话/.test(synopsis))hints.push('来电、接通、挂断的顺序要清楚。地点随场头切换，角色不要重复进场。');
  if(paidWork(source))hints.push('原文“不给钱？”是追问，后文明确了报酬。保留答复，不把疑问改成断言。');
  if(refusesResignation(source,synopsis))hints.push('原文和梗概都要求拒绝辞职，请让当事人明确说出要保留工作的决定。');
  if(/视频|通话/.test(source))hints.push('分清通话双方所在地点。未到场的人不能隔着屏幕递物，转场时交代到达。');
@@ -55,8 +101,27 @@ export function adaptationHints(source:string,synopsis=''){
  return [...hints,...closingChecks(source,synopsis)];
 }
 
+function avoidedWord(script:string){
+ for(const scene of script.split(/^场\s*\d+/gm)){
+   const lines=scene.split('\n').map(s=>s.trim()).filter(Boolean);
+   for(const [i,line] of lines.entries()){
+     const word=/(?:谁(?:都|也)|两人都|众人都)避开(?:了)?“([^”]{2,6})”(?:这)?[两二三四五六]个字[。！]$/.exec(line)?.[1];
+     if(!word||/^[^：:]{1,12}[：:]/.test(line))continue;
+     for(const next of lines.slice(i+1,i+4)){
+       const speech=/^[^：:]{1,12}[：:](.+)$/.exec(next)?.[1];
+       if(!speech||/改口|突然|却又|还是说/.test(next))break;
+       if(speech.includes(word))return word;
+     }
+   }
+ }
+}
+
 export function adaptationProblems(script:string,source:string,synopsis=''){
  const issues=[...textProblems(script),...closingChecks(source,synopsis,script)];
+ const end=finalAction(source,synopsis);
+ if(end&&!showsAction(script,end))issues.push('末镜未在动作中交代「'+end.object+'」，请演出「'+end.cue+'」。');
+ const avoided=avoidedWord(script);
+ if(avoided)issues.push('同场动作写明众人避开「'+avoided+'」，紧接着的对白却直接说出，请统一或交代改口。');
  if(paidWork(source)&&deniesPayment(script))
    issues.push('原文已明确报酬，不要把“不给钱？”的疑问改成不给钱的断言');
  if(refusesResignation(source,synopsis)&&!keepsJob(script))

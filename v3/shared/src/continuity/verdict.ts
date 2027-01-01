@@ -2,7 +2,13 @@ import {inspectIssue} from './evidence';
 import {ReviewEvidenceSchema} from '../message';
 
 export const unverifiedPrefix='缺少引文，仅供人工核对：';
-export class EvidenceError extends Error {}
+export class EvidenceError extends Error {
+  readonly verified:readonly string[];
+  constructor(message:string,verified:readonly string[]=[]){
+    super(message);
+    this.verified=verified;
+  }
+}
 
 // 只移回模型明确引出的本章章纲原话，不替它推测证据或覆盖已填的 prior。
 function citedPlot(issue:string,plot:string){
@@ -19,10 +25,14 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
   if(!v.issues.length)throw new EvidenceError('模型未提供具体问题和原文引文，请重新复核');
 
   const issues:string[]=[];
+  let failure='';
   for(const item of v.issues){
     if(typeof item==='string'){
       // 旧通道的文字意见仅作待核记录，不能单独触发自动修订。
-      if(strict&&!objective)throw new EvidenceError('模型未提供可核对的引文：'+item.slice(0,160));
+      if(strict&&!objective){
+        failure||='模型未提供可核对的引文：'+item.slice(0,160);
+        continue;
+      }
       issues.push(strict?unverifiedPrefix+item:item);
       continue;
     }
@@ -34,9 +44,11 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
       ?[...settings,quote]:settings;
     const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,sources,strict&&!v.continuity);
     if(!anchored){
-      throw new EvidenceError('模型'+reason+'，保留原稿：'+item.issue.slice(0,120));
+      failure||='模型'+reason+'，保留原稿：'+item.issue.slice(0,120);
+      continue;
     }
     issues.push(anchored.issue+'。证据：'+anchored.evidence+(anchored.prior?'。对照：'+anchored.prior:'')+'。修法：'+anchored.fix);
   }
+  if(failure)throw new EvidenceError(failure,issues.filter(s=>!s.startsWith(unverifiedPrefix)));
   return issues;
 }

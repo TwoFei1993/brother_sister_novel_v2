@@ -27,9 +27,9 @@ export function trimAnchors(plot:string,body:string){
 }
 
 export const revisionPrompt='只修复 fixes 里的事实错误，逐一改完关联句，服从章纲和固定事实。前文不可修改，以前文结尾为起点调整本章，不要为了圆场虚构额外交接。' +
-  '正文是带行号的段落。不要重写没问题的部分，禁止发明替代线索和新剧情。' +
+  '正文是带行号的段落。不要重写没问题的部分，禁止发明替代线索和新剧情。改对白前确认每句是谁说的，核对改动前后的相邻问答、否定条件、年龄与动作。保留原先正确的说话人和数字，别把修法中的举例当成事实。' +
   '只输出 JSON {"edits":[{"line":1,"text":"该行替换后的完整正文"}]}，每个原行号限用一次。' +
-  '只列要改的行，删除用空串，补充直接写在对应行。不要输出行号前缀、标题、分析或格式标记。';
+  '只列要改的行，删除用空串，补充直接写在对应行。最多替换60段，含删除在内合计最多300段，确保修改后仍在range内。preserve中每条原句至少保留一处。不要输出行号前缀、标题、分析或格式标记。';
 
 const patches=z.strictObject({
   edits:z.array(z.strictObject({
@@ -47,8 +47,13 @@ export function numbered(text:string,withLength=false){
   return locations(text).map((pos,i)=>'['+(i+1)+'] '+(withLength?'（'+lines[pos]!.replace(/\s/g,'').length+'字）':'')+lines[pos]).join('\n');
 }
 
-export function applyRevision(original:string,raw:string){
-  const {edits}=patches.parse(JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,'')));
+const localPatches=patches.extend({
+  edits:z.array(patches.shape.edits.element).min(1).max(300)
+    .refine(items=>items.filter(item=>item.text).length<=60),
+});
+
+export function applyRevision(original:string,raw:string,preserve:readonly string[]=[]){
+  const {edits}=localPatches.parse(JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,'')));
   const lines=original.split('\n');
   const positions=locations(original);
   const seen=new Set<number>();
@@ -58,7 +63,9 @@ export function applyRevision(original:string,raw:string){
     seen.add(line);
     lines[pos]=text;
   }
-  return lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  const edited=lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  if(preserve.some(s=>s&&original.includes(s)&&!edited.includes(s)))throw Error('修订丢失受保护原句');
+  return edited;
 }
 
 const trimRules='你是编辑。当前正文超长，从带编号的正文中选择可以独立删除的整段，优先反复说明、重复动作和环境描写。' +
@@ -100,8 +107,7 @@ export function trimRevision(original:string,raw:string,min:number,max:number,ma
       // 删除清单是候选项。优先保住明确订正的事实，篇幅交由下一轮复审。
       remove.delete(line);
     }
-    original=applyRevision(original,JSON.stringify({edits:changes.edits}));
-    if(protectedPhrases.some(s=>!original.includes(s)))throw Error('修订丢失受保护原句');
+    original=applyRevision(original,JSON.stringify({edits:changes.edits}),protectedPhrases);
     if(original.replace(/\s/g,'').length<min)throw Error('修订后低于篇幅下限');
   }
   const lines=original.split('\n');

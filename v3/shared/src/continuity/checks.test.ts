@@ -88,6 +88,15 @@ it('任意起点连续照搬160字也能定位，159字和未来章节不误报'
  expect(reusedPassage('风'+copy.slice(1)+'雪',3,rows)).toBeUndefined();
  expect(reusedPassage(copy,1,rows)).toBeUndefined();
 });
+it('分行问答报时带回事件背景，不能仅靠相同的几分钟挤掉预定时刻',()=>{
+  const rows=[{chapter:{index:1},content:'“晚饭几点？”\n“九点。”\n\n她回头问：“下一场几点？”\n\n“七点。”\n挂钟慢了五分钟。'}];
+  const text='五点四十分，喇叭响了。\n“五分钟后开演。”';
+  const answers=timeEvidence(text,2,rows);
+  expect(answers.some(x=>x.includes('下一场几点？')&&x.includes('七点。'))).toBe(true);
+  expect(answers.join('')).not.toContain('九点');
+  expect(timeEvidence('五分钟后发车。',2,rows).join('')).not.toContain('七点');
+  expect(timeEvidence(text,1,rows)).toEqual([]);
+});
 it('跨章取回正文中部的时刻证据，只读当前版本，不误取未来和无关时刻',()=>{
   const rows=[
     {chapter:{index:2},content:'餐厅九点半开门。\n船钟两点零七分敲响，钟远随即预警。\n'+body.repeat(10)},
