@@ -1,4 +1,5 @@
 import {missingIds} from './facts';
+import {closingChecks} from './closing';
 import {textProblems,numberOf} from './text';
 
 export const fidelityGuide='逐章对照谁向谁借出或借入、谁接收、抄录、转报或没有转报，保留否定及证据的版本顺序。不得拼接不同版本的处理步骤。保留车号等识别信息、求援行动及救援结果。分清实际时刻、表盘读数和独立时标，逐字核对日期。场头只用“场1 内·地点·日”这类格式，地点用中文，场号从1连续递增。';
@@ -51,11 +52,11 @@ export function adaptationHints(source:string,synopsis=''){
  if(/借/.test(source))hints.push('写清物主、借用者与归还者，避免“借我的”这类歧义');
  if(/报警/.test(source)&&/救生圈/.test(source))hints.push('交代报警及落水者的最终状态');
  if(/静默版/.test(source)&&/底噪/.test(source))hints.push('分别交代静默版与填入底噪的版本');
- return hints;
+ return [...hints,...closingChecks(source,synopsis)];
 }
 
 export function adaptationProblems(script:string,source:string,synopsis=''){
- const issues=textProblems(script);
+ const issues=[...textProblems(script),...closingChecks(source,synopsis,script)];
  if(paidWork(source)&&deniesPayment(script))
    issues.push('原文已明确报酬，不要把“不给钱？”的疑问改成不给钱的断言');
  if(refusesResignation(source,synopsis)&&!keepsJob(script))

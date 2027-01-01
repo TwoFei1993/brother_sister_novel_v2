@@ -5,6 +5,27 @@ const source='“试工一天，不给钱？”师傅说：“工钱一天八十
 const decision='她说：“我不辞职。”';
 const plan='她拒绝辞职。';
 
+const contract='周平在新表的借款人栏签字，孙宁在担保人栏背面签字。';
+const end='两人寄出合同。周平领回证件，去学校试上第一堂课，以孩子挥手收束全书。';
+const original=contract+'周平寄出合同，认领了证件。上课铃响了。';
+it('明确分工的两处签字不能合并给一个人，保留正确动作和不确定表述',()=>{
+  expect(adaptationHints(original,contract).join()).toContain('借款人栏');
+  for(const bad of ['孙宁最终在借款人栏、担保人栏背面签下名字。','孙宁在借款人栏签名。']){
+    expect(adaptationProblems(bad,original,contract).join()).toContain('签字');
+  }
+  for(const ok of [contract,'周平和孙宁分别在借款人栏、担保人栏签字。','孙宁没有在借款人栏签字。','孙宁在借款人栏签字？','假如孙宁在借款人栏签字。']){
+    expect(adaptationProblems(ok,original,contract)).toEqual([]);
+  }
+  expect(adaptationProblems('孙宁在借款人栏签字。','只有姓名周平与孙宁',contract)).toEqual([]);
+});
+it('明确收束且原文和梗概共同支持的多项结局同时缺失才拦截',()=>{
+  expect(adaptationProblems(contract,original,contract+end).join()).toContain('收尾');
+  expect(adaptationProblems('他们把合同投进邮筒，取回证件，开始授课。',original,contract+end)).toEqual([]);
+  expect(adaptationProblems(contract,original,end.replace('收束全书','作铺垫'))).toEqual([]);
+  expect(adaptationProblems(contract,'没有寄出合同。',end)).toEqual([]);
+  expect(adaptationProblems(contract,original,'两人并未寄出合同，也没有领回证件。以离别收束全书。')).toEqual([]);
+});
+
 it.each(['别辞职！','你不辞职？','我不得不辞职。','我不再继续工作。','我没有理由辞职吗？','这事不容推辞。',
  '我没说过不辞职。','我无法继续工作。','明天不能继续上班。','请你继续工作。','我不辞而别。'])(
  '劝说、疑问、反向表态及无关词不能代替决定：%s',line=>{

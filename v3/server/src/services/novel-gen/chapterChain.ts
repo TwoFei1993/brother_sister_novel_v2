@@ -23,6 +23,7 @@ import { parseChapterTitle } from '@shared/engine/prompt/postprocess';
 import { SEGMENT_WORDS } from '@shared/engine/prompt/novel/requirements';
 import {
   buildContinueDirective,
+  OUTLINE_DIRECTIVE,
   calcOutputBudget,
   isChapterRestart,
   isReplayedContinuation,
@@ -144,18 +145,20 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
   // 重试复用同一 targetId：入库按 messageId 幂等 upsert，重试结果覆盖首次无效行
   const targetId = randomUUID();
   const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
-  const single=tw===4000 && flashWriter(st.prefs) && st.prefs.semanticReview &&
+  const strictStandard=tw===4000 && flashWriter(st.prefs) && st.prefs.semanticReview &&
     st.work.settings.writingPolicy?.strict && st.prefs.thinking===false && (st.prefs.maxTokens??8192)>=8192;
-  const parts = single?1:Math.max(1, Math.ceil(tw / SEGMENT_WORDS));
+  const checkpoint=strictStandard&&directive===OUTLINE_DIRECTIVE;
+  const firstWords=checkpoint?tw/2:SEGMENT_WORDS;
+  const parts = strictStandard&&!checkpoint?1:Math.max(1, Math.ceil(tw / firstWords));
   const thinkingOn = st.prefs.thinking ?? !flashWriter(st.prefs);
   // 段预算 = 段目标字数直算（+600 旧 buffer 移除——「写满预算」型模型下 buffer 就是超写额度）
-  const segmentBudget = calcOutputBudget(SEGMENT_WORDS, thinkingOn, 1);
+  const segmentBudget = calcOutputBudget(firstWords, thinkingOn, 1);
   st.interrupted = undefined;
   st.inputChars=0;
   st.elapsed=0;
   st.reviewContext = undefined;
   st.chapterText = ''; // 换章重置（进度 text）
-  const seg1 = parts > 1 ? { part: 1, parts, words: SEGMENT_WORDS } : undefined;
+  const seg1 = parts > 1 ? { part: 1, parts, words: firstWords } : undefined;
   // 第 1 段：段级预算（写满即停，后续段自动续写）+ 分段要求块（非末段不收尾）
   let msg = await runOnce(st, st.messages, directive, {
     targetId,
@@ -189,15 +192,16 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
       const prev = msg;
       // 续写段预算跟随 remaining（「补多少字给多少容量」），且不走 calcOutputBudget 的
       // floor（2048 对「补 400 字」是 5 倍容量——6890 字生产案例的第三来源），floor 取协议最低 1024
-      const remaining = Math.min(available, Math.max(100, tw - written));
-      const continuationBudget = Math.max(1024, Math.ceil((Math.min(remaining, SEGMENT_WORDS) + 200) * 0.75));
+      const remaining = Math.min(available, checkpoint && written<tw ? tw-written : Math.max(100, tw - written));
+      const words = checkpoint ? remaining : Math.min(remaining, SEGMENT_WORDS);
+      const continuationBudget = Math.max(1024, Math.ceil((words + 200) * 0.75));
       const next = await runOnce(st, withPartialInHistory(st.messages, prev.content), buildContinueDirective(prev.content), {
         targetId,
         initialBuffer: prev.content,
         promptDirective: directive,
         persistMessageId: prev.id, // 当前累积行 id（run1 由 finalize 生成 uuid）
         continuation: true,
-        segment: { part, parts, words: Math.min(SEGMENT_WORDS, remaining) },
+        segment: { part, parts, words },
         continueRemaining: remaining,
         effMaxTokensOverride: continuationBudget,
         maxTokensScale: 1,

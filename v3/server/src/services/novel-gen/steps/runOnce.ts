@@ -6,6 +6,7 @@ import {chapterRhythm,standardPacing} from '@shared/manuscript/story/openings';
 import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
 import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
+import {bodyLength} from '@shared/hooks/novel-review';
 import {instructions} from '@shared/manuscript/policy';
 import { cue, recall } from '@shared/continuity/checks';
 import type { Message } from '@shared/message';
@@ -76,12 +77,20 @@ export async function runOnce(
     st.work.settings.rollingSummary=work.settings.rollingSummary;
     st.work.settings.summaryUpTo=work.settings.summaryUpTo;
   }
-  if(work.settings.writingPolicy?.strict && plan?.plot && directive===OUTLINE_DIRECTIVE &&
-      flashWriter(prefs) && !opts.continuation && !opts.segment && !opts.expandChapter &&
-      work.settings.targetChapterWords===4000){
+  const partial=opts.continuation&&opts.segment&&opts.promptDirective===OUTLINE_DIRECTIVE
+    ?opts.initialBuffer:undefined;
+  const strictPlan=work.settings.writingPolicy?.strict&&plan?.plot&&flashWriter(prefs)&&
+    work.settings.targetChapterWords===4000&&!opts.expandChapter&&
+    (partial||(!opts.continuation&&directive===OUTLINE_DIRECTIVE));
+  const pacing=opts.segment
+    ? partial
+      ? '已写 '+bodyLength(partial)+' 字，只补写约 '+opts.segment.words+' 字，承接末句，不重复标题、开头、已完成的动作或对白。直接完成章纲剩余事件，保留时间、转场、物件交接与最后一个动作。'
+      : '本段写约 '+opts.segment.words+' 字，只写前半程，最后的行动和结果留给下一段。按剧情安排场景，不要用连续短问短答拖延进展。在完整段落后停笔，不收尾。'
+    : standardPacing;
+  if(strictPlan && plan){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。'+standardPacing;
+      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。'+pacing;
     if(last?.role==='user')last.content+='\n【执行本章】'+focus;
   }
   if (prefs.semanticReview && !st.reviewContext) {
@@ -105,12 +114,11 @@ export async function runOnce(
     });
   }
   // 严格按纲且没有自定义预设时，避免通用连载反转模板覆盖作者已写定的章末事件。
-  if(!opts.promptDirective && st.reviewContext && work.settings.writingPolicy?.strict && !assets.preset &&
+  if((!opts.promptDirective||partial) && st.reviewContext && strictPlan && !assets.preset &&
      !work.settings.stylePresetIds?.length && !assets.regexScripts.length && !Object.keys(work.settings.presetPromptOverrides??{}).length &&
      (!work.settings.format || work.settings.format==='default') && work.settings.writingStyle==='default' &&
      work.settings.genre==='custom' && !assets.factions.length && !assets.cards.length &&
-     plan?.plot && directive===OUTLINE_DIRECTIVE && flashWriter(prefs) &&
-     !opts.continuation && !opts.segment && !opts.expandChapter && work.settings.targetChapterWords===4000 &&
+     plan?.plot &&
      (prefs.maxContext??65536)>=32768 && st.reviewContext.length<24000){
     const cfg=work.settings;
     const boundary=cfg.chapterOutlines?.filter(c=>c.index>chapterNumber)
@@ -125,7 +133,11 @@ export async function runOnce(
       {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuityGuide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
       {role:'user',content:(boundary?'以下留给后文，不得提前发生或揭晓，也不要把未来状态当成现在：\n'+boundary+'\n':'')+
         rhythm+'\n本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-        '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果，开头就遵守，不要先编造反例再推翻；没有指定数目的物件不要自行统计。只落实上述事件，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，'+standardPacing+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
+        '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果。未说出口的隐情只用行为暗示。只落实上述事件，不加额外谜题。'+
+        (partial?'\n【本章已写正文】\n'+partial+'\n【续写要求】':
+          '第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文。')+
+        (opts.segment?'字数含标点不含空白。':'目标约4000字，含标点不含空白，严格控制在3000至5000字。')+
+        pacing+((!opts.segment||partial)&&chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
     ];
     const {count}=await countTokens(prefs.source,prefs.model,compact.map(m=>m.content).join('\n'));
     if(count<=(prefs.maxContext??65536)-(prefs.maxTokens??8192)){

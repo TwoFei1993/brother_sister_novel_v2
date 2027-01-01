@@ -13,6 +13,68 @@ const partial=sample(1200).replace(/.{12}/gu,'$&\n\n').trim();
 const reply=(text:string,finish='stop')=>({sse:{text,finish}});
 const prompt=(i:number)=>JSON.stringify(calls[i]?.messages);
 
+it.each([1100,2200,3150,3940,4990,5000])('严格标准章按首段实际 %i 字核减末段预算，保留上下文与收束动作',async written=>{
+  await writeFile(join(process.env.DATA_DIR!,'secrets.json'),JSON.stringify({
+    claude:{apiKey:'mock-writer'},zhipu:{apiKey:'mock-review'}
+  }));
+  await seedWork(mkWork({targetChapterWords:4000,genre:'custom',desiredChapterCount:1,
+    chapterOutlines:[{index:1,title:'签收',plot:'林宁打开窗。林宁将货单交给小杨。'}],
+    authorNote:'只从林宁视角叙述',writingPolicy:{...blankPolicy,strict:true}}));
+  const first=sample(written).replace(/.{80}/gu,'$&\n\n').trim();
+  const action='林宁将货单交给小杨。';
+  const last=written===5000?'':sample(4000).slice(written+action.length)+action;
+  const wires:string[]=[];
+  vi.stubGlobal('fetch',vi.fn(async(url:string,init:RequestInit)=>{
+    if(String(url).includes('bigmodel.cn')){
+      const content=JSON.stringify({plot:true,characters:true,continuity:true,instructions:true,issues:[]});
+      return Response.json({choices:[{message:{content},finish_reason:'stop'}]});
+    }
+    wires.push(String(init.body));
+    const text=wires.length===1?'# 第1章 签收\n'+first:last;
+    const events=[{type:'content_block_delta',delta:{type:'text_delta',text}},
+      {type:'message_delta',delta:{stop_reason:'end_turn'}},{type:'message_stop'}];
+    return new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});
+  }));
+  const result=await runOrchestrate({outline:true,directive:OUTLINE_DIRECTIVE,
+    prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking:false}});
+  expect(wires[0]).toContain('本段写约 2000 字');
+  expect(wires[0]).not.toContain('完整收束');
+  expect(wires).toHaveLength(last?2:1);
+  if(last){
+    const budget=(wire:string)=> (JSON.parse(wire) as {max_tokens:number}).max_tokens;
+    expect(budget(wires[0]!)).toBeLessThan(8192);
+    expect(budget(wires[1]!)).toBeLessThanOrEqual(4400);
+    expect(wires[1]).toContain('补写约 '+(written<4000?4000-written:5000-written)+' 字');
+    expect(wires[1]).toContain(first.slice(-20));
+    expect(wires[1]).toContain('只从林宁视角叙述');
+    expect(wires[1]).toContain('完整收束');
+    expect(wires[1]).not.toContain('第一行写');
+  }
+  expect(result.failed).toBeUndefined();
+  const rows=await readMessages();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.content.replace(/\s/g,'')).toBe(first.replace(/\s/g,'')+last);
+});
+
+it('严格章续写失败保留首段和标题，不能把半章算成已通过',async()=>{
+  await writeFile(join(process.env.DATA_DIR!,'secrets.json'),JSON.stringify({claude:{apiKey:'mock-writer'}}));
+  await seedWork(mkWork({targetChapterWords:4000,genre:'custom',writingPolicy:{...blankPolicy,strict:true},
+    chapterOutlines:[{index:1,title:'签收',plot:'林宁将货单交给小杨。'}]}));
+  const first=sample(2060);
+  const events=[{type:'content_block_delta',delta:{type:'text_delta',text:'# 第1章 签收\n'+first}},
+    {type:'message_delta',delta:{stop_reason:'end_turn'}},{type:'message_stop'}];
+  vi.stubGlobal('fetch',vi.fn()
+    .mockResolvedValueOnce(new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}}))
+    .mockImplementation(async()=>Response.json({error:{message:'拒绝'}},{status:401})));
+  const result=await runOrchestrate({outline:true,directive:OUTLINE_DIRECTIVE,
+    prefs:{source:'claude',model:WRITING_MODEL,semanticReview:true,thinking:false}});
+  expect(result.done).toBe(0);
+  const [row]=await readMessages();
+  expect(row?.content).toBe(first);
+  expect(row?.chapter?.title).toBe('签收');
+  expect(row?.swipes[row.swipeId]?.review?.status).not.toBe('model');
+});
+
 it.each(['continue','append'] as const)('%s 扣除空白后按剩余正文续写',async mode=>{
   if(mode==='append')await seedMessages([chapterMsg('p',1,partial)]);
   mockUpstream([reply('他关上门。'+sample(2000).slice(1200))]);
