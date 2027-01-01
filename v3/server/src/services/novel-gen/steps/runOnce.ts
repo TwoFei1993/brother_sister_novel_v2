@@ -1,4 +1,8 @@
+import {buildSettingsBlock} from '@shared/engine/prompt/novel/settings-block';
+import {defaultNovelSettings} from '@shared/work';
+import {countTokens} from '../../tokenize';
 import {personStateLine} from '@shared/manuscript/graph/flow/select';
+import {chapterRhythm,standardPacing} from '@shared/manuscript/story/openings';
 import {roleNames} from '@shared/continuity/quality/facts';
 import {continuityGuide} from '@shared/continuity/draft';
 import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
@@ -31,6 +35,10 @@ export async function runOnce(
   // P2.2 绑定三态：按本章章号过滤增量绑定素材（写第 C 章只带 fromChapter≤C 的生效素材）
   const chapterNumber = opts.swipeTarget?.chapter?.index ?? nextChapterIndex(ctxMessages);
   const plan=view.settings.chapterOutlines?.find(c=>c.index===chapterNumber);
+  const rhythm=plan?.plot && directive===OUTLINE_DIRECTIVE && !opts.promptDirective &&
+    !opts.continuation && !opts.expandChapter && (!opts.segment||opts.segment.part===1)
+    ? chapterRhythm(ctxMessages.flatMap(m=>m.chapter && m.chapter.index<chapterNumber &&
+      m.chapter.index>=chapterNumber-2?[{chapter:m.chapter.index,text:m.content}]:[]),chapterNumber):'';
   const excerpts=recall(ctxMessages,chapterNumber,[directive,plan?.plot].filter(Boolean).join(' '));
   const clues=view.settings.foreshadows?.filter(f=>f.plantedAt<chapterNumber).map(f=>f.dueAt && !f.resolved ?
     {...f,desc:f.desc+'（'+cue(f.dueAt,chapterNumber)+'）'}:f)
@@ -48,6 +56,7 @@ export async function runOnce(
       [plan?.title,plan?.plot,directive,opts.promptDirective,opts.initialBuffer?.slice(-800)].filter(Boolean).join('\n'),
       ctxMessages.flatMap(m=>m.chapter&&m.chapter.index<chapterNumber?[{chapter:m.chapter.index,get text(){return m.content}}]:[])),
       view.settings.writingPolicy?.strict && continuityGuide,
+      rhythm,
       !opts.swipeTarget && view.settings.pinnedState && '作者固定设定：'+view.settings.pinnedState,
       plan?.plot && directive===OUTLINE_DIRECTIVE &&
         '悬念只取自当前章纲。在已知人物生死、证物归属与时间线上保持一致，禁止为了钩子临时添加神秘来客、假死反转或新物证。'+
@@ -61,7 +70,7 @@ export async function runOnce(
     ...(opts.segment ? { segment: opts.segment } : {}),
     ...(opts.continueRemaining !== undefined ? { continueRemaining: opts.continueRemaining } : {}),
   };
-  const fitted = await scanAndAssemble(work, ctxMessages, tail, assets, env, prefs, chapterNumber, opts.expandChapter ? Math.max(work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS, (opts.swipeTarget?.content.length ?? 0) + 1500) : undefined, !opts.swipeTarget, reviewOnly);
+  const fitted = await scanAndAssemble(work, ctxMessages, tail, assets, env, prefs, chapterNumber, opts.expansionGoal, !opts.swipeTarget, reviewOnly);
   // 组装用的是临时视图，摘要游标须带入同一批次的下一段。历史重写和失效快照不回灌。
   if (!opts.swipeTarget && view===st.work && work.settings.rollingSummary) {
     st.work.settings.rollingSummary=work.settings.rollingSummary;
@@ -72,7 +81,7 @@ export async function runOnce(
       work.settings.targetChapterWords===4000){
     const last=fitted.messages.at(-1);
     const focus='第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。自然安排三个连续场景，各约1150字，第二场结束前留出约1100字完成结果，不重复复述线索，不标场次。完成即停，无需用满输出上限。';
+      '。严格按章纲指定的人物、行动和结果写，不能交换行动者，不引入额外谜题。'+standardPacing;
     if(last?.role==='user')last.content+='\n【执行本章】'+focus;
   }
   if (prefs.semanticReview && !st.reviewContext) {
@@ -97,22 +106,36 @@ export async function runOnce(
   }
   // 严格按纲且没有自定义预设时，避免通用连载反转模板覆盖作者已写定的章末事件。
   if(!opts.promptDirective && st.reviewContext && work.settings.writingPolicy?.strict && !assets.preset &&
+     !work.settings.stylePresetIds?.length && !assets.regexScripts.length && !Object.keys(work.settings.presetPromptOverrides??{}).length &&
+     (!work.settings.format || work.settings.format==='default') && work.settings.writingStyle==='default' &&
      work.settings.genre==='custom' && !assets.factions.length && !assets.cards.length &&
      plan?.plot && directive===OUTLINE_DIRECTIVE && flashWriter(prefs) &&
      !opts.continuation && !opts.segment && !opts.expandChapter && work.settings.targetChapterWords===4000 &&
      (prefs.maxContext??65536)>=32768 && st.reviewContext.length<24000){
     const cfg=work.settings;
-    const guide=[cfg.customGenre,cfg.customSubGenre,cfg.coreConflict,cfg.customWritingStyle,cfg.styleGuide,
-      cfg.rollingSummary,cfg.storyTones?.join('、')].filter(Boolean).join('\n').slice(0,4000);
-    fitted.messages=[
+    const boundary=cfg.chapterOutlines?.filter(c=>c.index>chapterNumber)
+      .sort((a,b)=>a.index-b.index).slice(0,2).map(c=>'第'+c.index+'章 '+c.plot).join('\n').slice(0,600);
+    // 已进入审核上下文的背景与状态只写一次，空白自定义题材不补入默认兄妹关系。
+    const implicitRelation=cfg.relationType===defaultNovelSettings.relationType &&
+      !cfg.brotherPersonalities.length && !cfg.sisterPersonalities.length &&
+      !cfg.customBrotherPersonality && !cfg.customSisterPersonality && !cfg.brotherAbility && !cfg.sisterAbility;
+    const guide=[buildSettingsBlock({...cfg,backgroundNote:'',characterState:'',
+    },{omitDefaultRelation:implicitRelation}),cfg.customSubGenre,cfg.rollingSummary].filter(Boolean).join('\n');
+    const compact:typeof fitted.messages=[
       {role:'system',content:'写中文小说《'+work.title+'》。'+guide+'\n'+continuityGuide+'\n依据资料完成当前章。优先遵循作者设定，历史正文是已发生事实，不复述。未来事实只为防止矛盾。仅在大结局解决全书主线。\n'+st.reviewContext},
-      {role:'user',content:'本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
-        '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果，开头就遵守，不要先编造反例再推翻；没有指定数目的物件不要自行统计。只落实上述事件，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，分三个自然场景各约1150字，第二场结束前留出约1100字完成结果，不重复复述线索，不标段号，完成即停，无需用满输出上限。'+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
+      {role:'user',content:(boundary?'以下留给后文，不得提前发生或揭晓，也不要把未来状态当成现在：\n'+boundary+'\n':'')+
+        rhythm+'\n本次仅写第'+chapterNumber+'章《'+plan.title+'》：'+plan.plot+
+        '\n章纲每一项都是事实，先在心里确认行动者、数量、物件状态、时限和结果，开头就遵守，不要先编造反例再推翻；没有指定数目的物件不要自行统计。只落实上述事件，不加额外谜题。第一行写“# 第'+chapterNumber+'章 '+plan.title+'”，随后只写正文，目标约4000字，含标点不含空白，严格控制在3000至5000字，'+standardPacing+(chapterNumber===cfg.desiredChapterCount?'本章大结局，完整收束。':'')}
     ];
+    const {count}=await countTokens(prefs.source,prefs.model,compact.map(m=>m.content).join('\n'));
+    if(count<=(prefs.maxContext??65536)-(prefs.maxTokens??8192)){
+      fitted.messages=compact;
+      fitted.promptTokens=count;
+    }
   }
   if(reviewOnly)return opts.swipeTarget??null;
   const thinkingOn = prefs.thinking ?? !flashWriter(prefs);
-  const targetWords = work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
+  const targetWords = opts.expansionGoal ?? work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   const effMaxTokens = draftBudget(prefs,
     opts.effMaxTokensOverride ?? calcOutputBudget(targetWords, thinkingOn, opts.maxTokensScale ?? 1),
     opts.segment?.words ?? opts.continueRemaining);

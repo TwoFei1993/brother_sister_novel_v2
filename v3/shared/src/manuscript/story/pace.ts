@@ -1,6 +1,8 @@
 import type {BookRow} from '../inspect';
 
-type Kind='连续水文'|'冲突重复'|'推进缓慢';
+import {opening} from './openings';
+export const paceKinds=['连续水文','冲突重复','推进缓慢','开篇雷同','短问答密集'] as const;
+type Kind=typeof paceKinds[number];
 type Alert={chapter:number;kind:Kind;detail:string;line?:number};
 type Sentence={text:string;line:number};
 const conflict=/争吵|争执|争抢|吵得|吵架|争辩|冲突|对峙|围攻|追杀|厮杀|搏斗|交锋|打斗|大打出手|决斗|威胁|质问|反目|指责|破口大骂/;
@@ -38,10 +40,28 @@ function similar(a:Set<string>,b:Set<string>){
   return 2*shared>=0.78*(a.size+b.size);
 }
 
+function shortExchanges(text:string){
+  const lines=text.split('\n');
+  let paragraphs=0,short=0,pairs=0,question=false,first=0;
+  for(const [index,raw] of lines.entries()){
+    const line=raw.trim();
+    if(!line)continue;
+    paragraphs++;
+    const brief=/^(?:“[^“”]{1,10}”|「[^「」]{1,10}」)$/.test(line);
+    if(brief){
+      short++;
+      if(question){pairs++;first ||= index;}
+    }
+    question=brief&&/[?？][”」]$/.test(line);
+  }
+  if(short>=50&&short*3>=paragraphs&&pairs>=10)return {short,pairs,first};
+}
+
 export function pace(rows:readonly BookRow[]):Alert[]{
   const found:Alert[]=[];
   const runs=new Map<Kind,{start:number;last:number;alert?:Alert}>();
   let recent:{chapter:number;grams:Set<string>}[]=[];
+  let previousOpening:string|undefined;
   function track(kind:Kind,chapter:number,s:Sentence|undefined,min:number,tip:string){
     if(!s)return;
     let run=runs.get(kind);
@@ -60,6 +80,13 @@ export function pace(rows:readonly BookRow[]):Alert[]{
     run.alert.detail='第'+run.start+'至'+chapter+'章，'+tip+'。例如「'+s.text.slice(0,28)+'」';
   }
   for(const {chapter,text} of [...rows].sort((a,b)=>a.chapter-b.chapter)){
+    const first=opening(text);
+    if(first?.text!==previousOpening)runs.delete('开篇雷同');
+    track('开篇雷同',chapter,first,3,'连续使用相同起笔，若非有意呼应，可从人物行动切入');
+    previousOpening=first?.text;
+    const exchange=shortExchanges(text);
+    if(exchange)found.push({kind:'短问答密集',chapter,line:exchange.first,
+      detail:'本章有'+exchange.short+'段短对白，其中'+exchange.pairs+'处短问后紧跟短对白。可合并反复追问，保留改变局面的对话。'});
     const parts=sentences(text);
     const water=repeated(parts);
     track('连续水文',chapter,water,2,'各章有长句重复至少四次，建议合并重复描述');

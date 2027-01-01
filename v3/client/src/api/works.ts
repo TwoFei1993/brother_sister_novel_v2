@@ -8,7 +8,7 @@
  * 类型统一来自 @shared/work，与 server 校验 schema 同源。
  */
 import { apiFetch } from './client';
-import type { Message } from '@shared/message';
+import type { Message,PolishChapterInput,SelectChapterInput } from '@shared/message';
 import type { Work, WorkMode, WorkStats } from '@shared/work';
 
 /** GET /api/works 浅列表项（server listWorks 返回形状，stats 未写入前缺省） */
@@ -153,6 +153,17 @@ export async function patchMessage(workId: string, message: Message): Promise<{ 
   return apiFetch<{ ok: boolean }>(`/api/works/${workId}/messages/${message.id}`, {
     method: 'PATCH',
     body: JSON.stringify(message),
+  });
+}
+
+export function savePolishCandidate(workId:string,messageId:string,input:PolishChapterInput){
+  return apiFetch<Message>(`/api/works/${workId}/messages/${messageId}/polish`,{
+    method:'POST',body:JSON.stringify(input),
+  });
+}
+export function selectChapterVersion(workId:string,messageId:string,input:SelectChapterInput){
+  return apiFetch<Message>(`/api/works/${workId}/messages/${messageId}/select`,{
+    method:'POST',body:JSON.stringify(input),
   });
 }
 

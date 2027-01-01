@@ -152,7 +152,7 @@ export async function scanAndAssemble(
   // 续写轮用「无缝续写」守卫变体（反馈③：常规守卫的「第一行输出标题」会诱发模型重新开章）
   const guardPlan =
     tail.kind === 'directive'
-      ? novelGuardPlan(targetWords, tail.continuation === true)
+      ? novelGuardPlan(targetWords, tail)
       : { allowance: 0, withGuard: (msgs: GenerateMessage[]): GenerateMessage[] => msgs };
   for (;;) {
     const result = assemblePrompt({

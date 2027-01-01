@@ -170,9 +170,10 @@ export function splitSceneDialogue(text:string,source:string){
 }
 
 export function spokenLength(scene:string):number {
-  const lines=scene.matchAll(/^[ \t]*(?!(?:动作|画面|字幕|音效|场景|转场|特写|镜头|SFX)[：:])[\p{L}\d·]{1,18}(?:（[^）\n]*）)?[：:][ \t]*(.+)$/gmu);
+  const dialogue=scene.replace(/\[(SFX|画面文字)\][\s\S]*?\[\/\1\]/g,'');
+  const lines=dialogue.matchAll(/^[ \t]*(?!(?:动作|画面|字幕|音效|场景|转场|特写|镜头|SFX|画面文字|旁白说明|时间|地点|备注|说明|对白)(?:（[^）\n]*）)?[：:])[\p{L}\d·]{1,18}(?:（[^）\n]*）)?[：:][ \t]*(.+)$/gmu);
   let chars=0;
-  for(const m of lines)chars+=m[1]!.replace(/\[SFX\].*?\[\/SFX\]|\[画面文字\].*?\[\/画面文字\]|[^\p{L}\d]/gu,'').length;
+  for(const m of lines)chars+=m[1]!.replace(/[^\p{L}\d]/gu,'').length;
   return chars;
 }
 
@@ -188,19 +189,17 @@ export function validateEpisodeScript(text: string, adaptation=false): string | 
     for(const [i,scene] of scenes.entries()){
       const header=scene.match(/^场\s*(\d+)[ \t]+[内外]·[^·\r\n]+·[日夜][ \t]*\r?(?:\n|$)/);
       if(!header||Number(header[1])!==i+1)return '请从场1连续编号并核对场'+(i+1)+'的内外景、地点和日夜';
+      let open:string|undefined;
+      for(const [,close,tag] of scene.matchAll(/\[(\/?)(SFX|画面文字)\]/g)){
+        if(close?open!==tag:!!open)return '场'+(i+1)+'音效或画面文字标签未正确配对';
+        open=close?undefined:tag;
+      }
+      if(open)return '场'+(i+1)+open+'标签未正确配对';
       const chars=spokenLength(scene);
       if(!chars)return '场'+(i+1)+'缺少角色对白';
       spoken+=chars;
     }
     if(length<800||length>1500)return '改编剧本共'+length+'字，请控制在 800–1500 字';
-    for(const tag of ['SFX','画面文字']){
-      let open=false;
-      for(const token of text.matchAll(new RegExp('\\[(/?)'+tag+'\\]','g'))){
-        if(open!==Boolean(token[1]))return tag+'标签未正确配对';
-        open=!open;
-      }
-      if(open)return tag+'标签未正确配对';
-    }
     const seconds=Math.round(spoken/4+scenes.length*2);
     if(seconds<60||seconds>120)return '对白共'+spoken+'字，估计'+seconds+'秒，请把对白调整至250–350字，控制在60–120秒';
   }

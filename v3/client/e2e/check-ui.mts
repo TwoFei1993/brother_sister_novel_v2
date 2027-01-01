@@ -1,4 +1,5 @@
 import {checkKnowledge} from './knowledge.mts';
+import {checkPolish} from './polish.mts';
 /** 以已构建的页面在随机回环端口验证两端，独立临时库，禁止访问外部服务。 */
 import {defaultNovelSettings} from '../../shared/src/work';
 import assert from 'node:assert/strict';
@@ -31,7 +32,7 @@ try {
   await page.getByTestId('login-submit').click();
   await page.waitForURL('**/m/create');
   const created = await page.request.post('/api/works', {data:{title:'回归样书',mode:'novel',genre:'chuanyue',
-    settings:{...defaultNovelSettings,chapterOutlines:[{index:1,title:'雨夜',plot:'屋檐雨水渐停；乘船寻找失踪的商人'}]}}});
+    settings:{...defaultNovelSettings,chapterOutlines:[{index:1,title:'雨夜',plot:'屋檐雨水渐停；乘船寻找失踪的商人；钟声响起，渔船返航；轮船进港，姐妹来到旧厂，工人把纸箱搬上阁楼；一位工人不愿露脸'}]}}});
   assert(created.ok(), await created.text());
   const {id:bookId}:{id:string}=await created.json();
   const drama = await page.request.post('/api/works',{data:{title:'审核样剧',mode:'duanju',genre:'chuanyue'}});
@@ -84,7 +85,7 @@ try {
     assert(!(await page.getByTestId('batch-probe').isChecked()));
     await page.getByTestId('batch-submit').click();
     await page.getByRole('alert').filter({hasText:'zhipu'}).waitFor();
-    const content='雨停了。\n屋檐雨水渐停。';
+    const content='雨停了。\n屋檐雨水渐停。\n钟声响起。\n渔船返航。\n船进港时天色已晚。\n姐妹俩撑开伞。\n旧厂里漆黑一片。\n纸箱已经泡透。\n“别拍我的脸。”门边的人说。';
     const draft=await page.request.post('/api/works/'+bookId+'/messages',{data:{
       id:'chapter',role:'assistant',name:'小说家',content,createdAt:1,swipeId:0,chapter:{index:1,title:'雨夜'},
       swipes:[{id:randomUUID(),name:'v1',origin:'ai',content,createdAt:1,
@@ -112,7 +113,13 @@ try {
     await section.getByText(/条规则提示/).waitFor();
     await section.getByText(/逐章核对 ·/).click();
     await section.getByText('第 2 行 · 屋檐雨水渐停。',{exact:true}).waitFor();
-    await section.getByText('未找到同一行的文字证据',{exact:true}).waitFor();
+    await section.getByText('未找到可定位的文字证据',{exact:true}).waitFor();
+    await section.getByText('分句按顺序出现',{exact:true}).waitFor();
+    await section.getByText('第 4 行 · 渔船返航。',{exact:true}).waitFor();
+    await section.getByLabel('仅看有待核对节点的章节').check();
+    assert.equal(await section.getByText('部分线索，待核对情节',{exact:true}).count(),2);
+    await section.getByText('第 9 行 · “别拍我的脸。”门边的人说。',{exact:true}).waitFor();
+    await section.getByText('第 8 行 · 纸箱已经泡透。',{exact:true}).waitFor();
     await section.getByText(/检查有效记忆与重建范围/).click();
     await section.getByText(/有效快照 暂无/).waitFor();
     await section.getByLabel(/本批调用上限/).fill('1');
@@ -268,6 +275,7 @@ try {
     console.log(mobile?'手机改稿联动通过':'桌面改稿联动通过');
   }
   await checkKnowledge(page,bookId);
+  await checkPolish(page);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

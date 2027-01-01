@@ -31,6 +31,8 @@ export function repeatParagraphs(text:string,chapter:number,seen=new Map<string,
 /** 只提示可以明确定位的输出残片。留白、短对白和省略号不作截断处理。 */
 export function draftProblems(text:string):string[]{
   const issues=textProblems(text);
+  const aside=text.match(/(?:^|[。！？])\s*(不对[，,]\s*用户要求(?:不自行统计|(?:不能|不要|不许|不得)(?:写出|提前写|抢写|自行统计|添加新角色|增加支线))[^。！？“”「」\n]{0,32}[。！？])(?![”」])/m);
+  if(aside)issues.push('写作指令混入叙述，请移除并衔接前后动作「'+aside[1]+'」');
   const end=text.trimEnd().slice(-200);
   if(/(?:[「“『][他她我你它]|(?:坠向|摔向|冲向|伸向|望向|奔向|扑向|递给|交给|推向|朝着|对着)|[」”』][\u4e00-\u9fff])。$/.test(end)
     || /(?:^|\n)\s*#{1,6}[。.]?$/.test(end)){

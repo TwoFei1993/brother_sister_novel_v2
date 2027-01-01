@@ -9,6 +9,7 @@
  * 类型缝：本模块不引 client 的 LlmPrefs（zustand 文件），prefs 用结构最小类型
  * SummarizePrefs——client LlmPrefs 为其结构超集，天然兼容。
  */
+import {chapterRange} from '../../hooks/chapter-length';
 import type { Message } from '@shared/message';
 import type { TavernPreset, TavernPrompt } from '@shared/tavern';
 import {
@@ -131,10 +132,22 @@ export function buildFallbackPreset(
  *  （claude 通道本就会把尾部 system 降级为 user，见 server converters/claude.ts——此处直接对齐全通道一致）。
  *  continuation=true（用户反馈③）：续写轮改用「无缝续写」守卫——常规守卫的「第一行输出标题」
  *  在续写轮等于命令模型重新开章（已写半章 + 模型重开另写，拼接后一章两个开头）。 */
-export function withNovelOutputGuard(messages: GenerateMessage[], targetWords: number, continuation = false): GenerateMessage[] {
-  const content = continuation
-    ? `（输出守卫：完成思考/提纲后，必须紧接着输出续写正文——只有思考没有正文视为无效输出。这是本章的续写：严禁重新开始本章、严禁输出章节标题、严禁重写已有内容，从已写正文的结尾直接接着写；正文中不得出现思考过程、提纲、要点列表或选项，续写到本章目标字数约 ${targetWords} 字为止。）`
-    : `（输出守卫：完成思考/提纲后，必须紧接着输出完整章节正文——只有思考没有正文视为无效输出。正文第一行先输出「# 第N章 标题」标题行再写正文；正文中不得出现思考过程、提纲、要点列表或选项，字数不少于 ${targetWords} 字。）`;
+type GuardStep = Pick<Extract<AssembleTail,{kind:'directive'}>,'continuation'|'segment'|'continueRemaining'>;
+
+export function withNovelOutputGuard(messages: GenerateMessage[], targetWords: number, step: GuardStep | boolean = false): GenerateMessage[] {
+  const {continuation,segment,continueRemaining}:GuardStep=typeof step==='boolean'?{continuation:step}:step;
+  const opening=continuation
+    ? '这是本章的续写，严禁重新开始本章、严禁输出章节标题、严禁重写已有内容，从已写正文的结尾直接接着写'
+    : '正文第一行先输出「# 第N章 标题」标题行再写正文';
+  const remaining=continueRemaining??segment?.words;
+  const amount=segment && segment.part<segment.parts
+    ? '本段只写约 '+segment.words+' 字，在自然段末停笔，留给后段继续，不要写章末'
+    : continuation
+      ? remaining!==undefined
+        ? '只补写约 '+remaining+' 字后收束本章'
+        : '续写到本章总计约 '+targetWords+' 字后收束本章'
+      : '全文目标约 '+targetWords+' 字，'+chapterRange(targetWords).description+'，情节完成即停，不要为凑字数重复';
+  const content='（输出守卫：必须输出正文，只有思考没有正文视为无效输出。'+opening+'。正文中不得出现思考过程、提纲、要点列表或选项。'+amount+'。）';
   return [...messages, { role: 'user' as const, content }];
 }
 
@@ -143,12 +156,12 @@ export function withNovelOutputGuard(messages: GenerateMessage[], targetWords: n
  *  continuation：续写轮守卫变体（见 withNovelOutputGuard）。 */
 export function novelGuardPlan(
   targetWords: number,
-  continuation = false,
+  step: GuardStep | boolean = false,
 ): {
   allowance: number;
   withGuard: (msgs: GenerateMessage[]) => GenerateMessage[];
 } {
-  const guard = withNovelOutputGuard([], targetWords, continuation)[0]!;
+  const guard = withNovelOutputGuard([], targetWords, step)[0]!;
   return {
     allowance: countTokensApprox(guard.content),
     withGuard: (msgs) => [...msgs, guard],

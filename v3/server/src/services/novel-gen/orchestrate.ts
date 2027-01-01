@@ -1,3 +1,4 @@
+import {bodyLength} from '@shared/hooks/novel-review';
 import {finishSingle,recheckChapter} from './steps/recheck';
 import {DEFAULT_TARGET_CHAPTER_WORDS} from '@shared/hooks/chapter-length';
 /**
@@ -205,7 +206,7 @@ async function runSwipeMode(st: ChainState, input: OrchestrateInput, messageIds:
     swipeTarget: target,
     promptDirective: directive,
     keepTitle,
-    continueRemaining: Math.max(400, tw - partial.length),
+
     maxTokensScale: 2,
   }));
   // 最后防线：仅对有效产出标记（新候选位于末位 swipe——占位崩溃稿误标会指向崩溃候选）
@@ -232,10 +233,12 @@ async function runContinueMode(st: ChainState, input: OrchestrateInput, messageI
   // 续写轮语义（反馈③）：半章进历史 grounding + continuation 要求块（不要求章标题、禁止重开）
   const targetId = input.targetId ?? randomUUID();
   const directive = buildContinueDirective(partial);
+  const remaining=(st.work.settings.targetChapterWords??DEFAULT_TARGET_CHAPTER_WORDS)-bodyLength(partial);
   const msg = await runOnce(st, withPartialInHistory(st.messages, partial), directive, {
     targetId,
     initialBuffer: partial,
     continuation: true,
+    ...(remaining>0?{continueRemaining:remaining}:{}),
   });
   if (!msg || invalidReasonOf(msg) !== null) {
     return { done: 0, failed: invalidReasonText(st), messageIds };
@@ -259,7 +262,8 @@ async function runExtendMode(
   const tw = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
   const isAppend = mode === 'append';
   // 加长目标字数：max(作品目标字数, 现有字数 + 1500)——「加长」必须比现在更长
-  const expandTarget = Math.max(tw, target.content.length + 1500);
+  const written=bodyLength(target.content);
+  const expandTarget = Math.max(tw, written + 1500);
   const directive = isAppend
     ? buildContinueDirective(target.content)
     : `把本章加长扩写（保持情节不变，写到约 ${expandTarget} 字）`;
@@ -269,7 +273,7 @@ async function runExtendMode(
     initialBuffer: isAppend ? target.content : '',
     swipeTarget: target,
     // 扩写轮关思考（生产实测：推理模型思考吞掉输出预算 → meta 空产出静默失败）
-    ...(isAppend ? { continuation: true, ...(target.content.length < tw ? { continueRemaining: tw - target.content.length } : {}) } : { expandChapter: true, thinkingOff: true }),
+    ...(isAppend ? { continuation: true, ...(written < tw ? { continueRemaining: tw - written } : {}) } : { expandChapter: true, expansionGoal:expandTarget, thinkingOff: true }),
     maxTokensScale: 2, // 扩写/续写都是长输出：预算 2 倍（封顶 64000）
   };
   let msg = await runOnce(st, ctx, directive, baseOpts);
@@ -281,12 +285,12 @@ async function runExtendMode(
       maxTokensScale: 3,
     });
   }
-  // 截断自动续写：append 走续写轮语义（无缝续写），expand 走常规语义（finish=length 时补写）
-  msg = await continueTruncated(st, ctx, directive, msg, tw, (partial) => ({
+  // 扩写截断后按扩写目标计算剩余正文。
+  msg = await continueTruncated(st, ctx, directive, msg, isAppend?tw:expandTarget, (partial) => ({
     targetId: target.id,
     initialBuffer: partial,
     swipeTarget: target,
-    ...(isAppend ? { continuation: true } : {}),
+    ...(!isAppend?{expansionGoal:expandTarget}:{}),
     maxTokensScale: 2,
   }));
   if (!msg || invalidReasonOf(msg) !== null) {

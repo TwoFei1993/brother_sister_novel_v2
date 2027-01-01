@@ -13,7 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultNovelSettings, type Work } from '@shared/work';
 
 import { generateTextOnce } from '../../../api/llm';
-import { patchMessage } from '../../../api/works';
+import { patchMessage,savePolishCandidate } from '../../../api/works';
+import {polishCandidate} from '@shared/hooks/novel-review';
 import { useWorkStore } from '../../../stores/work';
 import { buildChapterMessage } from '../../../hooks/generation-flow';
 import VersionsPane from '../create/publish/WorkVersions';
@@ -24,7 +25,7 @@ import type { ChapterMsg, Gen } from '../create/panes/types';
 vi.mock('../../../api/llm', () => ({ generateTextOnce: vi.fn() }));
 vi.mock('../../../api/works', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../../../api/works')>();
-  return { ...orig, patchMessage: vi.fn(), upsertMessage: vi.fn() };
+  return { ...orig, patchMessage: vi.fn(), savePolishCandidate:vi.fn(), upsertMessage: vi.fn() };
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -163,17 +164,18 @@ describe('AI 润色完成（useTextActions.polishCurrent）', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     let actions!: ReturnType<typeof useTextActions>;
     const onDone = vi.fn();
+    const base={...chA,content:ORIGINAL,swipes:chA.swipes.map(v=>({...v,content:ORIGINAL}))};
     await mount(
-      <Host work={workA} chapters={[{ ...chA, content: ORIGINAL }]} current={{ ...chA, content: ORIGINAL }} gen={makeGen()} onPick={vi.fn()} onDone={onDone} expose={(a) => (actions = a)} />,
+      <Host work={workA} chapters={[base]} current={base} gen={makeGen()} onPick={vi.fn()} onDone={onDone} expose={(a) => (actions = a)} />,
     );
     const d = deferred<string>();
     vi.mocked(generateTextOnce).mockReturnValue(d.promise);
-    vi.mocked(patchMessage).mockResolvedValue({ ok: true });
+    vi.mocked(savePolishCandidate).mockResolvedValue(polishCandidate(base,POLISHED));
     const p = actions.polishCurrent();
     switchToB();
     d.resolve(POLISHED);
     await p;
-    expect(vi.mocked(patchMessage)).toHaveBeenCalledTimes(1); // 入库到原书不丢
+    expect(vi.mocked(savePolishCandidate)).toHaveBeenCalledTimes(1); // 入库到原书不丢
     expect(onDone).not.toHaveBeenCalled(); // 修复前：onDone(A 的润色稿) → 宿主 upsertLocal → 追加进 B
   });
 });

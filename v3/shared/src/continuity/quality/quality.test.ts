@@ -3,6 +3,58 @@ import {draftProblems} from '../draft';
 import {verifiedIssues} from '../verdict';
 import {deadlineHints,revisionRisks,reviewHints,roleNames} from './facts';
 import {adaptationProblems} from './adaptation';
+import {scan,reviewWindow} from '../../manuscript/inspect';
+
+it('改编不把工钱疑问写成断言，不漏掉原文和梗概共有的拒绝',()=>{
+ const source='“干一天，不给钱？”“工钱一天八十。”她答：“我不辞职。”';
+ const summary='她拒绝辞职。';
+ const conflict='她：你不跟我走？\n师傅：试工一天，不给钱。\n学徒：一天八十。';
+ expect(adaptationProblems(conflict,source,summary).join()).toContain('疑问');
+ expect(adaptationProblems(conflict,source,summary).join()).toContain('辞职');
+ expect(adaptationProblems('学徒：不给钱？\n师傅：八十。\n她：我不离职。',source,summary)).toEqual([]);
+ expect(adaptationProblems(conflict,'师傅：试工不给钱。后来改为工钱一天八十。')).toEqual([]);
+ expect(adaptationProblems('她：我去问问。','她提出辞职。',summary)).toEqual([]);
+});
+
+it('区分决定留用与继续试工，明确落实、计划阶段和否定句不报',()=>{
+ const plot='店主决定聘用学徒。';
+ const text='“决定让他继续试工。”';
+ expect(reviewHints(text,plot,[]).join()).toContain('继续试工');
+ expect(scan([{text,plot,chapter:1}],4000).some(f=>f.kind==='结果待核')).toBe(true);
+ expect(reviewHints(text+'到了下午，他决定正式聘用学徒。',plot,[])).toEqual([]);
+ for(const other of ['店主尚未决定聘用谁。','他还在考虑是否聘用。','店主决定不聘用。'])
+   expect(reviewHints(text,other,[])).toEqual([]);
+ expect(reviewHints('她说先别签，等见面再签。','双方正式签约。',[]).join()).toContain('再签');
+});
+
+it('章纲来电方与正文冲突时两端提示核查，不按相似词直接认定已落实',()=>{
+ const plot='一个年轻人用视频打来，她看见空柜。';
+ const text='来电人是林叔。她接通视频，看见空柜。';
+ expect(reviewHints(text,plot,[]).join()).toContain('来电人是林叔');
+ expect(scan([{chapter:1,text,plot}],4000).some(i=>i.kind==='行动者待核')).toBe(true);
+ expect(reviewHints(text,'林叔用视频打来。',[])).toEqual([]);
+ expect(reviewHints('来电人是林叔。后来来电人是小李。',plot,[])).toEqual([]);
+});
+it('全书体检手动复核按章号取目标章与最近两章，排除未来且不动存储顺序',()=>{
+ const rows=[4,2,1,5,3].map(chapter=>({chapter,text:String(chapter)}));
+ expect(reviewWindow(rows,4).map(r=>r.chapter)).toEqual([2,3,4]);
+ expect(rows[0]!.chapter).toBe(4);
+});
+
+it('状态疑点只交复核，排除放下物件和再次启程',()=>{
+ const held='掌心里躺着一张船票。她盯着他空空的手掌。';
+ const moving='车已到站。列车仍在隧道里行驶。';
+ expect(reviewHints(held,'',[]).join()).toContain('手中物件');
+ expect(reviewHints(moving,'',[]).join()).toContain('行程');
+ expect(reviewHints(held.replace('她盯着','他收起船票。她盯着')+moving.replace('列车','再次发车后，列车'),'',[])).toEqual([]);
+ expect(draftProblems(held+moving)).toEqual([]);
+});
+
+it('拦截正文里的写作自我纠正，保留用户服务情节',()=>{
+ expect(draftProblems('地上有六枚鞋印。不对，用户要求不自行统计。地上有鞋印。').join()).toContain('指令');
+ expect(draftProblems('不对，用户要求周五修好。')).toEqual([]);
+ expect(draftProblems('“不对，用户要求不自行统计。”他读着工单。')).toEqual([]);
+});
 
 it('只检查明确钟差，支持跨日、快钟与中文时分',()=>{
  expect(draftProblems('船钟慢七分钟。从一点五十三分校正到两点零七分。').join()).toContain('时差');
@@ -54,6 +106,9 @@ it('不要求虚构缺失编号，按原文保留多版音频差异',()=>{
  expect(adaptationProblems('两版都是补底噪。','静默版与底噪版。')).toHaveLength(1);
 });
 it('识别中文标点后的孤立外文残片，不误报英语原句、款号、文件名或标注的术语',()=>{
+ expect(draftProblems('林姐.setter他一眼。').join()).toContain('混入外文');
+ for(const line of ['把报告.markdown发给我。','她拿起登记表.xlsx看了看。','示例.setter方法','他谈到对象.setter属性。'])
+   expect(draftProblems(line)).toEqual([]);
  for(const line of ['他握着笔； farther 的一张桌下是鞋。','磨坊很静。 stones在她脚边。','河面很暗，silently 漂过来。'])
    expect(draftProblems(line).join()).toContain('混入外文');
  for(const line of ['她说：“stones in the river.”','示例：stones.txt','型号：STONES-6。','单词 stones 的含义是石头。','英文：stones，中文：石头。'])

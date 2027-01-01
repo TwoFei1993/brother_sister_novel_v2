@@ -1,7 +1,11 @@
 import {draftProblems,measureDraft,repeatParagraphs} from '../continuity/draft';
 import {outlineEvidence} from './evidence';
+import {callerHint,outcomeHint} from '../continuity/quality/facts';
 import {chronology,clean,passageIndex} from '../continuity/checks';
 export interface BookRow{chapter:number;text:string;plot?:string}
+export function reviewWindow(rows:readonly BookRow[],chapter:number){
+  return rows.filter(r=>r.chapter<=chapter).sort((a,b)=>a.chapter-b.chapter).slice(-3);
+}
 export interface Finding{chapter:number;kind:string;detail:string;line?:number}
 function dialogueShare(text:string){
   if(text.length<200)return;
@@ -27,6 +31,10 @@ export function scan(rows:BookRow[],target:number){
   for(const row of [...rows].sort((a,b)=>a.chapter-b.chapter)){
     const {chapter,text,plot}=row;
     const add=(kind:string,detail:string,line?:number)=>hits.push({chapter,kind,detail,line});
+    const caller=plot&&callerHint(text,plot);
+    if(caller)add('行动者待核',caller);
+    const outcome=plot&&outcomeHint(text,plot);
+    if(outcome)add('结果待核',outcome);
     for(const detail of draftProblems(text))add('正文异常',detail);
     if(numbers.has(chapter))add('章号','第 '+chapter+' 章存在多条记录，请核对版本');
     else if(prev&&chapter>prev.chapter+1)add('章号','第 '+prev.chapter+' 章之后跳至第 '+chapter+' 章，请核对缺章');
@@ -55,8 +63,11 @@ export function scan(rows:BookRow[],target:number){
     const date=prev&&chronology(text,chapter,[{chapter:{index:prev.chapter},content:prev.text}]);
     if(date)add('日期',date);
     prev=row;
-    if(plot)for(const {step,line} of outlineEvidence(plot,text)){
-      if(!line&&step.length>=4)add('章纲','请核对「'+step.slice(0,60)+'」');
+    if(plot)for(const {step,line,passages} of outlineEvidence(plot,text)){
+      if(!line&&step.length>=4){
+        if(passages)add('章纲线索待核','第 '+passages.map(p=>p.line).join('、')+' 行有部分线索，请核对「'+step.slice(0,60)+'」',passages[0]!.line);
+        else add('章纲','请核对「'+step.slice(0,60)+'」');
+      }
     }
     const starts=new Map<string,number[]>();
     text.split('\n').forEach((line,i)=>{

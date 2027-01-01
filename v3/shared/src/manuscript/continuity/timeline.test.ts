@@ -1,6 +1,65 @@
 import {correctFacts,blankPolicy,policySchema,instructions} from '../policy';
 import {mindAudit} from '../graph/mind';
-import {trimRevision,applyRevision,numbered} from './revision';
+import {trimAnchors,trimRevision,applyRevision,numbered} from './revision';
+
+it('同等分散线索优先保留连续关键短语与明确答复',()=>{
+ const plot='方舟辨认录音中的短促哨声。';
+ const body=['方舟在辨认昨日的录音。','“录音有短促哨声？”','“录音确有短促哨声。”'].join('\n');
+ expect(trimAnchors(plot,body)).toEqual(['“录音确有短促哨声。”']);
+});
+
+it('同段里分散的三个独立线索可保护整段，两个名字或重叠字串不足以定位',()=>{
+ const plot='方舟把相机交给姐姐。';
+ const event='方舟拿出那台旧相机，塞进姐姐手里。';
+ const body=['日落。',event,'无关的风声响了很久。','天亮。'].join('\n');
+ expect(trimRevision(body,'{"remove":[2,3]}',6,25,0,false,[],plot)).toContain(event);
+ expect(trimAnchors(plot,'方舟和姐姐走了。')).toEqual([]);
+ expect(trimAnchors('方舟和小陈说起钟楼。','方舟。小陈钟。')).toEqual([]);
+ expect(trimAnchors('当晚听到了警报声响起。','警报声响。')).toEqual([]);
+});
+
+it('章纲分句与连续六字片段可保护，重复片段和孤立名字不作为唯一落点',()=>{
+ const body='小陈点灯。门外的雨打湿了窗纸。旧门上的铜锁。旧门上的铜锁。';
+ expect(trimAnchors('他进屋，小陈点灯。暴雨打湿了窗纸。修理旧门上的铜锁。小陈说话。',body))
+   .toEqual(['小陈点灯','雨打湿了窗纸']);
+});
+
+it('压缩保留章纲和作者订正中最后一处逐字落点，多处重复可删到剩一处',()=>{
+ const text='入夜。\n他把钥匙交给姐姐。\n\n红灯熄灭。\n红灯熄灭。\n天亮。';
+ const kept=trimRevision(text,'{"remove":[2,3,4]}',6,12,0,false,['他把钥匙交给姐姐','红灯熄灭']);
+ expect(kept).toBe('入夜。\n他把钥匙交给姐姐。\n\n红灯熄灭。\n天亮。');
+});
+it('同时改句和删段不能先用替换抹掉受保护事实，也不要求补造原文未写的事实',()=>{
+ const text='进门。\n签收人是小杨。\n多余的描述。\n天亮。';
+ const run=(replacement:string)=>trimRevision(text,JSON.stringify({
+   remove:[3],edits:[{line:2,text:replacement}]
+ }),6,17,0,true,['签收人是小杨','另外的事']);
+ expect(()=>run('不知道谁签收。')).toThrow('修订丢失受保护原句');
+ expect(run('签收人是小杨！')).toContain('签收人是小杨！');
+});
+it('模型只删问答一半时保住另一半，双方都建议删除才整体删',()=>{
+ const text='入夜。\n“钱呢？”\n\n“花完了。”\n天亮。';
+ const trim=(remove:number[])=>trimRevision(text,JSON.stringify({remove}),6,12);
+ expect(trim([2])).toBe(text);
+ expect(trim([3])).toBe(text);
+ expect(trim([2,3])).toBe('入夜。\n\n天亮。');
+ expect(trim([3,2])).toBe(trim([2,3]));
+ expect(trimRevision(text,'{"remove":[2,3]}',9,12)).toBe(text);
+});
+
+it('超长稿兼有外文或事实错误时，修订和精简使用同一份原始段号',()=>{
+ const body='来信。\n\n重复说明。\nstranger来了。\n落款。';
+ const edit={line:3,text:'陌生人来了。'};
+ const run=(remove:number[],edits=[edit])=>trimRevision(body,JSON.stringify({remove,edits}),10,12,0,true);
+ expect(run([2])).toBe('来信。\n\n陌生人来了。\n落款。');
+ // 模型把待改行又列入删除清单时，具体修订优先，绝不把修正后的事实删掉。
+ expect(run([2,3])).toBe(run([2]));
+ expect(run([3])).toContain('陌生人来了。');
+ expect(()=>run([2],[edit,edit])).toThrow();
+ expect(()=>run([2],[{line:3,text:'[3] 新段。'}])).toThrow();
+ expect(()=>run([2],[{line:3,text:'删除。\n另起一段。'}])).toThrow();
+ expect(()=>trimRevision(body,JSON.stringify({remove:[2],edits:[edit]}),10,12)).toThrow();
+});
 import {it,expect} from 'vitest';
 import {audit,linked} from './timeline';
 import {impacts} from '../editing/impact';

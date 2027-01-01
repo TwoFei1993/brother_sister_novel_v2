@@ -1,6 +1,32 @@
 import {z} from 'zod';
+import {scatteredEvidence} from '../evidence';
 
-export const revisionPrompt='只修复 fixes 里的事实错误，逐一改完关联句，服从章纲和固定事实。' +
+/** 逐字出现的分句优先。局部对应只防止整段误删，不据此改句或认定剧情已落实。 */
+export function trimAnchors(plot:string,body:string){
+  const anchors=new Set<string>();
+  for(const part of plot.split(/[，,。；;！\r\n]+/)){
+    const clause=part.trim();
+    if(clause.length<4)continue;
+    if(body.includes(clause)){
+      anchors.add(clause);
+      continue;
+    }
+    for(const match of clause.matchAll(/(?=([\p{Script=Han}\d]{6}))/gu)){
+      const phrase=match[1]!;
+      const at=body.indexOf(phrase);
+      if(at<0||body.indexOf(phrase,at+1)>=0)continue;
+      anchors.add(phrase);
+      break;
+    }
+  }
+  const literal=[...anchors];
+  for(const quote of scatteredEvidence(plot,body)){
+    if(!literal.some(phrase=>quote.includes(phrase)))anchors.add(quote);
+  }
+  return [...anchors];
+}
+
+export const revisionPrompt='只修复 fixes 里的事实错误，逐一改完关联句，服从章纲和固定事实。前文不可修改，以前文结尾为起点调整本章，不要为了圆场虚构额外交接。' +
   '正文是带行号的段落。不要重写没问题的部分，禁止发明替代线索和新剧情。' +
   '只输出 JSON {"edits":[{"line":1,"text":"该行替换后的完整正文"}]}，每个原行号限用一次。' +
   '只列要改的行，删除用空串，补充直接写在对应行。不要输出行号前缀、标题、分析或格式标记。';
@@ -35,23 +61,68 @@ export function applyRevision(original:string,raw:string){
   return lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();
 }
 
-export const trimPrompt='你是编辑。当前正文超长，从带编号的正文中选择可以独立删除的整段，优先反复说明、重复动作和环境描写。' +
-  '不要删开头、结尾、关键因果、唯一引证、行动结果或问答的一半，删除后必须连贯。' +
-  '方括号内是段号，圆括号内是段落字数。按最适合删除的顺序列出段号，先合计所选字数，必须至少达到 trimGoal.minimumRemoval，尽可能达到 preferredRemoval。不要把字数当段号，仅输出 JSON {"remove":[5,7,10]}。';
+const trimRules='你是编辑。当前正文超长，从带编号的正文中选择可以独立删除的整段，优先反复说明、重复动作和环境描写。' +
+  '不要删开头、结尾、关键因果、唯一引证、行动结果或问答的一半，删除后必须连贯。保留 preserve 中已经出现的原句至少一处。' +
+  '方括号内是段号，圆括号内是段落字数。按最适合删除的顺序列出段号，先合计所选字数，必须至少达到 trimGoal.minimumRemoval，尽可能达到 preferredRemoval。不要把字数当段号，';
+export const trimPrompt=trimRules+'仅输出 JSON {"remove":[5,7,10]}。';
 
-export function trimRevision(original:string,raw:string,min:number,max:number,margin=0){
-  const {remove}=z.strictObject({remove:z.array(z.number().int().positive()).min(1).max(300)})
-    .parse(JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,'')));
+export const trimAndEditPrompt=trimRules+
+  '同时按 fixes 修正事实和文字问题，核对动作先后、物件去向与时间，保留人物口吻与关键细节。'+
+  '仅输出 JSON {"remove":[5,7,10],"edits":[{"line":3,"text":"修正后的完整单段"}]}。'+
+  '两组都使用原段号，不得重叠。替换段不加编号或字数，不换行，不留空。';
+
+const removals=z.strictObject({remove:z.array(z.number().int().positive()).min(1).max(300)});
+const combined=removals.extend(patches.shape);
+
+/** 连续追问和直接回答一起保留或删除。只合并明确带引号的相邻对白。 */
+function removalGroups(lines:string[],positions:number[]){
+  const groups:number[][]=[];
+  let question=false;
+  let group:number[]=[];
+  for(const [i,pos] of positions.entries()){
+    const line=lines[pos]!.trim();
+    if(!question||!/^“[^”]+”/.test(line))group=[];
+    group.push(i+1);
+    groups[i+1]=group;
+    question=/“[^”]+[？?]”$/.test(line);
+  }
+  return groups;
+}
+
+export function trimRevision(original:string,raw:string,min:number,max:number,margin=0,edit=false,preserve:readonly string[]=[],plot=''){
+  const data:unknown=JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,''));
+  const changes=edit?combined.parse(data):undefined;
+  const remove=new Set((changes??removals.parse(data)).remove);
+  const protectedPhrases=preserve.filter(s=>s&&original.includes(s));
+  if(changes){
+    for(const {line,text} of changes.edits){
+      if(!text||/[\r\n]/.test(text))throw Error('压缩修订段落无效');
+      // 删除清单是候选项。优先保住明确订正的事实，篇幅交由下一轮复审。
+      remove.delete(line);
+    }
+    original=applyRevision(original,JSON.stringify({edits:changes.edits}));
+    if(protectedPhrases.some(s=>!original.includes(s)))throw Error('修订丢失受保护原句');
+    if(original.replace(/\s/g,'').length<min)throw Error('修订后低于篇幅下限');
+  }
   const lines=original.split('\n');
   const positions=locations(original);
+  const groups=removalGroups(lines,positions);
+  const phrases=[...protectedPhrases,...trimAnchors(plot,original)];
+  const anchors=phrases.map(phrase=>positions.filter(pos=>lines[pos]!.includes(phrase))).filter(set=>set.length);
   let size=original.replace(/\s/g,'').length;
   const goal=Math.max(min,max-Math.max(0,margin));
-  for(const n of new Set(remove)){
-    if(n<=1||n>=positions.length||size<=goal)continue;
-    const pos=positions[n-1]!;
-    const length=lines[pos]!.replace(/\s/g,'').length;
+  const visited=new Set<number[]>();
+  for(const n of remove){
+    if(size<=goal)break;
+    const group=groups[n];
+    if(!group||visited.has(group))continue;
+    visited.add(group);
+    if(group.some(id=>id<=1||id>=positions.length||!remove.has(id)))continue;
+    const batch=new Set(group.map(id=>positions[id-1]!));
+    if(anchors.some(set=>set.every(pos=>!lines[pos]||batch.has(pos))))continue;
+    const length=group.reduce((sum,id)=>sum+lines[positions[id-1]!]!.replace(/\s/g,'').length,0);
     if(size-length<min||(size<=max&&size-length<goal-margin))continue;
-    lines[pos]='';
+    for(const pos of batch)lines[pos]='';
     size-=length;
   }
   return lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();

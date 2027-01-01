@@ -19,7 +19,7 @@ export const FORESHADOW_INJECT_LIMIT = 8;
 /** 同人要点注入上限（字符）：与 styleGuide 同款注入侧兜底 */
 export const FANDOM_NOTES_MAX_CHARS = 600;
 
-export function buildSettingsBlock(s: NovelSettings): string {
+export function buildSettingsBlock(s: NovelSettings, options?: {omitDefaultRelation?:boolean}): string {
   const parts: string[] = [];
   const genre = s.customGenre || s.subGenre;
   if (genre) parts.push(`题材：${genre}`);
@@ -48,7 +48,7 @@ export function buildSettingsBlock(s: NovelSettings): string {
   if (sister || s.sisterAbility.trim()) {
     parts.push(`妹妹（${s.sisterAge}岁）：${sister}${s.sisterAbility.trim() ? `；能力：${s.sisterAbility.trim()}` : ''}`);
   }
-  const relation = s.customRelationType || s.relationType;
+  const relation = s.customRelationType || (options?.omitDefaultRelation ? undefined : s.relationType);
   if (relation) parts.push(`兄妹关系：${relation}`);
   if (s.powerSystem.trim()) parts.push(`力量体系：${s.powerSystem.trim()}`);
   if (s.factions.trim()) parts.push(`势力划分：${s.factions.trim()}`);

@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { aiVersion, type Message } from '@shared/message';
 import { defaultNovelSettings, type Work } from '@shared/work';
 
-import { deleteMessage, getWork, listMessages } from '../../api/works';
+import { deleteMessage, getWork, listMessages,patchMessage,selectChapterVersion } from '../../api/works';
 import { useWorkStore } from '../work';
 
 vi.mock('../../api/works', () => ({
@@ -16,11 +16,47 @@ vi.mock('../../api/works', () => ({
   getWork: vi.fn(),
   listMessages: vi.fn(),
   patchMessage: vi.fn(),
+  selectChapterVersion:vi.fn(),
 }));
 
 const deleteMessageMock = vi.mocked(deleteMessage);
 const getWorkMock = vi.mocked(getWork);
 const listMessagesMock = vi.mocked(listMessages);
+
+it('小说按版本 ID 采用服务端返回的完整候选列表',async()=>{
+  const original=msg('same',1);
+  original.chapter={index:1,title:'渡口'};
+  const chosen=aiVersion('新正文','v2');
+  original.swipes.push(chosen);
+  const saved={...original,content:chosen.content,swipeId:2,swipes:[
+    original.swipes[0]!,aiVersion('其他设备的版本','v3'),chosen,
+  ]};
+  useWorkStore.setState({work:fixtureWork(),messages:[original]});
+  vi.mocked(selectChapterVersion).mockResolvedValueOnce(saved);
+  await useWorkStore.getState().updateSwipe(original.id,1);
+  expect(selectChapterVersion).toHaveBeenCalledWith('w1',original.id,{
+    versionId:original.swipes[0]!.id,content:original.content,
+    candidate:{versionId:chosen.id,content:chosen.content},
+  });
+  expect(useWorkStore.getState().messages[0]).toEqual(saved);
+});
+
+it.each(['本书新稿','切书同名章节','没有后续操作'])('切换版本失败只回滚本次仍展示的记录：%s',async scenario=>{
+  const original=msg('same',1);
+  original.swipes.push(aiVersion('润色版本','润色候选2'));
+  useWorkStore.setState({work:fixtureWork(),messages:[original]});
+  const delay=deferred<{ok:boolean}>();
+  vi.mocked(patchMessage).mockReturnValueOnce(delay.promise);
+  const task=useWorkStore.getState().updateSwipe('same',1);
+  expect(useWorkStore.getState().messages[0]?.content).toBe('润色版本');
+  const latest=msg('same',2);
+  if(scenario!=='没有后续操作'){
+    useWorkStore.setState({work:fixtureWork(scenario==='本书新稿'?'w1':'w2'),messages:[latest]});
+  }
+  delay.reject(new Error('模拟保存失败'));
+  await task;
+  expect(useWorkStore.getState().messages[0]).toBe(scenario==='没有后续操作'?original:latest);
+});
 
 function msg(id: string, createdAt: number): Message {
   const content = `${id} 正文`;

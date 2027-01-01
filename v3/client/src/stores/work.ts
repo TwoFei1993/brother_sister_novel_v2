@@ -4,12 +4,12 @@
  * - loadWork：GET work 全量 + tail=50 尾部窗口（§4.6 打开作品默认窗口）
  * - loadOlder：before 游标向上翻页，prependOlder 插入头部（幂等去重）
  * - upsertLocal：生成入库成功后的本地同步（同 id 替换，新消息按时间追加尾部）
- * - updateSwipe：本地切换 swipe 候选（content=swipes[n]）后 PATCH 持久化，失败回滚
+ * - updateSwipe：小说按版本 ID 切换，聊天保留原 PATCH，失败只回滚本次修改
  * 持久化全在服务端，本 store 仅为会话缓存；离开写作台 reset 释放。
  */
 import { create } from 'zustand';
 
-import { deleteMessage as deleteMessageApi, getWork, listMessages, patchMessage } from '../api/works';
+import { deleteMessage as deleteMessageApi, getWork, listMessages, patchMessage,selectChapterVersion } from '../api/works';
 import type { Message } from '@shared/message';
 import type { Work } from '@shared/work';
 
@@ -135,12 +135,24 @@ export const useWorkStore = create<WorkState>()((set, get) => ({
       messages: s.messages.map((m) => (m.id === messageId ? updated : m)),
     }));
     try {
-      await patchMessage(work.id, updated);
+      if(!target.chapter){
+        await patchMessage(work.id, updated);
+        return;
+      }
+      const base=target.swipes[target.swipeId];
+      if(!base)throw new Error('当前版本不存在');
+      const saved=await selectChapterVersion(work.id,messageId,{
+        versionId:base.id,content:target.content,
+        candidate:{versionId:target.swipes[swipeId]!.id,content:updated.content},
+      });
+      if(get().messages.includes(updated))get().upsertLocalFor(work.id,saved);
     } catch (err) {
-      console.warn('[workStore] swipe 切换持久化失败，已回滚', err);
-      set((s) => ({
-        messages: s.messages.map((m) => (m.id === messageId ? target : m)),
-      }));
+      console.warn('[workStore] swipe 切换持久化失败', err);
+      if(target.chapter&&get().work?.id===work.id&&get().messages.includes(updated))
+        alert(err instanceof Error?err.message:'切换版本失败，请刷新后重试');
+      set((s) => s.work?.id===work.id && s.messages.includes(updated) ? {
+        messages: s.messages.map((m) => m===updated ? target : m),
+      } : s);
     }
   },
 

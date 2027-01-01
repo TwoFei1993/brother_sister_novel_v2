@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { apiFetch } from '../../../api/client';
 import { needsReview } from '@shared/hooks/chapter-check';
 import type { Message } from '@shared/message';
-import { bodyLength } from '@shared/hooks/novel-review';
+import { bodyLength,polishIndex } from '@shared/hooks/novel-review';
 import { useWorkStore } from '../../../stores/work';
 import { isTruncatedText } from '../../../lib/truncation';
 
@@ -42,7 +42,7 @@ export default function ChapterReview({ chapter, target, onReview, onAppend }: P
   const short = target && count > 0 && count < chapterRange(target).min;
   const incomplete = chapter.extra.truncatedSwipeId === chapter.swipeId || isTruncatedText(chapter.content);
   const long = target && count > chapterRange(target).max;
-  const index = chapter.swipes.reduce((last, v, i) => v.name.startsWith('润色候选') ? i : last, -1);
+  const index = polishIndex(chapter);
   const candidate = chapter.swipes[index];
   return <>
     {version?.revisedFrom&&<SyncPanel source={chapter}/>}

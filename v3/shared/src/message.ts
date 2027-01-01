@@ -17,6 +17,12 @@ export type MessageRole = z.infer<typeof MessageRoleSchema>;
 
 /** 消息级版本（原 swipe 候选的结构化形态） */
 export const AcceptChapterSchema = z.strictObject({versionId:z.string().min(1), content:z.string().min(1).refine(value=>!!value.trim())});
+export const PolishChapterSchema=AcceptChapterSchema.extend({draft:z.string().trim().min(1)});
+export type PolishChapterInput=z.infer<typeof PolishChapterSchema>;
+// 存量版本可能是空稿。切换只核对内容，采纳与润色仍要求非空。
+const versionSnapshot=z.strictObject({versionId:z.string().min(1),content:z.string()});
+export const SelectChapterSchema=versionSnapshot.extend({candidate:versionSnapshot});
+export type SelectChapterInput=z.infer<typeof SelectChapterSchema>;
 
 export const ReviewEvidenceSchema = z.strictObject({
   plot: z.boolean(), continuity: z.boolean(), characters: z.boolean(), instructions: z.boolean(),

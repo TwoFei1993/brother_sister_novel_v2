@@ -66,7 +66,8 @@ export function reviseChapter(m:Message,content:string,fork=false,target=DEFAULT
   if(!base) throw new Error('当前版本不存在，请刷新后再编辑');
   const swipes=[...m.swipes];
   let swipeId=m.swipeId;
-  if(fork || (base.review && (base.origin!=='手改'||base.review.status!=='pending'))){
+  if(fork || swipes.some(v=>v.revisedFrom===base.id) ||
+    (base.review && (base.origin!=='手改'||base.review.status!=='pending'))){
     if(swipes.length>=MAX_SWIPES) throw new Error('候选已满，请先整理版本');
     swipeId=swipes.length;
     swipes.push({...manualVersion(content,manualVersionName(base.name,swipes.map(v=>v.name))),revisedFrom:base.id});

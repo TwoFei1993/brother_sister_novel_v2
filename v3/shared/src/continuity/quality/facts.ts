@@ -58,8 +58,53 @@ export function roleNames(plot:string,plans:readonly {plot:string}[]){
  return [...found].map(([role,names])=>role+'如需具名，核对章纲姓名：'+[...names][0]);
 }
 
+/** 称谓和姓名可能同指一人，单次来电只提出核对线索。 */
+export function callerHint(text:string,plot:string){
+ const planned=[...plot.matchAll(/(?:^|[。；，\n])(?:一个|一名)?([\p{Script=Han}]{2,6}?)(?:用视频打来|打来(?:了)?(?:电话|视频))/gu)];
+ if(planned.length!==1)return;
+ const calls=[...text.matchAll(/来电人是([\p{Script=Han}]{2,6})(?=[。，！\n])/gu)];
+ if(calls.length!==1)return;
+ const actor=planned[0]![1]!;
+ const actual=calls[0]![1]!;
+ if(actor.includes(actual)||actual.includes(actor)||plot.includes(actual))return;
+ return '章纲来电方为「'+actor+'」，正文「'+calls[0]![0]+'」。请核对发起方和接听方，先排除同一人的不同称谓。';
+}
+
+const outcomes=[
+ {goal:/决定(?:正式)?(?:聘用|录用|留用)|正式(?:聘用|录用|留用)/,
+  pending:/继续试工|试用后再决定|合适[，,]?就留下/,done:/正式(?:来)?(?:上工|聘用|录用|留用)|不再试工|录用了|聘用了/},
+ {goal:/正式签约|签下合同|签订合同/,pending:/再签|暂不签|推迟签约/,
+  done:/签下了?合同|签订了?合同|签了字|签约完成/},
+];
+
+/** 仅供作者和语义复核定位，不能根据关键词自动改写决定。 */
+export function outcomeHint(text:string,plot:string){
+ for(const {goal,pending,done} of outcomes){
+   const clause=plot.split(/[。！？；，\n]/).find(s=>goal.test(s)&&!/是否|尚未|还未|没有|不曾|暂不|拒绝|考虑|准备|计划|如果|拟定/.test(s));
+   if(!clause)continue;
+   const tentative=pending.exec(text);
+   if(tentative&&!done.test(text.slice(tentative.index)))
+     return '章纲「'+clause.slice(0,60)+'」要求结果落定，正文有「'+tentative[0]+'」，请核对后文是否已有明确决定或行动。';
+ }
+}
+
 export function reviewHints(text:string,plot:string,people:Person[],pinned='',knownNames=people.map(p=>p.name)){
  const hints:string[]=[];
+ const outcome=outcomeHint(text,plot);
+ if(outcome)hints.push(outcome);
+ const caller=callerHint(text,plot);
+ if(caller)hints.push(caller);
+ const held=/(?:掌心|手心|手掌)里?(?:还)?(?:躺着|握着|托着|攥着|放着)[^。！？\n]{1,32}[^]{0,150}?(?:空空的手掌|空手掌|掌心空空|掌心里?什么也没有)/.exec(text);
+ if(held&&!/收起|拿走|递给|放下|塞回|交给|落下|掉落|另一只|想起|当年/.test(held[0]))
+   hints.push('核实手中物件前后是否一致，排除换手、交接或不同人物后再判断：'+held[0]);
+ for(const pattern of [
+   /(?:船|轮渡)(?:已经|已)?靠(?:岸|稳)了?[^]{0,500}?(?:船|轮渡)[^。！？\n]{0,12}(?:驶过江心|仍在航行|还在江心)/,
+   /(?:车|列车)(?:已经|已)?到站了?[^]{0,300}?(?:列车|火车)仍在[^。！？\n]{0,10}行驶/
+ ]){
+   const trip=pattern.exec(text)?.[0];
+   if(trip&&!/再次|重新|离岸|启程|发车|开船|当年|那天|回忆|假如/.test(trip))
+     hints.push('核实行程是否先写抵达又写在途，排除不同班次、预告和回忆：'+trip.slice(0,15)+'…'+trip.slice(-18));
+ }
  for(const id of missingIds(text,plot)){
    hints.push('核对章纲指定编号是否遗漏：'+id);
  }

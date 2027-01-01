@@ -4,15 +4,19 @@
  */
 import { dialogue } from '@shared/manuscript/policy';
 import { generateTextOnce } from '../../../../../api/llm';
-import { patchMessage } from '../../../../../api/works';
+import { savePolishCandidate } from '../../../../../api/works';
 import { useWorkStore } from '../../../../../stores/work';
 import { useSettingsStore } from '../../../../../stores/settings';
-import { polishCandidate } from '@shared/hooks/novel-review';
+import {MAX_SWIPES,swipeLimitError} from '@shared/hooks/generation-flow/message-versions';
 import type { Message } from '@shared/message';
 import type { Work } from '@shared/work';
 
 /** 润色当前章：成功返回更新后的消息（新版本已本地+远端落库），失败抛错由调用方提示 */
 export async function polishChapterText(work: Work, current: Message): Promise<Message> {
+  const base=current.swipes[current.swipeId];
+  if(!base||base.content!==current.content)throw new Error('当前版本已改变，请刷新后重新润色');
+  if(current.swipes.length>=MAX_SWIPES)throw new Error(swipeLimitError().message);
+  const snapshot=useWorkStore.getState().messages.find(m=>m.id===current.id);
   const prefs = useSettingsStore.getState().llmPrefs;
   const text = await generateTextOnce(
     {
@@ -35,10 +39,14 @@ export async function polishChapterText(work: Work, current: Message): Promise<M
   );
   const cleaned = text.trim();
   if (!cleaned) throw new Error('模型无输出');
-  const updated = polishCandidate(current, cleaned);
-  await patchMessage(work.id, updated);
+  const updated=await savePolishCandidate(work.id,current.id,{
+    versionId:base.id,content:base.content,draft:cleaned,
+  });
   // 润色耗时数十秒，期间用户可能已返回书架打开另一本书：入库到原书不丢，但不进当前书的列表
   // （同族守卫：ChapterSelection / ChapterReview）
-  useWorkStore.getState().upsertLocalFor(work.id, updated);
+  const state=useWorkStore.getState();
+  if(state.work?.id===work.id&&state.messages.find(m=>m.id===current.id)!==snapshot)
+    throw new Error('候选已保存，当前章节发生变化，请刷新查看');
+  state.upsertLocalFor(work.id, updated);
   return updated;
 }

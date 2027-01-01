@@ -104,22 +104,23 @@ export async function continueTruncated(
   ctxMessages: Message[],
   directive: string,
   first: Message | null,
-  tw: number,
-  runOpts: (partial: string) => RunOpts,
+  targetWords: number,
+  runOpts: (partial: string, remaining:number) => RunOpts,
 ): Promise<Message | null> {
   let msg = first;
-  const targetWords = st.work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS;
+
   for (let rounds = 0; rounds < MAX_TRUNCATE_ROUNDS && msg; rounds += 1) {
     if (st.isCancelled()) break; // 段间取消（client 由 abort 实现，server 读任务文件标志）
     if (!looksTruncated(st.finish, msg.content, targetWords)) break;
     // 字数达标即停（同分段链：写满型模型「腰斩」但字数已够 = 灌水，续写只会更长）
-    if (bodyLength(msg.content) >= targetWords * WORD_GOAL_RATIO) break;
+    const written=bodyLength(msg.content);
+    if (written >= targetWords * WORD_GOAL_RATIO) break;
     const prev = msg;
     const partial = msg.content;
     // 续写轮按「补完剩余字数后收束」（target − 已有）：防每轮再写满额字数导致章节膨胀
-    const remaining = Math.max(400, targetWords - partial.length);
+    const remaining = Math.min(chapterRange(targetWords).max-written,Math.max(400, targetWords-written));
     const next = await runOnce(st, withPartialInHistory(ctxMessages, partial), buildContinueDirective(partial), {
-      ...runOpts(partial),
+      ...runOpts(partial,remaining),
       continuation: true,
       continueRemaining: remaining,
     });
@@ -213,14 +214,14 @@ export async function generateOneChapter(st: ChainState, directive: string): Pro
     // 截断自动续写（补完结果同 id 幂等覆盖）：预算跟随 remaining，floor 1024（同分段续写）
     const baseId = msg?.id ?? targetId;
     const keepTitle = msg?.chapter?.title;
-    msg = await continueTruncated(st, st.messages, directive, msg, tw, (partial) => ({
+    msg = await continueTruncated(st, st.messages, directive, msg, tw, (partial,remaining) => ({
       targetId,
       initialBuffer: partial,
       promptDirective: directive,
       persistMessageId: baseId,
       keepTitle,
-      continueRemaining: Math.max(400, tw - partial.length),
-      effMaxTokensOverride: Math.max(1024, Math.ceil((Math.max(400, tw - partial.length) + 200) * 0.75)),
+
+      effMaxTokensOverride: Math.max(1024, Math.ceil((remaining + 200) * 0.75)),
     }));
   }
   // 超过上限保留原文，交由统一验收处理，不再自动追加收尾。

@@ -181,7 +181,7 @@ export async function scanAndAssemble(
   }
 
   let history = plan.kept;
-  const targetWords = work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS; // 兜底主提示词与末尾写作要求共用
+  const targetWords = expansionGoal ?? work.settings.targetChapterWords ?? DEFAULT_TARGET_CHAPTER_WORDS; // 兜底主提示词与末尾写作要求共用
   // 基调与文风执行位（用户反馈①）：解析作品设置的基调/文风为写法级指令，注入要求块最前（最高优先级）
   // 主预设（兜底预设仅用于无绑定时）：条目按书覆盖与文风提权都基于它
   const basePreset = assets.preset ?? buildFallbackPreset(tail.kind, work.settings.chatReplyLength ?? 'medium', targetWords);
@@ -226,7 +226,7 @@ export async function scanAndAssemble(
   // 续写轮用「无缝续写」守卫变体（反馈③：常规守卫的「第一行输出标题」会诱发模型重新开章）
   const guardPlan =
     tail.kind === 'directive'
-      ? novelGuardPlan(targetWords, tail.continuation === true)
+      ? novelGuardPlan(targetWords, tail)
       : { allowance: 0, withGuard: (msgs: GenerateMessage[]): GenerateMessage[] => msgs };
   for (;;) {
     const result = assemblePrompt({
@@ -249,7 +249,7 @@ export async function scanAndAssemble(
               expandChapter: tail.expandChapter,
               segment: tail.segment,
               continueRemaining: tail.continueRemaining,
-              targetWords: expansionGoal ?? targetWords,
+              targetWords: targetWords,
               format: work.settings.format,
               progress: {
                 chapter: chapterNumber,

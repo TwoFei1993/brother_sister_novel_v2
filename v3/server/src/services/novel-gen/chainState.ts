@@ -80,6 +80,8 @@ export interface RunOpts {
   continuation?: boolean;
   /** 扩写轮：要求块切「扩写本章」变体（扩写轮实测关思考防 meta 空产出） */
   expandChapter?: boolean;
+  /** 本次扩写及其截断续写共用，不能改写作品设置。 */
+  expansionGoal?: number;
   thinkingOff?: boolean;
   /** 分段生成：进 tail 要求块（分段字数/停笔纪律），末段收束本章 */
   segment?: SegmentInfo;

@@ -22,6 +22,7 @@ import { chapterRange } from '@shared/hooks/chapter-length';
  */
 
 import { bodyLength, polishCandidate } from '@shared/hooks/novel-review';
+import {MAX_SWIPES} from '@shared/hooks/generation-flow/message-versions';
 import type { Message } from '@shared/message';
 import type { Work } from '@shared/work';
 import type { MacroEnv } from '@shared/engine/types';
@@ -165,11 +166,11 @@ const POLISH_SYSTEM =
 
 /**
  * 润色 pass（P2-2）：polishModel 非空且产出有效才润色（meta/崩溃稿润色无意义，白烧调用）；
- * 润色稿写回激活版本（新消息仅一支候选），同 id 幂等覆盖；失败静默保留原稿。
+ * 润色只追加待核候选，保留当前稿及其审核结果。
  */
 export async function polishChapter(st: ChainState, msg: Message | null): Promise<Message | null> {
   const polishModel = st.prefs.polishModel;
-  if (!msg || !polishModel || invalidReasonOf(msg) !== null) return msg;
+  if (!msg || !polishModel || msg.swipes.length>=MAX_SWIPES || invalidReasonOf(msg) !== null) return msg;
   try {
     st.onProgress(progressOf(st, 'polishing'));
     let text = '';

@@ -165,6 +165,12 @@ describe('产出清洗与校验', () => {
     const scenes=Array.from({length:8},(_,i)=>'场'+(i+1)+' 内·小屋·日\n'+'雨'.repeat(90)+'\n阿南：走吧，再不出发就要错过最后一班船了，你去把车开过来。');
     const valid=scenes.join('\n');
     expect(validateEpisodeScript(valid,true)).toBeNull();
+    expect(validateEpisodeScript(valid+'[SFX][画面文字]车票[/SFX][/画面文字]',true)).toContain('配对');
+    expect(validateEpisodeScript(valid.replace('场2','[SFX]\n场2')+'[/SFX]',true)).toContain('配对');
+    for(const label of ['画面文字','旁白说明','地点','备注','时间']){
+      expect(validateEpisodeScript(valid.replaceAll('阿南：',label+'：'),true)).toContain('对白');
+    }
+    expect(validateEpisodeScript(valid.replaceAll('阿南：','[画面文字]\n阿南：').replaceAll('过来。','过来。\n[/画面文字]'),true)).toContain('对白');
     expect(validateEpisodeScript(valid.replaceAll(/阿南：.+/g,'阿南：走。'),true)).toContain('秒');
     expect(validateEpisodeScript(valid.replaceAll('阿南：','动作：'),true)).toContain('对白');
     expect(validateEpisodeScript(valid+'[/SFX][SFX]',true)).toContain('配对');

@@ -19,6 +19,9 @@ import { HttpError, zodBody } from '../../middleware/validate';
 import { withWorkLock } from '../../middleware/writer';
 import { appendLine, readAll, readWindow, rewriteAll, sliceWindow } from '../../storage/jsonl';
 import { reviseChapter } from '@shared/hooks/chapter-check';
+import { polishCandidate } from '@shared/hooks/novel-review';
+import { PolishChapterSchema,SelectChapterSchema,type PolishChapterInput,type SelectChapterInput } from '@shared/message';
+import {activeIndex} from '../llm/taskIndex';
 import { MAX_SWIPES } from '@shared/hooks/generation-flow';
 import { SyncParagraphSchema, AcceptChapterSchema, MessageSchema, type Message } from '@shared/message';
 import type { WorkStats } from '@shared/work';
@@ -180,6 +183,46 @@ export const messagesRouter = Router({ mergeParams: true }); // 合并父路由 
 
 messagesRouter.get('/', wrap(listMessages));
 messagesRouter.post('/', zodBody(MessageSchema), wrap(upsertMessage));
+// 润色和切换只操作锁内读到的最新版本列表，不接受客户端回传整章。
+async function changeVersion(id:string,mid:string,input:PolishChapterInput|SelectChapterInput){
+  assertSafeId(id);
+  const release=(await activeIndex()).reserveMemory(id);
+  if(!release)throw new HttpError(409,'本书正在生成或重建，请稍后操作');
+  try{
+    return await withWorkLock(id,async()=>{
+      const work=await readWork(id);
+      const file=messagesFile(id);
+      const all=await readAll<Message>(file);
+      const index=all.findIndex(m=>m.id===mid);
+      const current=all[index];
+      if(!current?.chapter)throw new HttpError(404,'章节不存在');
+      const base=current.swipes[current.swipeId];
+      if(base?.id!==input.versionId||base.content!==input.content||current.content!==input.content)
+        throw new HttpError(409,'操作期间稿件已改变，未覆盖现稿，请刷新后重试');
+      let next:Message;
+      if('candidate' in input){
+        const swipeId=current.swipes.findIndex(v=>v.id===input.candidate.versionId);
+        const chosen=current.swipes[swipeId];
+        if(!chosen||chosen.content!==input.candidate.content)
+          throw new HttpError(409,'候选已改变，请刷新后重新选择');
+        next={...current,swipeId,content:chosen.content};
+      }else{
+        try{next=polishCandidate(current,input.draft,work.settings.targetChapterWords??DEFAULT_TARGET_CHAPTER_WORDS);}
+        catch(error){throw new HttpError(409,error instanceof Error?error.message:'润色候选无效');}
+      }
+      all[index]=next;
+      await rewriteAll(file,all);
+      await updateWorkStats(id,computeStats(all));
+      return next;
+    });
+  }finally{release();}
+}
+messagesRouter.post('/:mid/polish',zodBody(PolishChapterSchema),wrap(async(req,res)=>{
+  res.json(await changeVersion(req.params.id,req.params.mid,PolishChapterSchema.parse(req.body)));
+}));
+messagesRouter.post('/:mid/select',zodBody(SelectChapterSchema),wrap(async(req,res)=>{
+  res.json(await changeVersion(req.params.id,req.params.mid,SelectChapterSchema.parse(req.body)));
+}));
 messagesRouter.post('/:mid/accept', zodBody(AcceptChapterSchema), wrap(async (req,res)=>{
   const {id,mid}=req.params;
   assertSafeId(id);

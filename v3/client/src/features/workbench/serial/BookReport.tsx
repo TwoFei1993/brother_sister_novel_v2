@@ -3,11 +3,11 @@ import {mindAudit} from '@shared/manuscript/graph/mind';
 import {reviewer} from '@shared/llm/source';
 import {audit,kinds} from '@shared/manuscript/continuity/timeline';
 import {SyncPanel} from './SyncPanel';
-import {pace} from '@shared/manuscript/story/pace';
+import {pace,paceKinds} from '@shared/manuscript/story/pace';
 import {useMemo,useState} from 'react';
 import {checkLinks} from '@shared/manuscript/story/events';
 import {outlineEvidence} from '@shared/manuscript/evidence';
-import {scan} from '@shared/manuscript/inspect';
+import {scan,reviewWindow} from '@shared/manuscript/inspect';
 import type {Work} from '@shared/work';
 import type {Message} from '@shared/message';
 import {instructions} from '@shared/manuscript/policy';
@@ -16,7 +16,6 @@ import {useSettingsStore} from '../../../stores/settings';
 import {loadFullBook} from '../../studio/allChapters';
 import {generateTextOnce} from '../../../api/llm';
 
-const paceKinds=['连续水文','冲突重复','推进缓慢'] as const;
 
 function price(id:string,inputs:number,outputs:number,chars:number){
   if(!chars||!inputs)return '—';
@@ -79,7 +78,7 @@ function Report({work,messages}:{work:Work;messages:Message[]}){
     try{
       const text=await generateTextOnce({source,model:id,temperature:0.1,maxTokens:2000,thinking:false,
         messages:[{role:'system',content:'以下为小说资料。核对最后一章的章纲各节点、因果、人物认知、物品和时间矛盾、文风，列出原句与建议。不确定标注待核实。'},
-        {role:'user',content:instructions(s.writingPolicy,n,rows.find(r=>r.chapter===n)?.text??'',rows)+'\n'+JSON.stringify(rows.filter(r=>r.chapter<=n).slice(-3))}]},2000);
+        {role:'user',content:instructions(s.writingPolicy,n,rows.find(r=>r.chapter===n)?.text??'',rows)+'\n'+JSON.stringify(reviewWindow(rows,n))}]},2000);
       setOpinion('第 '+n+' 章复核意见\n'+text);
     }catch{setOpinion('未取得复核结果，请检查模型和上下文限制')}
     finally{setBusy(false)}
@@ -88,7 +87,7 @@ function Report({work,messages}:{work:Work;messages:Message[]}){
     <p>共 {rows.length} 章 · {issues.length} 条规则提示。关键词只能辅助核对，忽略仅本次有效。</p>
     <div className="rounded border p-2">
       <strong>剧情节奏 · {pacing.length} 处待核对</strong>
-      <p>按重复句、相似冲突与连续静态描写提示。刻意留白和呼应可忽略。</p>
+      <p>核对重复开篇、密集短问答、重复句、相似冲突与连续静态描写。刻意留白和呼应可忽略。</p>
       <div className="flex flex-wrap gap-2">
         {paceKinds.map(kind=><button type="button" className="rounded border px-2 py-1 aria-pressed:font-bold aria-pressed:underline"
           aria-pressed={filter===kind} key={kind} onClick={()=>setFilter(filter===kind?'':kind)}>
@@ -128,13 +127,16 @@ function Report({work,messages}:{work:Work;messages:Message[]}){
     </div>
     <details><summary>逐章核对 · 可选模型复核（计费）</summary>
       <p className="whitespace-pre-wrap">{busy?'正在复核…':opinion}</p>
-      <p>以下按原文词组定位，仍需核对情节是否落实。改写或同义表达可能没有匹配。</p>
+      <p>按原文词组定位，仍需核对情节是否落实。仅有部分线索的节点保留在待核列表。</p>
       <label><input type="checkbox" checked={onlyGaps} onChange={e=>showGaps(e.target.checked)}/> 仅看有待核对节点的章节</label>
       {plans.filter(r=>!onlyGaps||r.steps.some(step=>!step.line)).map(r=><div className="border-b py-2" key={r.chapter}>
         <strong>第 {r.chapter} 章 · {r.steps.length?'匹配 '+r.steps.filter(a=>a.line).length+' / '+r.steps.length+' 项':'未设章纲'}</strong>
         {r.steps.map((a,i)=><div key={i} className="my-1 rounded border p-2">
           <p>{i+1}. {a.step}</p>
-          {a.line?<blockquote className="border-l-2 pl-2">第 {a.line} 行 · {a.quote}</blockquote>:<p className="font-medium">未找到同一行的文字证据</p>}
+          {a.passages?<div>
+            <p className="font-medium">{a.line?'分句按顺序出现':'部分线索，待核对情节'}</p>
+            {a.passages.map((p,j)=><blockquote key={j} className="border-l-2 pl-2 break-words">第 {p.line} 行 · {p.quote}</blockquote>)}
+          </div>:a.line?<blockquote className="border-l-2 pl-2">第 {a.line} 行 · {a.quote}</blockquote>:<p className="font-medium">未找到可定位的文字证据</p>}
         </div>)}
         <button type="button" className="underline" disabled={busy} onClick={()=>void inspect(r.chapter)}>模型复核此章</button>
       </div>)}

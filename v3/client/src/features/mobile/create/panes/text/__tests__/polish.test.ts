@@ -7,16 +7,18 @@ import { aiVersion, type Message } from '@shared/message';
 import { defaultNovelSettings, type Work } from '@shared/work';
 
 import { generateTextOnce } from '../../../../../../api/llm';
-import { patchMessage } from '../../../../../../api/works';
+import { savePolishCandidate } from '../../../../../../api/works';
+import {polishCandidate,polishIndex} from '@shared/hooks/novel-review';
+import {MAX_SWIPES} from '@shared/hooks/generation-flow/message-versions';
 import { useWorkStore } from '../../../../../../stores/work';
 
 import { polishChapterText } from '../polish';
 
 vi.mock('../../../../../../api/llm', () => ({ generateTextOnce: vi.fn() }));
-vi.mock('../../../../../../api/works', () => ({ patchMessage: vi.fn() }));
+vi.mock('../../../../../../api/works', () => ({ savePolishCandidate: vi.fn() }));
 
 const genMock = vi.mocked(generateTextOnce);
-const patchMock = vi.mocked(patchMessage);
+const saveMock = vi.mocked(savePolishCandidate);
 
 function work(id: string): Work {
   return {
@@ -63,15 +65,19 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  patchMock.mockResolvedValue({ ok: true });
+  saveMock.mockResolvedValue(polishCandidate(chapter(),POLISHED));
 });
 
 describe('polishChapterText（F7 切书守卫）', () => {
   it('仍在本书：润色结果入库并同步进当前 store', async () => {
     genMock.mockResolvedValue(POLISHED);
-    useWorkStore.setState({ work: work('w1'), messages: [chapter()] });
-    const updated = await polishChapterText(work('w1'), chapter());
-    expect(patchMock).toHaveBeenCalledWith('w1', updated);
+    const current=chapter();
+    useWorkStore.setState({ work: work('w1'), messages: [current] });
+    saveMock.mockResolvedValueOnce(polishCandidate(current,POLISHED));
+    const updated = await polishChapterText(work('w1'), current);
+    expect(saveMock).toHaveBeenCalledWith('w1','m1',{versionId:current.swipes[0]!.id,content:ORIGINAL,draft:POLISHED});
+    expect(polishIndex(updated)).toBe(1);
+    expect(polishIndex({...updated,swipeId:1})).toBe(-1);
     expect(useWorkStore.getState().messages.map((m) => m.id)).toEqual(['m1']);
     expect(useWorkStore.getState().messages[0]!.swipes.at(-1)?.content).toBe(POLISHED);
   });
@@ -85,7 +91,27 @@ describe('polishChapterText（F7 切书守卫）', () => {
     useWorkStore.setState({ work: work('w2'), messages: [] });
     d.resolve(POLISHED);
     await p;
-    expect(patchMock).toHaveBeenCalledTimes(1); // 入库到原书不丢
+    expect(saveMock).toHaveBeenCalledTimes(1); // 入库到原书不丢
     expect(useWorkStore.getState().messages).toEqual([]); // w2 的列表里没混入 w1 的润色稿
+  });
+  it('回包期间同一本书已切换版本，保留最新列表',async()=>{
+    const current=chapter();
+    const newest=chapter();
+    const d=deferred<Message>();
+    saveMock.mockReturnValueOnce(d.promise);
+    genMock.mockResolvedValue(POLISHED);
+    useWorkStore.setState({work:work('w1'),messages:[current]});
+    const result=polishChapterText(work('w1'),current);
+    await vi.waitFor(()=>expect(saveMock).toHaveBeenCalledOnce());
+    useWorkStore.setState({messages:[newest]});
+    d.resolve(polishCandidate(current,POLISHED));
+    await expect(result).rejects.toThrow('候选已保存');
+    expect(useWorkStore.getState().messages[0]).toBe(newest);
+  });
+  it('候选满额时不发送模型请求',async()=>{
+    const current=chapter();
+    current.swipes=Array.from({length:MAX_SWIPES},()=>current.swipes[0]!);
+    await expect(polishChapterText(work('w1'),current)).rejects.toThrow('上限');
+    expect(genMock).not.toHaveBeenCalled();
   });
 });

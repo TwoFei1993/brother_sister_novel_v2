@@ -15,7 +15,10 @@ case "$pkg" in
     pnpm --filter @v3/client exec vitest run --no-file-parallelism "$@"
     ;;
   server|shared)
-    pnpm --filter "@v3/$pkg" exec vitest run "$@"
+    # 内存紧张的机器可用 TEST_SERIAL=1 跑完整门禁，保留默认并发。
+    flags=()
+    if [[ "${TEST_SERIAL:-0}" == 1 ]]; then flags+=(--no-file-parallelism); fi
+    pnpm --filter "@v3/$pkg" exec vitest run "${flags[@]}" "$@"
     ;;
   *)
     echo "未知包：$pkg（可选 client / server / shared）"

@@ -129,11 +129,21 @@ describe('参考图', () => {
   });
 
   it('通道上限：Seedream 满 1 张后不能再加；列表不删图，超出的标成「该通道不会用」', async () => {
+    const second = 'duanju/images/labref-0f3a9c1e-7b2d-4e6f-8a9b-000000000002.png';
+    vi.mocked(uploadLabRef).mockResolvedValueOnce(ref.path).mockResolvedValueOnce(second);
     const c = await mount();
+    const checkOrder = () => {
+      const images = el(c, 'lab-refs').querySelectorAll('li img');
+      expect(Array.from(images, img => img.getAttribute('src')?.split('/').pop()))
+        .toEqual([ref.path, second].map(path => path.split('/').pop()));
+    };
     await pickFile(c, pngFile('一.png'));
     await pickFile(c, pngFile('二.png'));
+    expect(uploadLabRef).toHaveBeenCalledTimes(2);
+    checkOrder();
     expect(text(c, 'lab-refs')).toContain('2/3');
     await click(c, 'lab-provider-seedream');
+    checkOrder();
     expect(text(c, 'lab-refs')).toContain('1/1');
     expect(text(c, 'lab-ref-1')).toContain('该通道不会用');
     expect(el(c, 'lab-ref-upload').querySelector('input')!.hasAttribute('disabled')).toBe(true);
@@ -141,6 +151,8 @@ describe('参考图', () => {
     await click(c, 'lab-provider-zhipu');
     expect(c.querySelector('[data-testid="lab-refs-unsupported"]')).not.toBeNull();
     await click(c, 'lab-provider-comfy');
+    expect(uploadLabRef).toHaveBeenCalledTimes(2);
+    checkOrder();
     expect(text(c, 'lab-refs')).toContain('2/3'); // 图还在
   });
 

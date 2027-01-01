@@ -126,7 +126,7 @@ export function useTextActions({work,current,gen,onPick,onDone}:TextProps){
       if (useWorkStore.getState().work?.id !== work.id) return;
       onDone(updated);
     } catch (err) {
-      alert(`润色失败：${err instanceof Error ? err.message : '未知错误'}`);
+      alert(err instanceof Error ? err.message : '润色失败，请刷新核对');
     } finally {
       setPolishing(false);
     }
