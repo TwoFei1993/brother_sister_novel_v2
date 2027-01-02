@@ -2,6 +2,15 @@ import {correctFacts,blankPolicy,policySchema,instructions} from '../policy';
 import {mindAudit} from '../graph/mind';
 import {trimAnchors,trimRevision,applyRevision,numbered} from './revision';
 
+it('局部修订不提前重复同一人物稍后才执行的离场动作',()=>{
+ const after='许清笑了笑，转身走下另一侧台阶。';
+ const fix='许清按了按腰间的水壶，这才转身走下另一侧台阶。';
+ const edit=(line:string,tail:string)=>applyRevision('许清捡起水壶。\n“再会。”\n'+tail,JSON.stringify({edits:[{line:1,text:line}]}));
+ expect(edit(fix,after)).toBe('许清按了按腰间的水壶。\n“再会。”\n'+after);
+ for(const tail of [after.replace('许清','周航'),'许清又回来了。\n'+after,'许清说：“转身走下另一侧台阶。”'])
+  expect(edit(fix,tail).startsWith(fix)).toBe(true);
+});
+
 it('同等分散线索优先保留连续关键短语与明确答复',()=>{
  const plot='方舟辨认录音中的短促哨声。';
  const body=['方舟在辨认昨日的录音。','“录音有短促哨声？”','“录音确有短促哨声。”'].join('\n');

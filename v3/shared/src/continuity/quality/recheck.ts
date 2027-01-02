@@ -48,6 +48,16 @@ export function holdEnding(body:string,plot:string){
 /** 只定位场景中需要补足的过渡，不把推测作为改稿指令。 */
 export function sceneChecks(text:string,plot:string,future:string,people:readonly {name:string;state:string}[]=[]){
   const hints:string[]=[];
+  if(/(?:放到|放在|搁在)[^。！？\n]{1,18}退(?:开|后|了)?[两二三四五六七八九十\d]+步[，、 ]{0,2}(?:左手|右手|双手|伸手)?(?:握住|抓住|按住|扶住)/.test(text))
+    hints.push('核对放下物件后退开的人能否触及原物。若换人、换物、走回或可合理触及，不判错。');
+  for(const m of text.matchAll(/(?:取回|拿回|收起)([\u4e00-\u9fff]{2,5})[，、][^。！？\n]{0,24}(?:塞进|放进|揣进|收进)[^。！？\n]{0,8}(?:袋|包|兜|怀里)/g)){
+    const item=m[1]!;
+    const after=text.slice(m.index!+m[0].length).slice(0,400);
+    const at=after.search(new RegExp(item+'(?:的)?(?:旁边|旁|边上|上面)'));
+    if(at<0||/取出|拿出|掏出|放回|摆回|重新|又把|递给|翌日|次日/.test(after.slice(0,at)))continue;
+    hints.push('核实「'+item+'」收纳后是否又作为外部位置参照。排除另一件、回忆及已经取出等情况，提供收纳与后文两处原句才报错。');
+    break;
+  }
   const choice=decisionGuide(plot);
   if(choice)hints.push(choice);
   if(future.trim()&&spentCountdown(text))

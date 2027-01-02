@@ -4,7 +4,7 @@ import {ReviewEvidenceSchema} from '../message';
 export const unverifiedPrefix='缺少引文，仅供人工核对：';
 export class EvidenceError extends Error {
   readonly verified:readonly string[];
-  constructor(message:string,verified:readonly string[]=[]){
+  constructor(message:string,verified:readonly string[]=[],readonly recheck?:string){
     super(message);
     this.verified=verified;
   }
@@ -54,8 +54,12 @@ export function verifiedIssues(raw:string,body:string,references:readonly string
     const numbered=quote?.match(/^第\d+章 (.+)$/)?.[1];
     const sources=quote&&numbered&&numbered.replace(/\s/g,'').length>=4&&future.split('\n').some(line=>line.startsWith(quote))
       ?[...settings,quote]:settings;
-    const {anchored,reason}=inspectIssue(prior?{...item,prior}:item,body,references,sources,strict&&!v.continuity,future);
+    const {anchored,reason,missingPair}=inspectIssue(prior?{...item,prior}:item,body,references,sources,strict&&!v.continuity,future);
     if(!anchored){
+      if(strict&&!objective&&missingPair&&v.issues.length===1&&item.scope==='single'&&!item.prior&&!v.continuity&&/方位|位置|站位|地点|所在处/.test(item.issue)){
+        const clue='缺少第二处对照。核实同一时刻和位置，不能用后续动作倒推先前位置，也不能从未提及推断不存在。确有冲突用 conflict 并提供 prior，否则撤回疑点。重新审核全章。原句「'+item.evidence.slice(0,56)+'」，疑点「'+item.issue.slice(0,64)+'」';
+        throw new EvidenceError('模型'+reason+'，保留原稿：'+item.issue.slice(0,120),[],clue);
+      }
       failure||='模型'+reason+'，保留原稿：'+item.issue.slice(0,120);
       continue;
     }

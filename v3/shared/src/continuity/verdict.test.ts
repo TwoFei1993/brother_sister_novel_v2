@@ -24,6 +24,20 @@ it('短时间对白仅在说话人、标点和连续原句唯一时补回缺失�
    expect(()=>inspect(s)).toThrow();
 });
 
+it('同章位置的后续变化不能证明较早时刻已经移动，仍允许正常引用后来结果',()=>{
+ const first='两根球杆碰到了桌面。',last='他们走到了门口。';
+ const problem=item('两人已写到门口，却仍在桌边，位置矛盾',first,last,'conflict');
+ expect(()=>check([problem],first+last)).toThrow(/顺序/);
+ expect(check([problem],last+first)).toHaveLength(1);
+ expect(check([{...problem,issue:'此前没有转场，后来却在门口，位置矛盾'}],first+last)).toHaveLength(1);
+});
+it('两处独立的同一离场动作可同时构成位置矛盾和重复，单一引文不能',()=>{
+ const a='许清回头望了一眼，这才转身走下楼梯。',b='许清笑了笑，转身走下楼梯。';
+ const repeated=item('离场动作重复且位置矛盾',a,b,'repeat');
+ expect(check([repeated],a+b)).toHaveLength(1);
+ expect(()=>check([{...repeated,prior:a}],a)).toThrow();
+ expect(()=>check([{...repeated,prior:'许清坐在楼梯上。'}],a+'许清坐在楼梯上。')).toThrow();
+});
 it('按每条问题判断是否需要对照，兼容旧的单处问题',()=>{
  const cut=item('章末明显截断','木船突然驶向');
  expect(check([cut,item('物件冲突',quote,'铜锁已被熔毁','conflict')],quote+'。木船突然驶向。',['铜锁已被熔毁。'])).toHaveLength(2);

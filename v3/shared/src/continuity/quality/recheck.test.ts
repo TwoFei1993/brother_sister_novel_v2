@@ -157,3 +157,10 @@ it('忽略错误包装及未核实建议，重复证据只查一次',()=>{
 it('看钟时间和此前抵达时间分开核对',()=>{
  expect(sceneChecks('墙上的钟已过九点。他说：“我九点前就进来了。”','','').join()).toContain('稍后看钟');
 });
+it('物件收纳后的方位与人物退开后的触碰只提示复查，有过渡则不提示',()=>{
+  const check=(text:string)=>sceneChecks(text,'','').join();
+  expect(check('他取回票据，塞进衣袋。信封落在票据旁边。')).toContain('票据');
+  expect(check('他取回票据，塞进衣袋。又取出票据。信封落在票据旁边。')).toBe('');
+  expect(check('他将铜盆放在地上，退开三步，双手握住盆边。')).toContain('触及');
+  expect(check('他将铜盆放在地上，退开三步，又走回去握住盆边。')).toBe('');
+});

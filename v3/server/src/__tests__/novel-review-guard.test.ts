@@ -8,6 +8,30 @@ const pass={plot:true,characters:true,continuity:true,instructions:true,issues:[
 const run=()=>runOrchestrate({prefs:{...PREFS,semanticReview:true}});
 const seed=()=>seedWork(mkWork({writingPolicy:{...blankPolicy,strict:true}}));
 
+const unpaired={json:JSON.stringify({...pass,continuity:false,issues:[{
+ scope:'single',issue:'场景方位矛盾，前文未放置此物',evidence:'日期是八月十九日。',prior:'',fix:'把日期改为明天',
+}]})};
+it('单条冲突缺少第二处证据时自动核对一次，不把旧修法交给写手',async()=>{
+ await seed();
+ mockUpstream([ans,unpaired,{json:JSON.stringify(pass)}]);
+ expect((await run()).done).toBe(1);
+ expect(calls).toHaveLength(3);
+ const wire=JSON.stringify(calls[2]!.messages);
+ expect(wire).toContain('场景方位矛盾');
+ expect(wire).toContain('缺少第二处');
+ expect(wire).not.toContain('把日期改为明天');
+ const [m]=await readMessages();
+ expect(m!.swipes).toHaveLength(1);
+ expect(m!.content).toBe(text);
+});
+it('缺少对照且第二次仍无证据时保稿停链，不重复收费',async()=>{
+ await seed();
+ mockUpstream([ans,unpaired,unpaired,{json:JSON.stringify(pass)}]);
+ expect((await run()).done).toBe(0);
+ expect(calls).toHaveLength(3);
+ expect((await readMessages())[0]!.swipes).toHaveLength(1);
+});
+
 it('严格审核耗尽预算但尚无正文时，只重试审核',async()=>{
  await seed();
  mockUpstream([ans,{json:'',finish:'length'},{json:JSON.stringify(pass)}]);

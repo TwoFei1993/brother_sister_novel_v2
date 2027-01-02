@@ -180,6 +180,7 @@ describe('单集失败不中断', () => {
     expect(out?.failed[0]!.reason).toContain('剧本过短');
     expect(userOf(adaptLabel(3),2)).toContain('上次输出未通过检查：剧本过短');
     expect(userOf(adaptLabel(3),2)).toContain('每场补足可拍动作');
+    expect(userOf(adaptLabel(3),1)).toContain('原文末段');
     expect(backend.project.episodes[2]!.script).toBeUndefined();
   });
 

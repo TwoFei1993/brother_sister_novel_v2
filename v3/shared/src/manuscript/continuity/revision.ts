@@ -52,6 +52,20 @@ const localPatches=patches.extend({
     .refine(items=>items.filter(item=>item.text).length<=60),
 });
 
+// 只移除本轮新增的尾句动作。要求同一具名人物在紧随其后的原文里逐字执行，
+// 且中间没有返回、再出发或切换时空。保留后文原句并交给整章复核。
+function avoidEarlyExit(original:string,revised:string,following:string[]){
+  const m=/^([\u4e00-\u9fff]{2,4}?)(?:在|按|抬|看|收|低|整理|确认|摸|拍|把|将|站)[^“”「」。！？\n]{3,110}，(?:这才|随后|便|随即)(转身(?:走下|走出|离开|跨出|退出)[\u4e00-\u9fff]{2,12}。)$/.exec(revised);
+  if(!m||!original.startsWith(m[1]!)||original.includes(m[2]!))return revised;
+  const action=m[2]!;
+  for(const line of following){
+    if(/回来|返回|回到|折回|折返|重新|再次|又走|次日|翌日|后来|之后|回忆|想起/.test(line))break;
+    if(line.startsWith(m[1]!)&&line.endsWith('，'+action)&&!/[“”「」：。！？]/.test(line.slice(0,-1)))
+      return revised.slice(0,revised.lastIndexOf('，'))+'。';
+  }
+  return revised;
+}
+
 export function applyRevision(original:string,raw:string,preserve:readonly string[]=[]){
   const {edits}=localPatches.parse(JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/gi,'')));
   const lines=original.split('\n');
@@ -62,6 +76,13 @@ export function applyRevision(original:string,raw:string,preserve:readonly strin
     if(pos===undefined||seen.has(line)||/^\[\d+\]/m.test(text))throw Error('修订行号异常');
     seen.add(line);
     lines[pos]=text;
+  }
+  const before=original.split('\n');
+  for(const {line,text} of edits){
+    const pos=positions[line-1]!;
+    const next=positions.slice(line,line+6);
+    if(next.some((_,i)=>seen.has(line+i+1)))continue;
+    lines[pos]=avoidEarlyExit(before[pos]!,text,next.map(i=>before[i]!.trim()));
   }
   const edited=lines.join('\n').replace(/\n{3,}/g,'\n\n').trim();
   if(preserve.some(s=>s&&original.includes(s)&&!edited.includes(s)))throw Error('修订丢失受保护原句');

@@ -55,7 +55,7 @@ function futureOutline(st:ChainState,index:number,limit:number){
     .map(c=>'第'+c.index+'章 '+c.plot).join('\n').slice(0,limit);
 }
 
-async function request(st:ChainState, msg:Message, target:number, fixes?:string[], retryLines=false) {
+async function request(st:ChainState, msg:Message, target:number, fixes?:string[], retryLines=false,clue?:string) {
   if(st.isCancelled()) throw new Error('已取消');
   st.onProgress(progressOf(st,'polishing',msg.content));
   const index=msg.chapter?.index??0;
@@ -77,7 +77,7 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
   const hints=!fixes&&cfg.writingPolicy?.strict?reviewHints(msg.content,plot??'',people,cfg.pinnedState,cfg.writingPolicy.people.map(p=>p.name)):undefined;
   if(hints)hints.push(...sceneChecks(msg.content,plot??'',future??'',people),...deadlineHints(msg.content,index,cfg.chapterOutlines??[]),...revisionChecks(msg,plot??''));
   const group=cfg.writingPolicy?.strict&&(!fixes||fixes.some(f=>/人数|同行|几人|另外.{1,3}位/.test(f)))?groupCheck(msg.content):undefined;
-  const lastFailure=msg.swipes[msg.swipeId]?.review?.issues.find(v=>v.includes('模型复核未完成')&&v.includes('引文'));
+  const lastFailure=clue??msg.swipes[msg.swipeId]?.review?.issues.find(v=>v.includes('模型复核未完成')&&v.includes('引文'));
   const recheckHint=!fixes&&lastFailure?'上次引文未核实，以下疑点只作定位线索，重新独立判断，不得照抄旧意见。只截取原文中连续、确切的短片段：'+lastFailure.slice(0,220):undefined;
   const range=chapterRange(target);
   const margin=Math.min(Math.floor(target*0.04),Math.floor((range.max-range.min)/4));
@@ -123,8 +123,8 @@ async function request(st:ChainState, msg:Message, target:number, fixes?:string[
   return lines.join('\n').trim();
 }
 
-async function assess(st:ChainState,msg:Message,target:number,objective=false){
-  const raw=await request(st,msg,target);
+async function assess(st:ChainState,msg:Message,target:number,objective=false,clue?:string):Promise<string[]>{
+  const raw=await request(st,msg,target,undefined,false,clue);
   const index=msg.chapter?.index??0;
   const cfg=st.work.settings;
   const history=st.messages.filter(m=>m.chapter&&m.chapter.index<index).map(m=>m.content);
@@ -135,6 +135,7 @@ async function assess(st:ChainState,msg:Message,target:number,objective=false){
     return verifiedIssues(raw,msg.content,history,!!cfg.writingPolicy?.strict,objective,refs.filter((v):v is string=>!!v),
       cfg.chapterOutlines?.find(c=>c.index===index)?.plot,futureOutline(st,index,4000));
   }catch(error){
+    if(!clue&&error instanceof EvidenceError&&error.recheck&&!st.isCancelled())return assess(st,msg,target,objective,error.recheck);
     // 失真的意见只随旧稿保留。客观超长仍可独立压缩，合格候选须再通过完整复审。
     if(error instanceof EvidenceError&&objective&&cfg.writingPolicy?.strict&&bodyLength(msg.content)>chapterRange(target).max)
       return [unverifiedPrefix+error.message,...error.verified.map(s=>unverifiedPrefix+s)];

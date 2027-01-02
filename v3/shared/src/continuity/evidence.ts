@@ -46,7 +46,10 @@ export function evidenceDecision(item:Pick<Issue,'issue'|'evidence'|'prior'|'sco
   const same=key(evidence)===key(prior);
   if(same||scope==='repeat'){
     if(scope==='conflict'||scope==='single'||(!scope&&!repeated.test(issue)))return 'self';
-    if(/矛盾|冲突|不一致/.test(issue))return 'self';
+    if(/矛盾|冲突|不一致/.test(issue)){
+      const movement=key(evidence).match(/(?:转身|回身)?(?:走下|走出|离开|跨出|退出|走进|返回)[\u4e00-\u9fff]{2,12}[。！]?$/)?.[0];
+      if(scope!=='repeat'||!repeated.test(issue)||!movement||!key(prior).endsWith(movement))return 'self';
+    }
     return proof.inHistory||(!crossChapter.test(issue)&&proof.independent)?'ok':'self';
   }
   if(!proof.inHistory&&/(?<!当)前章|上一?章|跨章/.test(issue)){
@@ -160,6 +163,12 @@ export function inspectIssue(item:Issue,body:string,history:readonly string[],se
   const prior=item.prior;
   const earlier=prior?firstHit(history,prior,true):undefined;
   const independent=prior?locate(body,prior,current,true):undefined;
+  if(item.scope==='conflict'&&!earlier&&independent&&independent.start>=current.end&&
+     /已(?:经)?(?:写到|移到|来到|抵达|站在|走到|到达|退到).{0,35}却/.test(item.issue)&&
+     !/后来|之后|随后|回忆|倒叙|回到/.test(item.issue)&&
+     key(body).lastIndexOf(key(current.quote))===current.start){
+    return {reason:'对照引文的顺序不能证明此前已经移动'};
+  }
   // 模型有时给整段章纲额外套引号。仅去一层外引号，内部仍须逐字连续命中。
   const inner=prior?.trim().match(/^(?:“([^“”]+)”|"([^"]+)")$/u);
   const core=inner?.[1]??inner?.[2];
@@ -178,7 +187,7 @@ export function inspectIssue(item:Issue,body:string,history:readonly string[],se
     'missing-prior':'对照引文无法核实，请检查前章或设定',
     self:'引文无法证明有两处独立来源',
   };
-  return {reason:reasons[decision]};
+  return {reason:reasons[decision],missingPair:decision==='missing-pair'};
 }
 
 export function anchorIssue(...args:Parameters<typeof inspectIssue>){
